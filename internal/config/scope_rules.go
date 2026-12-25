@@ -8,12 +8,24 @@ import (
 	"slices"
 )
 
-// WithSteeringEntry is a private copy of c with entry saved in the
-// guardrail.rules.steering list of the scope connector and profile name ("" for
-// every connector, or no profile), as `defenseclaw guardrail steer add` saves
-// it: in place of the first entry with its id there, without the others, else
-// at the end. Nothing is written.
-func (c *Config) WithSteeringEntry(connector, profile string, entry GuardrailSteeringEntry) (*Config, error) {
+// SetSteeringEntry saves entry in r's steering list as `defenseclaw guardrail
+// steer add` does: in place of the first entry with its id, without the
+// others, else at the end.
+func (r *GuardrailRulesConfig) SetSteeringEntry(entry GuardrailSteeringEntry) {
+	sameID := func(e GuardrailSteeringEntry) bool { return e.ID == entry.ID }
+	position := slices.IndexFunc(r.Steering, sameID)
+	r.Steering = slices.DeleteFunc(slices.Clone(r.Steering), sameID)
+	if position < 0 {
+		position = len(r.Steering)
+	}
+	r.Steering = slices.Insert(r.Steering, position, entry)
+}
+
+// WithScopeRules is a private copy of c with change made to the
+// guardrail.rules of the scope connector and profile name ("" for every
+// connector, or no profile). change gets a copy that shares its lists with c,
+// so it replaces a list and never writes into one. Nothing is written.
+func (c *Config) WithScopeRules(connector, profile string, change func(*GuardrailRulesConfig)) (*Config, error) {
 	out, err := copyConfigSharingProfiles(c)
 	if err != nil {
 		return nil, err
@@ -23,13 +35,7 @@ func (c *Config) WithSteeringEntry(connector, profile string, entry GuardrailSte
 		if rules != nil {
 			next = *rules
 		}
-		sameID := func(e GuardrailSteeringEntry) bool { return e.ID == entry.ID }
-		position := slices.IndexFunc(next.Steering, sameID)
-		next.Steering = slices.DeleteFunc(slices.Clone(next.Steering), sameID)
-		if position < 0 {
-			position = len(next.Steering)
-		}
-		next.Steering = slices.Insert(next.Steering, position, entry)
+		change(&next)
 		return &next
 	}
 	withConnector := func(connectors map[string]PerConnectorGuardrailConfig) map[string]PerConnectorGuardrailConfig {

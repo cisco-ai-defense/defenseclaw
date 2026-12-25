@@ -386,8 +386,11 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	if len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0 {
 		return index
 	}
-	rules, err := rp.steeringLintRules()
-	if err != nil {
+	lint := rp.steeringLint
+	if lint == nil {
+		lint = &steeringLint{}
+	}
+	if err := lint.load(rp); err != nil {
 		index.Invalid = append(index.Invalid, SteeringIssue{Index: -1, Reason: "the default rules to check steering text against cannot be read"})
 		return index
 	}
@@ -397,7 +400,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		entry.Instead = strings.TrimSpace(entry.Instead)
 		entry.Why = strings.TrimSpace(entry.Why)
 		entry.Note = strings.TrimSpace(entry.Note)
-		pattern, reason := checkSteeringEntry(entry, rules)
+		pattern, reason := checkSteeringEntry(entry, lint)
 		if reason == "" && seen[entry.ID] {
 			reason = "id repeats an earlier entry"
 		}
@@ -424,7 +427,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	for position, source := range rp.Steering.Sources {
 		source.Why = strings.TrimSpace(source.Why)
 		source.Instead = strings.TrimSpace(source.Instead)
-		reason := checkSourceSteering(source, rules)
+		reason := checkSourceSteering(source, lint)
 		if _, repeated := index.sources[source.Source]; reason == "" && repeated {
 			reason = "source repeats an earlier entry"
 		}
@@ -510,20 +513,20 @@ func renderSessionNote(lines []sessionNoteLine) (string, []string, []sessionNote
 	return strings.Join(note, "\n"), ids, left
 }
 
-func checkSourceSteering(source SourceSteering, rules []steeringLintRule) string {
+func checkSourceSteering(source SourceSteering, lint *steeringLint) string {
 	if !slices.Contains(steeringSources, source.Source) {
 		return "source is not one DefenseClaw steers"
 	}
 	if source.Why == "" || source.Instead == "" {
 		return "why and instead are required"
 	}
-	return checkSteeringTexts(rules, steeringField{"why", source.Why}, steeringField{"instead", source.Instead})
+	return checkSteeringTexts(lint, steeringField{"why", source.Why}, steeringField{"instead", source.Instead})
 }
 
 type steeringField struct{ name, text string }
 
-// checkSteeringTexts checks each non-empty field and lints it against rules.
-func checkSteeringTexts(rules []steeringLintRule, fields ...steeringField) string {
+// checkSteeringTexts checks each non-empty field and that it matches no rule.
+func checkSteeringTexts(lint *steeringLint, fields ...steeringField) string {
 	for _, field := range fields {
 		if field.text == "" {
 			continue
@@ -531,10 +534,8 @@ func checkSteeringTexts(rules []steeringLintRule, fields ...steeringField) strin
 		if reason := checkSteeringText(field.name, field.text); reason != "" {
 			return reason
 		}
-		for _, rule := range rules {
-			if rule.pattern.MatchString(field.text) {
-				return field.name + " matches rule " + rule.id
-			}
+		if id := lint.match(field.text); id != "" {
+			return field.name + " matches rule " + id
 		}
 	}
 	return ""
@@ -549,7 +550,7 @@ func CheckSteeringID(id string) string {
 	return ""
 }
 
-func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.Regexp, string) {
+func checkSteeringEntry(entry SteeringEntry, lint *steeringLint) (*regexp.Regexp, string) {
 	if reason := CheckSteeringID(entry.ID); reason != "" {
 		return nil, reason
 	}
@@ -572,7 +573,7 @@ func checkSteeringEntry(entry SteeringEntry, rules []steeringLintRule) (*regexp.
 		}
 		pattern = compiled
 	}
-	if reason := checkSteeringTexts(rules,
+	if reason := checkSteeringTexts(lint,
 		steeringField{"instead", entry.Instead}, steeringField{"why", entry.Why}, steeringField{"note", entry.Note}); reason != "" {
 		return nil, reason
 	}
@@ -602,6 +603,37 @@ func checkSteeringText(field, text string) string {
 type steeringLintRule struct {
 	id      string
 	pattern *regexp.Regexp
+}
+
+// steeringLint is the rules steering text must not match, and the answer for
+// each text so far. Packs composed without a change to the rules share it, so
+// a gateway or report with many scopes checks each text once.
+type steeringLint struct {
+	once  sync.Once
+	err   error
+	rules []steeringLintRule
+	// matched is the ID of the first rule each text matches, "" for none.
+	matched sync.Map
+}
+
+func (l *steeringLint) load(rp *RulePack) error {
+	l.once.Do(func() { l.rules, l.err = rp.steeringLintRules() })
+	return l.err
+}
+
+func (l *steeringLint) match(text string) string {
+	if l == nil {
+		return ""
+	}
+	if id, ok := l.matched.Load(text); ok {
+		return id.(string)
+	}
+	id := ""
+	if at := slices.IndexFunc(l.rules, func(rule steeringLintRule) bool { return rule.pattern.MatchString(text) }); at >= 0 {
+		id = l.rules[at].id
+	}
+	l.matched.Store(text, id)
+	return id
 }
 
 // steeringLintRules are the pattern rules of the pack and of the default

@@ -92,6 +92,7 @@ type RulePack struct {
 	manifestPosture string
 	compilation     *rulePackCompilation
 	steeringIndex   *lazySteeringIndex
+	steeringLint    *steeringLint
 }
 
 // rulePackCompilation is shared by a loaded pack and its in-memory variants.
@@ -651,6 +652,7 @@ func loadEmbeddedRulePack() (*RulePack, error) {
 		JudgeConfigs:  make(map[string]*JudgeYAML, len(knownJudgeNames)),
 		compilation:   &rulePackCompilation{patterns: make(map[string]*regexp.Regexp)},
 		steeringIndex: &lazySteeringIndex{},
+		steeringLint:  &steeringLint{},
 	}
 
 	steering, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile)

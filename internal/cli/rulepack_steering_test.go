@@ -28,7 +28,7 @@ guardrail:
     claudecode: {rules: {steering_enabled: false}}
     codex: {rules: {steering: [{id: STEER-SUDO, instead: "Ask in the infra channel for the change."}]}}
   profiles:
-    contractors: {block_at: HIGH}
+    contractors: {block_at: HIGH, rules: {steering: [{id: STEER-ENV-FILE, instead: "Read the example env file of the contractor project."}]}}
 `
 
 // steeringCommand runs `rulepack steering` on doc through the root command

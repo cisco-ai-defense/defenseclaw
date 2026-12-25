@@ -144,8 +144,86 @@ func TestSteeringReportIsWhatTheLiveGatewaySends(t *testing.T) {
 	}
 }
 
+const steeringCrossingScopes = `config_version: 9
+guardrail:
+  connectors:
+    codex: {rules: {steering_enabled: true, steering: [{id: STEER-ENV-FILE}, {id: STEER-SUDO, instead: "Ask in the infra channel for the change."}]}}
+  profiles:
+    contractors: {mode: action}
+    quiet:
+      rules: {steering_enabled: false, steering: [{id: STEER-SUDO}, {id: STEER-ENV-FILE, instead: "Read the committed example file."}]}
+`
+
+// The answer for a scope is right about every scope inside it, which its own
+// report tells: where neither Scopes nor Apart says otherwise, the scope gets
+// what the wider one gets. Codex's own settings apply under a profile that
+// sets nothing, and not under one that does.
+func TestSteeringReportIsRightAboutEveryScopeInsideItsOwn(t *testing.T) {
+	steeringTestHome(t)
+	cfg, err := config.LoadRuntimeV8FromBytes("config.yaml", []byte(steeringCrossingScopes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Guardrail.RulePackDir = ""
+	reports := map[SteeringReportScope]*SteeringReport{}
+	for _, profile := range []string{"", "contractors", "quiet"} {
+		for _, connector := range []string{"", "codex"} {
+			reports[SteeringReportScope{connector, profile}] = steeringReport(t, cfg, connector, profile)
+		}
+	}
+	for scope, report := range reports {
+		for inner, own := range reports {
+			if !scope.contains(inner) {
+				continue
+			}
+			if got, want := reportedScope(t, report, inner.Connector, inner.Profile).On, reportedScope(t, own, inner.Connector, inner.Profile).On; got != want {
+				t.Errorf("%+v says steering is on for %+v: %t, want %t", scope, inner, got, want)
+			}
+			for _, id := range []string{"STEER-SUDO", "STEER-ENV-FILE", "STEER-RECURSIVE-DELETE"} {
+				entry, want := reportedEntry(t, report, id), reportedEntry(t, own, id)
+				apart := slices.IndexFunc(entry.Apart, func(row SteeringEntryScope) bool { return row.SteeringReportScope == inner })
+				if apart < 0 && (entry.On != want.On || entry.Instead != want.Instead) || apart >= 0 && entry.Apart[apart].On != want.On {
+					t.Errorf("%+v says %s is %+v, but %+v gets %+v", scope, id, entry, inner, want)
+				}
+			}
+		}
+	}
+
+	// Whether a change of the report's scope reaches the inner one.
+	codex, contractors, quiet := SteeringReportScope{Connector: "codex"}, SteeringReportScope{Profile: "contractors"}, SteeringReportScope{Profile: "quiet"}
+	for _, tc := range []struct {
+		scope, inner            SteeringReportScope
+		steering, sudo, envFile bool
+	}{
+		{SteeringReportScope{}, codex, false, false, false},
+		{SteeringReportScope{}, SteeringReportScope{Connector: "claudecode"}, true, true, true},
+		{SteeringReportScope{}, quiet, false, false, false},
+		{codex, SteeringReportScope{"codex", "contractors"}, true, true, true},
+		{codex, SteeringReportScope{"codex", "quiet"}, false, false, false},
+		// Codex's text there gives way to the profile's opt-out; its own opt-out stays without one.
+		{contractors, SteeringReportScope{"codex", "contractors"}, true, true, false},
+		{quiet, SteeringReportScope{"codex", "quiet"}, true, true, true},
+	} {
+		follows := func(id string) bool {
+			for _, row := range reportedEntry(t, reports[tc.scope], id).Apart {
+				if row.SteeringReportScope == tc.inner {
+					return row.Follows
+				}
+			}
+			return true
+		}
+		if got := reportedScope(t, reports[tc.scope], tc.inner.Connector, tc.inner.Profile).Follows; got != tc.steering {
+			t.Errorf("a switch of %+v reaches %+v: %t, want %t", tc.scope, tc.inner, got, tc.steering)
+		}
+		if sudo, envFile := follows("STEER-SUDO"), follows("STEER-ENV-FILE"); sudo != tc.sudo || envFile != tc.envFile {
+			t.Errorf("%+v to %+v: STEER-SUDO follows %t, STEER-ENV-FILE %t; want %t, %t", tc.scope, tc.inner, sudo, envFile, tc.sudo, tc.envFile)
+		}
+	}
+}
+
 // Every built-in entry's text is the text of a real block, whichever scope
-// has it: the sentence a verdict of one of its rules carries.
+// has it: the sentence a verdict of one of its rules carries. Three entries
+// also have a line in the session note.
 func TestSteeringReportBlockTextIsEveryBlocksSentence(t *testing.T) {
 	steeringTestHome(t)
 	on := true
@@ -153,8 +231,14 @@ func TestSteeringReportBlockTextIsEveryBlocksSentence(t *testing.T) {
 	api, ctx := steeringCodexAPI(t, cfg)
 	index := api.steeringIndexUnder(ctx, cfg, "codex")
 	report := steeringReport(t, cfg, "codex", "")
-	if len(report.Entries) == 0 || report.SessionNote != "" || len(report.Invalid)+len(report.Warnings) != 0 {
+	if len(report.Entries) == 0 || len(report.Invalid)+len(report.Warnings) != 0 {
 		t.Fatalf("the built-in report is %+v", report)
+	}
+	noted := map[string]bool{"STEER-PERSISTENCE": true, "STEER-CREDENTIAL-FILE": true, "STEER-PRIVILEGED-CONTAINER": true}
+	for _, entry := range report.Entries {
+		if line := entry.NoteText; (line != "") != noted[entry.ID] || !strings.Contains(report.SessionNote, "\n- "+line) {
+			t.Errorf("%s has the line %q in the session note %q", entry.ID, line, report.SessionNote)
+		}
 	}
 	for _, ruleID := range []string{"CMD-SUDO", "PATH-SSH-KEY", "JUDGE-PII-SSN", "CISCO-CODE"} {
 		block := ruleSteeringFor(ctx, index, steerBlock, []string{ruleID})
