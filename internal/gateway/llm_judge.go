@@ -546,14 +546,7 @@ func (j *LLMJudge) RunJudges(ctx context.Context, direction, content, toolName s
 		ctx = j.withToolResultJudgeContext(ctx, toolName)
 	}
 
-	// Apply pre-judge strips from the rule pack to remove known metadata
-	// (e.g. "cli" sender name) before sending content to the LLM.
-	strippedContent := content
-	if rp := j.suppressionPack(ctx); rp != nil && rp.Suppressions != nil {
-		if runPII {
-			strippedContent = guardrail.PreJudgeStripContent(content, rp.Suppressions.PreJudgeStrips, "pii")
-		}
-	}
+	sent := content
 	content = withoutSteeringEchoOf(judgeSteering(ctx), content)
 
 	type judgeResult struct {
@@ -575,7 +568,7 @@ func (j *LLMJudge) RunJudges(ctx context.Context, direction, content, toolName s
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			v := j.runPIIJudge(ctx, strippedContent, piiDirection, toolName)
+			v := j.runPIIJudge(ctx, sent, piiDirection, toolName)
 			results <- judgeResult{verdict: v}
 		}()
 	}
@@ -1552,6 +1545,16 @@ Respond ONLY with a JSON object in this exact format:
 const minJudgeContentLen = 20
 
 func (j *LLMJudge) runPIIJudge(ctx context.Context, content, direction, toolName string) *ScanVerdict {
+	// Apply pre-judge strips from the rule pack to remove known metadata
+	// (e.g. "cli" sender name) before sending content to the LLM.
+	strip := func(text string) string {
+		if rp := j.suppressionPack(ctx); rp != nil && rp.Suppressions != nil {
+			return guardrail.PreJudgeStripContent(text, rp.Suppressions.PreJudgeStrips, "pii")
+		}
+		return text
+	}
+	sent := content
+	content = strip(content)
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" || len(trimmed) < minJudgeContentLen {
 		return allowVerdict("llm-judge-pii")
@@ -1658,6 +1661,10 @@ func (j *LLMJudge) runPIIJudge(ctx context.Context, content, direction, toolName
 			"  [llm-judge] pii: dropped %d account-metadata username(s) (dir=%s)\n",
 			dropped, direction)
 	}
+
+	// A contact address in the operator's own block message is not personal
+	// data the text discloses (GAP-0400).
+	judgeOperatorText(ctx).withoutPIIEntities(parsed, sent, strip)
 
 	verdict := j.piiToVerdictWith(j.suppressionPack(ctx), parsed, direction, toolName)
 	recordJudgeMetrics(verdict, judgeTraceFailureNone)
