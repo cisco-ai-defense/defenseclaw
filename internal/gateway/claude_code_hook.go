@@ -458,6 +458,8 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	if strings.TrimSpace(inspectedContent) != "" && verdict != nil && verdict.aiDefenseSubmitted &&
 		cfg != nil && cfg.Guardrail.IncludeHookEventContent {
 		inspectedContentPresent = true
+		// As inspectMessageContent sends it.
+		inspectedContent = a.withoutSteeringEcho(ctx, "claudecode", inspectedContent)
 	} else {
 		// Do not retain or emit content handled only by local rules or the
 		// optional judge: the canonical field is evidence of AID submission.
