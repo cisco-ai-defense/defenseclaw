@@ -39,6 +39,8 @@ import (
 // expected=claudecode,codex". Health now carries the reason for each skipped
 // connector, which setup prints.
 func TestRunGuardrailMultiPublishesWhyAConnectorDidNotStart(t *testing.T) {
+	// The connector this start brings up registers its rules for the process.
+	resetConnectorRuleCategories(t)
 	dataDir := testenv.PrivateTempDir(t)
 	agentHome := testenv.PrivateTempDir(t)
 	codexConfig := filepath.Join(agentHome, ".codex", "config.toml")
