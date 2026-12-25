@@ -331,8 +331,9 @@ func TestSteeringReportSaysWhereSteeringIsOn(t *testing.T) {
 // A custom pack's own steering replaces the built-in entries, and one that
 // cannot be read leaves only the configured entries. A finding_pattern of a
 // rule only that pack or CodeGuard's rules folder has raises no warning in any
-// scope; a misspelled one does, and so does the pack's entry for a rule a
-// configured entry steers first.
+// scope when it matches the ID as the gateway does, trimmed and without what
+// follows a ":"; a misspelled one does, and so does the pack's entry for a rule
+// a configured entry steers first.
 func TestSteeringReportOfACustomPack(t *testing.T) {
 	steeringTestHome(t)
 	const text = "Ask in the infra channel for the change."
@@ -349,31 +350,32 @@ func TestSteeringReportOfACustomPack(t *testing.T) {
 			}
 		}
 		write("pack/steering.yaml", steering)
-		write("pack/rules/acme.yaml", "version: 1\ncategory: command\nrules:\n  - {id: ACME-LEAK, pattern: 'acme-leak', title: Acme leak, severity: HIGH, confidence: 0.9, tags: [acme]}\n")
-		write("codeguard/own.yaml", "version: 1\nrules:\n  - {id: OWN-CODE, severity: high, title: Own, pattern: own-code}\n")
+		write("pack/rules/acme.yaml", "version: 1\ncategory: command\nrules:\n  - {id: ' ACME-LEAK ', pattern: 'acme-leak', title: Acme leak, severity: HIGH, confidence: 0.9, tags: [acme]}\n")
+		write("codeguard/own.yaml", "version: 1\nrules:\n  - {id: 'OWN-CODE:v2', severity: high, title: Own, pattern: own-code}\n")
 		cfg := steeringTestConfig(&on,
 			config.GuardrailSteeringEntry{ID: "OPS-LEAK", FindingPattern: "ACME-LEAK", Instead: text},
 			config.GuardrailSteeringEntry{ID: "OPS-CODE", FindingPattern: "OWN-CODE", Instead: text},
-			config.GuardrailSteeringEntry{ID: "OPS-TYPO", FindingPattern: "ACME-LEEK", Instead: text})
+			config.GuardrailSteeringEntry{ID: "OPS-TYPO", FindingPattern: "ACME-LEEK", Instead: text},
+			config.GuardrailSteeringEntry{ID: "OPS-DETAIL", FindingPattern: "OWN-CODE:v2", Instead: text})
 		cfg.Guardrail.Connectors = map[string]config.PerConnectorGuardrailConfig{"codex": {RulePackDir: filepath.Join(dir, "pack")}}
 		cfg.Scanners.CodeGuard = filepath.Join(dir, "codeguard")
 		return cfg
 	}
 
 	cfg := custom("version: 1\nsteering:\n  - {id: ACME-ENTRY, finding_pattern: ACME-LEAK, instead: '" + text + "'}\n")
-	for connector, want := range map[string][]string{"codex": {"OPS-TYPO", "ACME-ENTRY"}, "claudecode": {"OPS-TYPO"}, "": {"OPS-TYPO"}} {
+	for connector, want := range map[string][]string{"codex": {"OPS-TYPO", "OPS-DETAIL", "ACME-ENTRY"}, "claudecode": {"OPS-TYPO", "OPS-DETAIL"}, "": {"OPS-TYPO", "OPS-DETAIL"}} {
 		if got := warnedEntries(steeringReport(t, cfg, connector, "")); !slices.Equal(got, want) {
 			t.Errorf("%q: warnings of %q, want %q", connector, got, want)
 		}
 	}
 	report := steeringReport(t, cfg, "codex", "")
-	if entry := reportedEntry(t, report, "ACME-ENTRY"); entry.From != "custom-pack" || len(report.Entries) != 4 {
-		t.Errorf("%d entries, %+v; want the pack's own entry and the three configured", len(report.Entries), entry)
+	if entry := reportedEntry(t, report, "ACME-ENTRY"); entry.From != "custom-pack" || len(report.Entries) != 5 {
+		t.Errorf("%d entries, %+v; want the pack's own entry and the four configured", len(report.Entries), entry)
 	}
 
 	report = steeringReport(t, custom("version: 7\n"), "codex", "")
-	if len(report.Invalid) != 1 || !strings.Contains(report.Invalid[0].Reason, "steering.yaml") || len(report.Entries) != 3 {
-		t.Errorf("a broken steering.yaml: invalid %+v, %d entries; want its reason and the three configured", report.Invalid, len(report.Entries))
+	if len(report.Invalid) != 1 || !strings.Contains(report.Invalid[0].Reason, "steering.yaml") || len(report.Entries) != 4 {
+		t.Errorf("a broken steering.yaml: invalid %+v, %d entries; want its reason and the four configured", report.Invalid, len(report.Entries))
 	}
 
 	if err := os.RemoveAll(cfg.Guardrail.Connectors["codex"].RulePackDir); err != nil {

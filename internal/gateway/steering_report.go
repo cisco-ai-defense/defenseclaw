@@ -399,7 +399,8 @@ func ownSteeringSwitch(cfg *config.Config, scope SteeringReportScope) *bool {
 }
 
 // operatorRuleIDs are the IDs of the rules cfg's packs and CodeGuard's rules
-// folder hold. It reports false when a pack cannot be read.
+// folder hold, as steering is matched on them (steeringRuleID). It reports
+// false when a pack cannot be read.
 func operatorRuleIDs(cache *guardrail.RulePackCache, cfg *config.Config) ([]string, bool) {
 	ids := scanner.NewCodeGuardScanner(cfg.Scanners.CodeGuard).RuleIDs()
 	for _, dir := range cfg.ReferencedRulePackDirs() {
@@ -408,6 +409,9 @@ func operatorRuleIDs(cache *guardrail.RulePackCache, cfg *config.Config) ([]stri
 			return nil, false
 		}
 		ids = append(ids, pack.RuleIDs()...)
+	}
+	for i, id := range ids {
+		ids[i] = steeringRuleID(id)
 	}
 	return ids, true
 }
