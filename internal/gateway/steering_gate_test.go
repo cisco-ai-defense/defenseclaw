@@ -44,9 +44,9 @@ func hookReply(t *testing.T, cfg *config.Config, connector string, body []byte) 
 }
 
 // steering_enabled in the global rules layer covers every connector, but
-// only those in steeredHookBlocks are steered. Any other registered
-// connector's answers and refusals are steering off's, byte for byte, and its
-// rules and judge read what the agent sent.
+// only those in steeredHookBlocks are steered. The agent gateway's answers are
+// steering off's, byte for byte, and its rules and judge read what the agent
+// sent. So are the refusals of every connector whose hook shows none.
 func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 	steeringTestHome(t)
 	cwd := t.TempDir()
@@ -73,17 +73,17 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		"malformed envelope": []byte(`{"hook_event_name": 7}`),
 		"body too large":     bytes.Repeat([]byte(" "), int(apiRequestBodyMaxBytes)+1),
 	}
-	opencode := map[string][]byte{
-		"tool block":              event("tool.execute.before", shell("rm -rf ~/")),
-		"tool block key read":     event("tool.execute.before", shell("cat ~/.ssh/id_rsa")),
-		"tool allow":              event("tool.execute.before", shell("ls -la")),
-		"tool repeats steering":   event("tool.execute.before", shell("echo '"+identityEcho+"'")),
-		"tool oversize":           event("tool.execute.before", oversize),
-		"prompt repeats steering": event("session.prompt", map[string]any{"prompt": identityEcho}),
-		"prompt after steering":   event("session.prompt", map[string]any{"prompt": afterSteering}),
-		"prompt joined to it":     event("session.prompt", map[string]any{"prompt": joinedToSteering}),
-		"result joined to it":     event("tool.execute.after", map[string]any{"tool_name": "bash", "tool_input": map[string]any{"command": "ls"}, "tool_output": joinedToSteering}),
-		"session start":           event("session.created", nil),
+	unsteered := map[string][]byte{
+		"tool block":              event("PreToolUse", shell("rm -rf ~/")),
+		"tool block key read":     event("PreToolUse", shell("cat ~/.ssh/id_rsa")),
+		"tool allow":              event("PreToolUse", shell("ls -la")),
+		"tool repeats steering":   event("PreToolUse", shell("echo '"+identityEcho+"'")),
+		"tool oversize":           event("PreToolUse", oversize),
+		"prompt repeats steering": event("UserPromptSubmit", map[string]any{"prompt": identityEcho}),
+		"prompt after steering":   event("UserPromptSubmit", map[string]any{"prompt": afterSteering}),
+		"prompt joined to it":     event("UserPromptSubmit", map[string]any{"prompt": joinedToSteering}),
+		"result joined to it":     event("PostToolUse", map[string]any{"tool_name": "bash", "tool_input": map[string]any{"command": "ls"}, "tool_output": joinedToSteering}),
+		"session start":           event("SessionStart", nil),
 	}
 	on, off := true, false
 	same := func(t *testing.T, connector string, body []byte) (reply, judged string) {
@@ -99,9 +99,9 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		return without, offJudged
 	}
 	blocked, judgedEcho := 0, false
-	for name, body := range opencode {
-		t.Run("opencode/"+name, func(t *testing.T) {
-			reply, judged := same(t, "opencode", body)
+	for name, body := range unsteered {
+		t.Run(name, func(t *testing.T) {
+			reply, judged := same(t, gatewayconnector.AgentGatewayConnectorName, body)
 			if strings.Contains(reply, `"action":"block"`) {
 				blocked++
 			}
@@ -112,7 +112,7 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		t.Errorf("control: %d of the calls block and the judge read the steering text: %t; the cases prove too little", blocked, judgedEcho)
 	}
 	for _, connector := range gatewayconnector.NewDefaultRegistry().Names() {
-		if steeredHookBlocks[connector] != nil {
+		if len(steeredHookBlocks[connector]) > 0 && connector != "amp" && connector != "opencode" {
 			continue
 		}
 		for name, body := range refusals {

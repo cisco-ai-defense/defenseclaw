@@ -378,26 +378,26 @@ async def test_the_keys_run_the_exact_commands_and_the_highlight_follows_its_ent
 
 async def test_posture_at_80x24_offers_t_only_where_the_gateway_steers(tmp_path, monkeypatch) -> None:
     steered = [replace(row, steering=row.scope != "claudecode") for row in test_policies_panel.POSTURES]
-    opencode = replace(steered[1], scope="opencode")
-    monkeypatch.setattr(test_policies_panel, "POSTURES", [*steered, opencode])
+    zeptoclaw = replace(steered[1], scope="zeptoclaw")
+    monkeypatch.setattr(test_policies_panel, "POSTURES", [*steered, zeptoclaw])
     app, asked, runs = steering_app(tmp_path, monkeypatch)
 
     def marks() -> dict[str, str]:
         rows = [line.strip("│┃ ").split() for line in screen_text(app).splitlines()]
-        return {row[0]: row[-1] for row in rows if row and row[0] in {"global", "codex", "claudecode", "opencode"}}
+        return {row[0]: row[-1] for row in rows if row and row[0] in {"global", "codex", "claudecode", "zeptoclaw"}}
 
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
         await pilot.press("P")
-        await until(pilot, lambda: marks() == {"global": "●", "codex": "●", "claudecode": "○", "opencode": "-"})
+        await until(pilot, lambda: marks() == {"global": "●", "codex": "●", "claudecode": "○", "zeptoclaw": "-"})
         await pilot.press("down")
         assert "t steering" in screen_text(app)
         await pilot.press("t", "enter")
         await until(pilot, lambda: runs)
-        await pilot.press("down", "down")  # opencode
+        await pilot.press("down", "down")  # zeptoclaw
         assert "p pack" in screen_text(app) and "t steering" not in screen_text(app)
         await pilot.press("t")
-        assert "DefenseClaw doesn't steer opencode." in screen_text(app)
+        assert "DefenseClaw doesn't steer zeptoclaw." in screen_text(app)
         await app.workers.wait_for_complete()
     assert runs == [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))]
     # One answer serves every row, until the change. The modal needs the scope's own.

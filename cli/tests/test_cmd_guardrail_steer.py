@@ -378,18 +378,18 @@ def test_a_bad_name_is_shown(steer, args, shown) -> None:
 
 
 def test_a_connector_the_gateway_does_not_steer_is_refused(steer) -> None:
-    steer.write(connectors={"codex": {}, "opencode": {}})
+    steer.write(connectors={"codex": {}, "zeptoclaw": {}})
     before = steer.path.read_bytes()
     for args in (
         ("enable",), ("enable", "STEER-ENV-FILE"), ("disable", "STEER-SUDO"), ("list",),
         ("add", "STEER-SUDO", "--instead", SUDO_TEXT),
     ):
-        said = steer(*args, "--connector", "opencode", code=1)
-        assert "DefenseClaw doesn't steer OpenCode." in said and "Codex" not in said
+        said = steer(*args, "--connector", "zeptoclaw", code=1)
+        assert "DefenseClaw doesn't steer ZeptoClaw." in said and "Codex" not in said
     assert steer.path.read_bytes() == before
     # Turning it on everywhere works, and names the agent that stays without it.
     steer.gateway.switches = {}
-    assert "Steering is on for every steered agent. Blocks stay the same. DefenseClaw doesn't steer OpenCode." in steer("enable")
+    assert "Steering is on for every steered agent. Blocks stay the same. DefenseClaw doesn't steer ZeptoClaw." in steer("enable")
 
 
 def test_advice_for_an_agent_without_a_session_note_says_it_does_nothing(steer) -> None:
@@ -592,9 +592,9 @@ def status(steer, monkeypatch):
 
 
 def test_status_shows_steering_per_connector(steer, status, monkeypatch) -> None:
-    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": {}, "opencode": {}})
-    steer.gateway.wire["scopes"].append({"connector": "opencode", "profile": "", "set": None, "on": True})
-    assert status.steering() == {"codex": "on", "claudecode": "off", "opencode": "off"}
+    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": {}, "zeptoclaw": {}})
+    steer.gateway.wire["scopes"].append({"connector": "zeptoclaw", "profile": "", "set": None, "on": True})
+    assert status.steering() == {"codex": "on", "claudecode": "off", "zeptoclaw": "off"}
     monkeypatch.setattr(cmd_guardrail, "_terminal_width", lambda: 120)
     header, _rule, *rows = [line.split() for line in status().splitlines() if line.startswith("      ")]
     assert header[-1] == "Steer" and [row[-1] for row in rows if row[0] == "Codex"] == ["on"]
