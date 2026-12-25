@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
+	"sync"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
@@ -37,7 +39,7 @@ type SteeringReport struct {
 	// (sessionNoteConnectors).
 	SessionNote string `json:"session_note"`
 	// Invalid is what the gateway leaves out; Warnings are entries it keeps
-	// that no rule can reach.
+	// whose text no known rule's block carries.
 	Invalid  []SteeringReportIssue   `json:"invalid"`
 	Warnings []SteeringReportWarning `json:"warnings"`
 }
@@ -79,7 +81,7 @@ type SteeringReportIssue struct {
 	NoteOnly bool   `json:"note_only"`
 }
 
-// SteeringReportWarning is an entry that does nothing as it is written.
+// SteeringReportWarning is an entry whose text no known rule's block carries.
 type SteeringReportWarning struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
@@ -133,7 +135,7 @@ func ReportSteering(cfg *config.Config, connectorName, profile string, proposed 
 		WireVersion:       steeringReportWireVersion,
 		SteeredConnectors: []string{},
 		Scope:             SteeringReportScope{Connector: name, Profile: profile},
-		Scopes:            steeringScopeStates(cfg, derived),
+		Scopes:            steeringScopeStates(cfg, derived, name),
 		Entries:           []SteeringReportEntry{},
 		Invalid:           []SteeringReportIssue{},
 		Warnings:          []SteeringReportWarning{},
@@ -144,7 +146,8 @@ func ReportSteering(cfg *config.Config, connectorName, profile string, proposed 
 	if steeringDeployment(cfg) {
 		report.SteeredConnectors = slices.Sorted(maps.Keys(steeredHookBlocks))
 	}
-	ownRuleIDs := func() ([]string, bool) { return operatorRuleIDs(cache, cfg) }
+	ownRuleIDs := sync.OnceValues(func() ([]string, bool) { return operatorRuleIDs(cache, cfg) })
+	answeredEarlier := index.AnsweredEarlier(ownRuleIDs)
 	for _, entry := range index.List(steeringLayers(scoped, name)) {
 		row := SteeringReportEntry{ID: entry.ID, On: entry.On, From: entry.From, FindingPattern: entry.FindingPattern,
 			Preventive: entry.Preventive, Why: entry.Why, Instead: entry.Instead}
@@ -154,6 +157,10 @@ func ReportSteering(cfg *config.Config, connectorName, profile string, proposed 
 		report.Entries = append(report.Entries, row)
 		if entry.On && entry.From != guardrail.SteeringFromBuiltin && entry.MatchesNoRule(ownRuleIDs) {
 			report.Warnings = append(report.Warnings, SteeringReportWarning{ID: entry.ID, Reason: "finding_pattern matches no rule"})
+		}
+		if earlier := answeredEarlier[entry.ID]; len(earlier) > 0 {
+			report.Warnings = append(report.Warnings, SteeringReportWarning{ID: entry.ID,
+				Reason: "every known rule it matches is answered by an earlier entry: " + strings.Join(earlier, ", ")})
 		}
 	}
 	for _, issue := range index.Invalid {
@@ -184,8 +191,9 @@ func steeringLayers(cfg *config.Config, connector string) []guardrail.SteeringLa
 }
 
 // steeringScopeStates is the switch of every connector, of each connector cfg
-// names or the gateway steers, and of each profile and its connectors.
-func steeringScopeStates(cfg *config.Config, derived map[string]config.DerivedGuardrailProfile) []SteeringScopeState {
+// names or the gateway steers, and of each profile and its connectors. asked,
+// unless "", is in each of them also where cfg does not name it.
+func steeringScopeStates(cfg *config.Config, derived map[string]config.DerivedGuardrailProfile, asked string) []SteeringScopeState {
 	own := func(rules *config.GuardrailRulesConfig) *bool {
 		if rules == nil {
 			return nil
@@ -207,6 +215,9 @@ func steeringScopeStates(cfg *config.Config, derived map[string]config.DerivedGu
 	}
 	named := func(connectors map[string]config.PerConnectorGuardrailConfig) map[string]*bool {
 		sets := map[string]*bool{}
+		if asked != "" {
+			sets[asked] = nil
+		}
 		for name, settings := range connectors {
 			sets[config.NormalizeConnectorName(name)] = own(settings.Rules)
 		}

@@ -11,8 +11,8 @@ import (
 // WithSteeringEntry is a private copy of c with entry saved in the
 // guardrail.rules.steering list of the scope connector and profile name ("" for
 // every connector, or no profile), as `defenseclaw guardrail steer add` saves
-// it: at the end, in place of every entry with its id there. Nothing is
-// written.
+// it: in place of the first entry with its id there, without the others, else
+// at the end. Nothing is written.
 func (c *Config) WithSteeringEntry(connector, profile string, entry GuardrailSteeringEntry) (*Config, error) {
 	out, err := copyConfigSharingProfiles(c)
 	if err != nil {
@@ -23,9 +23,13 @@ func (c *Config) WithSteeringEntry(connector, profile string, entry GuardrailSte
 		if rules != nil {
 			next = *rules
 		}
-		next.Steering = append(slices.DeleteFunc(slices.Clone(next.Steering), func(e GuardrailSteeringEntry) bool {
-			return e.ID == entry.ID
-		}), entry)
+		sameID := func(e GuardrailSteeringEntry) bool { return e.ID == entry.ID }
+		position := slices.IndexFunc(next.Steering, sameID)
+		next.Steering = slices.DeleteFunc(slices.Clone(next.Steering), sameID)
+		if position < 0 {
+			position = len(next.Steering)
+		}
+		next.Steering = slices.Insert(next.Steering, position, entry)
 		return &next
 	}
 	withConnector := func(connectors map[string]PerConnectorGuardrailConfig) map[string]PerConnectorGuardrailConfig {

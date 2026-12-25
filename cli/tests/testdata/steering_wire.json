@@ -12,7 +12,8 @@
     {"connector": "devin", "profile": "", "set": null, "on": true},
     {"connector": "hermes", "profile": "", "set": null, "on": true},
     {"connector": "kiro", "profile": "", "set": null, "on": true},
-    {"connector": "", "profile": "contractors", "set": null, "on": true}
+    {"connector": "", "profile": "contractors", "set": null, "on": true},
+    {"connector": "codex", "profile": "contractors", "set": null, "on": true}
   ],
   "entries": [
     {

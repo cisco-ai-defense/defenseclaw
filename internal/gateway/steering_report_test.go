@@ -127,12 +127,12 @@ func TestSteeringReportIsWhatTheLiveGatewaySends(t *testing.T) {
 				t.Errorf("entry %+v, want one from %s with a block text", entry, tc.from)
 			}
 			reason := nativeDecisionReason(steeringHookAnswer(t, api, ctx, tc.connector, steeringDeleteCall))
-			on := reportedScope(t, report, tc.connector, "").On
-			if tc.profile != "" {
-				on = tc.profile != "quiet"
-				if got := reportedScope(t, report, "", tc.profile); got.On != on {
-					t.Errorf("scope %+v, want on %t", got, on)
-				}
+			on := reportedScope(t, report, tc.connector, tc.profile).On
+			if got := reportedScope(t, report, "", tc.profile); got.On != on {
+				t.Errorf("scope %+v, want on %t", got, on)
+			}
+			if got := reportedScope(t, steeringReport(t, cfg, tc.connector, ""), tc.connector, tc.profile); got.On != on {
+				t.Errorf("the connector's own report says %+v, want on %t", got, on)
 			}
 			if strings.HasSuffix(reason, entry.BlockText) != on || !strings.Contains(reason, "CMD-RM-RF") {
 				t.Errorf("steering is on: %t, block text %q, but the real block says %q", on, entry.BlockText, reason)
@@ -247,7 +247,8 @@ func TestSteeringReportSaysWhereSteeringIsOn(t *testing.T) {
 // A custom pack's own steering replaces the built-in entries, and one that
 // cannot be read leaves only the configured entries. A finding_pattern of a
 // rule only that pack or CodeGuard's rules folder has raises no warning in any
-// scope; a misspelled one does.
+// scope; a misspelled one does, and so does the pack's entry for a rule a
+// configured entry steers first.
 func TestSteeringReportOfACustomPack(t *testing.T) {
 	steeringTestHome(t)
 	const text = "Ask in the infra channel for the change."
@@ -276,10 +277,9 @@ func TestSteeringReportOfACustomPack(t *testing.T) {
 	}
 
 	cfg := custom("version: 1\nsteering:\n  - {id: ACME-ENTRY, finding_pattern: ACME-LEAK, instead: '" + text + "'}\n")
-	for _, connector := range []string{"codex", "claudecode", ""} {
-		report := steeringReport(t, cfg, connector, "")
-		if len(report.Warnings) != 1 || report.Warnings[0].ID != "OPS-TYPO" {
-			t.Errorf("%q: warnings %+v, want OPS-TYPO alone", connector, report.Warnings)
+	for connector, want := range map[string][]string{"codex": {"OPS-TYPO", "ACME-ENTRY"}, "claudecode": {"OPS-TYPO"}, "": {"OPS-TYPO"}} {
+		if got := warnedEntries(steeringReport(t, cfg, connector, "")); !slices.Equal(got, want) {
+			t.Errorf("%q: warnings of %q, want %q", connector, got, want)
 		}
 	}
 	report := steeringReport(t, cfg, "codex", "")
@@ -297,6 +297,47 @@ func TestSteeringReportOfACustomPack(t *testing.T) {
 	}
 	if report := steeringReport(t, cfg, "claudecode", ""); len(report.Warnings) != 0 {
 		t.Errorf("with a pack that cannot be read, warnings %+v are not certain", report.Warnings)
+	}
+}
+
+func warnedEntries(report *SteeringReport) []string {
+	var ids []string
+	for _, warning := range report.Warnings {
+		ids = append(ids, warning.ID)
+	}
+	return ids
+}
+
+// An entry is reported when an earlier one steers every rule it matches, and
+// only then. A reworded entry keeps its place.
+func TestSteeringReportWarnsOfAnEntryAnEarlierOneAnswers(t *testing.T) {
+	steeringTestHome(t)
+	const text = "Move the folder to the project trash directory."
+	on := true
+	cfg := steeringTestConfig(&on,
+		config.GuardrailSteeringEntry{ID: "OPS-FIRST", FindingPattern: "CMD-RM-RF", Instead: text},
+		config.GuardrailSteeringEntry{ID: "OPS-WIDER", FindingPattern: "CMD-(?:RM-RF|MKFS)", Instead: text})
+	for _, tc := range []struct {
+		id, pattern string
+		want        []string
+	}{
+		{"OPS-NEW", "CMD-RM-RF", []string{"OPS-NEW: OPS-FIRST"}},
+		{"OPS-NEW", "CMD-RM-RF|CMD-MKFS", []string{"OPS-NEW: OPS-WIDER, OPS-FIRST"}},
+		{"OPS-NEW", "CMD-(?:RM-RF|SUDO)", nil},
+		{"OPS-FIRST", "CMD-RM-RF", nil},
+		{"OPS-FIRST", "CMD-(?:RM-RF|MKFS)", []string{"OPS-WIDER: OPS-FIRST"}},
+	} {
+		report, err := ReportSteering(cfg, "", "", &config.GuardrailSteeringEntry{ID: tc.id, FindingPattern: tc.pattern, Instead: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, warning := range report.Warnings {
+			got = append(got, warning.ID+": "+strings.TrimPrefix(warning.Reason, "every known rule it matches is answered by an earlier entry: "))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s for %s: warnings %q, want %q", tc.id, tc.pattern, got, tc.want)
+		}
 	}
 }
 

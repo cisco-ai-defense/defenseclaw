@@ -6,6 +6,7 @@ package guardrail
 import (
 	"cmp"
 	_ "embed"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -151,4 +152,32 @@ func (e SteeringEntry) MatchesNoRule(own func() ([]string, bool)) bool {
 	}
 	ids, complete := own()
 	return complete && !slices.ContainsFunc(ids, whole.MatchString)
+}
+
+// AnsweredEarlier is, by ID, each entry that steers no known rule because an
+// earlier entry matches every rule ID it matches (Corrective), with the IDs of
+// those entries. The known rules are those of MatchesNoRule. It is nil when
+// own cannot tell.
+func (x *SteeringIndex) AnsweredEarlier(own func() ([]string, bool)) map[string][]string {
+	shipped, err := builtinRuleIDs()
+	configured, complete := own()
+	if err != nil || !complete {
+		return nil
+	}
+	steers, earlier := map[string]bool{}, map[string][]string{}
+	for _, ruleID := range slices.Concat(shipped, configured) {
+		first := ""
+		for _, matcher := range x.entries {
+			id := matcher.entry.ID
+			switch {
+			case matcher.pattern == nil || !matcher.pattern.MatchString(ruleID):
+			case first == "":
+				first, steers[id] = id, true
+			case !slices.Contains(earlier[id], first):
+				earlier[id] = append(earlier[id], first)
+			}
+		}
+	}
+	maps.DeleteFunc(earlier, func(id string, _ []string) bool { return steers[id] })
+	return earlier
 }
