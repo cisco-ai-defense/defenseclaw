@@ -237,6 +237,16 @@ def test_soft_problems_are_saved_with_a_warning(steer) -> None:
     assert steer.guardrail()["rules"]["steering"][0]["id"] == "OPS-LONG"
 
 
+def test_add_after_a_wider_scope_turned_the_entry_off_keeps_the_reason(steer) -> None:
+    steer.write({"steering": [{"id": "STEER-ENV-FILE"}]}, connectors={"codex": {"mode": "action"}, "claudecode": {}})
+    off = next(e for e in WIRE["entries"] if e["id"] == "STEER-ENV-FILE")
+    assert not off["on"] and off["why"]
+    steer("add", "STEER-ENV-FILE", "--instead", SUDO_TEXT, "--connector", "codex")
+    assert steer.guardrail()["connectors"]["codex"]["rules"]["steering"] == [
+        {"id": "STEER-ENV-FILE", "why": off["why"], "instead": SUDO_TEXT}
+    ]
+
+
 def test_a_wider_scope_that_turned_an_entry_off_is_named(steer) -> None:
     steer.write({"steering": [{"id": "STEER-ENV-FILE"}]}, connectors={"codex": {"mode": "action"}, "claudecode": {}})
     before = steer.path.read_bytes()
@@ -315,6 +325,31 @@ def test_advice_for_an_agent_without_a_session_note_says_it_does_nothing(steer) 
         assert "This agent's sessions get no note, so this entry does nothing." in steer(*args, "--connector", "cursor")
 
 
+def test_a_device_the_gateway_never_steers_is_refused(steer, monkeypatch) -> None:
+    steer.write({"steering_enabled": False, "steering": [OWN]})
+    before = steer.path.read_bytes()
+    steer.gateway.wire["steered_connectors"] = []
+    for row in steer.gateway.wire["scopes"]:
+        row["on"] = False
+
+    def no_lock(*_args, **_kwargs):
+        raise AssertionError("only an administrator can take the lock on a managed device")
+
+    monkeypatch.setattr(config_writer, "hold_lock", no_lock)
+    for args in (
+        ("enable",), ("disable",), ("enable", "--connector", "codex"), ("enable", "STEER-ENV-FILE"),
+        ("disable", "STEER-SUDO"), ("add", "STEER-SUDO", "--instead", SUDO_TEXT), ("remove", "OPS-DELETE"),
+    ):
+        said = steer(*args, code=1)
+        assert "This device is managed, so DefenseClaw doesn't steer its agents. Nothing was changed." in said
+    for args in (("list",), ("list", "STEER-SUDO"), ("list", "--connector", "codex")):
+        said = steer(*args, code=1)
+        assert "This device is managed" in said and "Turn it on" not in said and "is told" not in said
+    assert json.loads(steer("list", "--json"))["steered_connectors"] == []
+    assert steer.path.read_bytes() == before
+    steer.app.logger.log_config_change.assert_not_called()
+
+
 def test_the_audit_row_and_the_write_reason_have_no_text(steer) -> None:
     steer("add", "STEER-SUDO", "--instead", SUDO_TEXT, "--why", SUDO_WHY, "--connector", "codex")
     steer.app.logger.log_config_change.assert_called_once_with(
@@ -361,8 +396,9 @@ def test_an_older_gateway_says_to_upgrade(steer, failure) -> None:
     assert "rules" not in steer.guardrail()
 
 
-def test_the_gateways_own_error_is_shown(steer) -> None:
-    steer.gateway.failure = (2, "Error: rulepack steering: there is no profile 'x'\nUsage: ...")
+@pytest.mark.parametrize("logged", ["", "2026/12/25 06:29:08 defenseclaw_accept object=\"AdminFile\"\n" * 40])
+def test_the_gateways_own_error_is_shown(steer, logged) -> None:
+    steer.gateway.failure = (2, f"{logged}Error: rulepack steering: there is no profile 'x'\nUsage: ...")
     assert "Can't read the steering: there is no profile 'x'." in steer("list", code=1)
 
 
@@ -394,7 +430,22 @@ def test_list_of_one_entry_shows_the_exact_text(steer) -> None:
     assert [row["id"] for row in one["entries"]] == ["STEER-SUDO"] and one["invalid"] == []
 
 
+def test_an_entry_of_a_profiles_connector_names_both(steer) -> None:
+    own = {"id": "STEER-SUDO", "instead": SUDO_TEXT}
+    steer.write(profiles={"contractors": {"rules": {"steering": [OWN]}, "connectors": {"codex": {"rules": {"steering": [own]}}}}})
+    steer.gateway.entry("STEER-SUDO", **{"from": "profile"})
+    steer.gateway.entry("OPS-DELETE", **{"from": "profile"})
+    scope = ("--profile", "contractors", "--connector", "codex")
+    assert "STEER-SUDO on · set for Codex in profile contractors" in (shown := steer("list", *scope))
+    assert "OPS-DELETE on · set for profile contractors" in shown
+    assert "STEER-SUDO on · set for profile contractors" in steer("list", "--profile", "contractors")
+
+
 def test_text_for_a_scope_with_steering_off_says_how_to_turn_it_on(steer) -> None:
+    off = "Steering is off for Claude Code. Turn it on with: defenseclaw guardrail steer enable --connector claudecode"
+    for entry in ((), ("STEER-SUDO",), ("STEER-ENV-FILE",)):
+        assert off in steer("list", *entry, "--connector", "claudecode")
+        assert "Steering is off" not in steer("list", *entry, "--connector", "codex")
     said = steer("add", "STEER-SUDO", "--instead", SUDO_TEXT, "--connector", "claudecode")
     assert "Steering is off for Claude Code" in said
     assert "defenseclaw guardrail steer enable --connector claudecode" in said
@@ -437,6 +488,19 @@ def test_status_asks_no_gateway_while_nothing_is_steered(steer, status, rules) -
     steer.write(rules)
     assert status.steering() == {"codex": "off", "claudecode": "off"}
     assert not steer.gateway.calls
+
+
+def test_status_says_that_a_managed_device_is_never_steered(steer, status, monkeypatch) -> None:
+    steer.write({"steering_enabled": True})
+    steer.gateway.wire["steered_connectors"] = []
+    assert status.steering() == {"codex": "off", "claudecode": "off"}
+    never = "This device is managed, so DefenseClaw doesn't steer its agents."
+    assert never in " ".join(status().split())
+    assert any(never in warning for warning in json.loads(status("--json"))["warnings"])
+    # Secure Client keeps its table, and says the same.
+    monkeypatch.setattr("defenseclaw.commands.cmd_status._enterprise_profile", lambda _cfg: "secure_client")
+    answer = json.loads(status("--json"))
+    assert "steering" not in answer["connectors"][0] and never in answer["warnings"][0]
 
 
 def test_status_still_answers_when_the_gateway_cannot_say(steer, status) -> None:

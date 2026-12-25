@@ -29,7 +29,7 @@ type SteeringLayer struct {
 }
 
 // ListedSteering is one entry of a composed pack as an operator sees it. One
-// that is off is the opt-out that turned it off, so it has no text.
+// that is off is the opt-out that turned it off, with the Why it had.
 type ListedSteering struct {
 	SteeringEntry
 	On bool
@@ -76,7 +76,8 @@ func (x *SteeringIndex) List(layers []SteeringLayer) []ListedSteering {
 	for id, set := range last {
 		turnsOffNothing := slices.ContainsFunc(x.Invalid, func(issue SteeringIssue) bool { return issue.ID == id })
 		if set.off && !turnsOffNothing {
-			rows = append(rows, row{ListedSteering{SteeringEntry: SteeringEntry{ID: id}, From: layers[set.layer].Scope}, set})
+			off := SteeringEntry{ID: id, Why: x.turnedOffWhy[id]}
+			rows = append(rows, row{ListedSteering{SteeringEntry: off, From: layers[set.layer].Scope}, set})
 		}
 	}
 	slices.SortStableFunc(rows, func(a, b row) int {

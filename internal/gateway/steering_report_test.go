@@ -137,8 +137,8 @@ func TestSteeringReportIsWhatTheLiveGatewaySends(t *testing.T) {
 			if strings.HasSuffix(reason, entry.BlockText) != on || !strings.Contains(reason, "CMD-RM-RF") {
 				t.Errorf("steering is on: %t, block text %q, but the real block says %q", on, entry.BlockText, reason)
 			}
-			if off := reportedEntry(t, report, "STEER-ENV-FILE"); off.On || off.From != "global" || off.BlockText != "" {
-				t.Errorf("the opt-out is listed as %+v, want it off from global", off)
+			if off := reportedEntry(t, report, "STEER-ENV-FILE"); off.On || off.From != "global" || off.BlockText != "" || off.Why == "" {
+				t.Errorf("the opt-out is listed as %+v, want it off from global with the reason it had", off)
 			}
 		})
 	}
@@ -206,26 +206,33 @@ func TestSteeringReportShowsTheSessionNoteWhereASessionGetsIt(t *testing.T) {
 	}
 }
 
+// A managed deployment is off in every scope and names no steered connector,
+// which is how `guardrail steer` knows that it can't be steered.
 func TestSteeringReportSaysWhereSteeringIsOn(t *testing.T) {
 	steeringTestHome(t)
 	on := true
+	agents, none := []string{"antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro"}, []string{}
 	for _, tc := range []struct {
 		name      string
 		configure func(*config.Config)
 		on        bool
+		steered   []string
 	}{
-		{"per user", func(*config.Config) {}, true},
-		{"off", func(cfg *config.Config) { cfg.Guardrail.Rules.SteeringEnabled = nil }, false},
+		{"per user", func(*config.Config) {}, true, agents},
+		{"off", func(cfg *config.Config) { cfg.Guardrail.Rules.SteeringEnabled = nil }, false, agents},
 		{"standalone managed", func(cfg *config.Config) {
 			cfg.DeploymentMode, cfg.Enterprise.Profile = managed.DeploymentModeManagedEnterprise, managed.ProfileStandalone
-		}, false},
+		}, false, none},
 		{"Secure Client", func(cfg *config.Config) {
 			cfg.DeploymentMode, cfg.Enterprise.Profile = managed.DeploymentModeManagedEnterprise, managed.ProfileSecureClient
-		}, false},
+		}, false, none},
 	} {
 		cfg := steeringTestConfig(&on)
 		tc.configure(cfg)
 		report := steeringReport(t, cfg, "opencode", "")
+		if report.SteeredConnectors == nil || !slices.Equal(report.SteeredConnectors, tc.steered) {
+			t.Errorf("%s: steered connectors %#v, want %q", tc.name, report.SteeredConnectors, tc.steered)
+		}
 		for connector, want := range map[string]bool{"": tc.on, "codex": tc.on, "claudecode": tc.on, "cursor": tc.on} {
 			if got := reportedScope(t, report, connector, ""); got.On != want {
 				t.Errorf("%s: scope %+v, want on %t", tc.name, got, want)

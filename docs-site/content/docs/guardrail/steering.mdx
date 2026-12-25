@@ -103,9 +103,12 @@ defenseclaw guardrail steer list STEER-SUDO
     A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves.
 ```
 
+While steering is off for the scope, the answer also says so and names the command that turns it on.
+
 - `disable ID` keeps the text you wrote, and `enable ID` brings it back.
 - `remove ID` drops only your entry. The entry it replaced, from a wider scope or the pack, applies again.
-- Every command takes `--json`. The commands that change something exit with code `3` on a [managed device](/docs/reference/cli#managed-devices-and-exit-code-3).
+- Every command takes `--json`.
+- A managed device is never steered. There `list` says so, and the commands that change something save nothing and exit with an error ([code `3`](/docs/reference/cli#managed-devices-and-exit-code-3) on a managed standalone device).
 
 ### Choose a scope
 
@@ -133,7 +136,7 @@ defenseclaw guardrail steer add STEER-SUDO --instead "Ask in the #infra channel 
 | Option | What it sets |
 | --- | --- |
 | `--instead TEXT` | Required. What the agent should do, written for the agent. |
-| `--why TEXT` | Why the step is stopped. Leave it out to keep the entry's current reason. |
+| `--why TEXT` | Why the step is stopped. Leave it out to keep the entry's current reason, also when a wider scope turned the entry off. |
 | `--finding REGEX` | The rule IDs the entry applies to. A new ID needs it, unless the entry is `--preventive`. Leave it out to keep the entry's current rules. |
 | `--preventive` | Also puts `--instead` in the [session note](#session-note). |
 

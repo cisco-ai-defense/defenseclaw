@@ -110,7 +110,8 @@ func TestMatchesNoRuleWarnsOnlyWhenItIsCertain(t *testing.T) {
 }
 
 // List keeps the order the gateway matches in, puts an opt-out where it was
-// written, and names the narrowest scope that set each entry.
+// written with the reason it turned off, and names the narrowest scope that set
+// each entry.
 func TestListedSteeringFollowsTheComposedOrder(t *testing.T) {
 	const text = "Ask in the infra channel for the change."
 	layers := []SteeringLayer{
@@ -121,7 +122,7 @@ func TestListedSteeringFollowsTheComposedOrder(t *testing.T) {
 			{ID: "NO-SUCH-ENTRY"},
 		}},
 		{Scope: "connector", Entries: []SteeringEntry{
-			{ID: "STEER-SUDO", Instead: text}, // reworded, then turned off
+			{ID: "STEER-SUDO", Why: "Only the platform team may raise privileges.", Instead: text}, // reworded, then turned off
 			{ID: "STEER-SUDO"},
 			{ID: "OPS-NARROW", FindingPattern: "CMD-MKFS", Instead: text},
 			{ID: "OPS-SHORT", FindingPattern: "CMD-MKFS", Instead: "too short"},
@@ -137,18 +138,30 @@ func TestListedSteeringFollowsTheComposedOrder(t *testing.T) {
 	}
 	index := pack.SteeringIndex()
 	var head, on []string
+	offWhy := map[string]string{}
 	for i, listed := range index.List(layers) {
 		if i < 5 {
 			head = append(head, fmt.Sprintf("%s %s %t", listed.ID, listed.From, listed.On))
 		}
 		if listed.On {
 			on = append(on, listed.ID)
+		} else {
+			offWhy[listed.ID] = listed.Why
 		}
 	}
 	want := []string{"STEER-SUDO connector false", "OPS-NARROW connector true", "OPS-WIDE global true", "STEER-ENV-FILE global false",
 		index.entries[2].entry.ID + " built-in true"}
 	if !slices.Equal(head, want) {
 		t.Errorf("listed %q, want %q", head, want)
+	}
+	wantWhy := map[string]string{"STEER-SUDO": "Only the platform team may raise privileges."}
+	for _, entry := range loadBundledPack(t, "default").Steering.Entries {
+		if entry.ID == "STEER-ENV-FILE" {
+			wantWhy[entry.ID] = entry.Why
+		}
+	}
+	if wantWhy["STEER-ENV-FILE"] == "" || !maps.Equal(offWhy, wantWhy) {
+		t.Errorf("entries that are off have the reasons %q, want %q", offWhy, wantWhy)
 	}
 	var matched []string
 	for _, matcher := range index.entries {

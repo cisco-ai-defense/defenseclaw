@@ -58,7 +58,7 @@ import re
 import shutil
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -865,8 +865,8 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
             )
 
 
-def _steering_states(app: AppContext, connectors: list[str]) -> dict[str, str]:
-    """``on`` or ``off`` per connector; ``unknown`` when the gateway can't say.
+def _steering_states(app: AppContext, connectors: list[str]) -> tuple[dict[str, str], str]:
+    """``on`` or ``off`` per connector, ``unknown`` when the gateway can't say, and a warning ("" for none).
 
     The gateway decides which connectors it steers. It is asked only when a
     guardrail or automatic-protection block turns steering on.
@@ -877,13 +877,15 @@ def _steering_states(app: AppContext, connectors: list[str]) -> dict[str, str]:
     blocks = [app.cfg.guardrail, *(getattr(app.cfg.guardrail, "connectors", None) or {}).values()]
     blocks += [getattr(entry, "guardrail", None) for entry in (ap, *(getattr(ap, "connectors", None) or {}).values())]
     if not any(getattr(getattr(block, "rules", None), "steering_enabled", None) is True for block in blocks):
-        return dict.fromkeys(connectors, "off")
+        return dict.fromkeys(connectors, "off"), ""
     try:
         report = config_inspect.steering_report(config_path=str(config_path_for_data_dir(app.cfg.data_dir)))
     except config_inspect.ConfigInspectError:
-        return dict.fromkeys(connectors, "unknown")
+        return dict.fromkeys(connectors, "unknown"), ""
     on = {row.connector for row in report.scopes if row.on and not row.profile} & set(report.steered_connectors)
-    return {name: "on" if normalize_connector(name) in on else "off" for name in connectors}
+    states = {name: "on" if normalize_connector(name) in on else "off" for name in connectors}
+    ignored = f"config.yaml turns steering on, but it has no effect here. {_UNSTEERED_DEVICE}"
+    return states, ignored if report.unsteered_device else ""
 
 
 def _echo_status_json(
@@ -1077,10 +1079,10 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     rows: list[dict[str, tuple[str, str]]] = []
     any_disabled = False
-    steering = {} if secure_client else _steering_states(app, actives)
+    steering, steering_ignored = _steering_states(app, actives)
     runtime_drift_rows: list[str] = []
     runtime_limit_rows: list[str] = []
-    posture_rows: list[str] = []
+    posture_rows: list[str] = [steering_ignored] if steering_ignored else []
     for name in actives:
         if not secure_client and normalize_connector(name) == "cursor":
             from defenseclaw.cursor_contract import cursor_prompt_hook_limitation
@@ -1240,7 +1242,7 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
                 "scan": (scan_raw, _style_scan_value(scan_raw)),
                 "judge": (judge_raw, _style_on_off(judge_raw)),
                 # Secure Client keeps the table without this column.
-                **({"steering": (steering[name], _style_on_off(steering[name]))} if name in steering else {}),
+                **({} if secure_client else {"steering": (steering[name], _style_on_off(steering[name]))}),
             }
         )
     from defenseclaw.gateway import current_user_guardrail_profile, gateway_reload_notice
@@ -5950,8 +5952,11 @@ def steer_list_cmd(
             state = _style_on_off("on" if row.on else "off")
             ux.echo(f"  • {_scope_words(row.connector or None, row.profile or None)}: {state}{ux.dim(own)}")
         click.echo()
+    # The gateway says "profile" for an entry of a profile's connector too.
+    own = _steering_entries_now(app, connector_key, profile_name) if connector_key and profile_name else []
     for entry in entries:
-        origin = f" · {_steering_source(entry.source, connector_key, profile_name)}"
+        source = "here" if any(_has_steering_id(e, entry.id) for e in own) else entry.source
+        origin = f" · {_steering_source(source, connector_key, profile_name)}"
         if sid and entry.finding_pattern:
             origin += f" · rules {entry.finding_pattern}"
         ux.echo(f"  {ux.accent(entry.id)}  {_style_on_off('on' if entry.on else 'off')}{ux.dim(origin)}")
@@ -5967,18 +5972,18 @@ def steer_list_cmd(
     for notice in [*invalid, *warnings]:
         # Without an ID the reason names the place in the list.
         ux.warn(f"{notice.id}: {notice.reason}" if notice.id else notice.reason, indent="  ")
-    if sid:
-        return
-    if report.session_note:
+    if not sid:
+        if report.session_note:
+            click.echo()
+            ux.echo(f"  Every new {report.new_session} is told:")
+            for line in report.session_note.splitlines():
+                ux.echo(f"    {line}")
         click.echo()
-        ux.echo(f"  Every new {report.new_session} is told:")
-        for line in report.session_note.splitlines():
-            ux.echo(f"    {line}")
-    click.echo()
-    ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
+        ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
     if not any(row.on for row in scopes):
         ux.subhead(f"Steering is off for {where}. Turn it on with: defenseclaw guardrail steer enable{flags}")
-    click.echo()
+    if not sid:
+        click.echo()
 
 
 @steer_group.command("enable")
@@ -6075,8 +6080,13 @@ def _scope_flags(connector_key: str | None, profile: str | None) -> str:
 
 
 def _steering_source(source: str, connector_key: str | None, profile: str | None) -> str:
-    """Who wrote an entry, from the gateway's ``from``."""
-    scopes = {"global": (None, None), "connector": (connector_key, None), "profile": (None, profile)}
+    """Who wrote an entry, from the gateway's ``from``, or ``here`` for the scope shown."""
+    scopes = {
+        "global": (None, None),
+        "connector": (connector_key, None),
+        "profile": (None, profile),
+        "here": (connector_key, profile),
+    }
     return f"set for {_scope_words(*scopes[source])}" if source in scopes else source.replace("-", " ")
 
 
@@ -6171,7 +6181,12 @@ def _unsteered(connectors: list[str], report) -> str:
     return f"DefenseClaw doesn't steer {' or '.join(names)}." if names else ""
 
 
+_UNSTEERED_DEVICE = "This device is managed, so DefenseClaw doesn't steer its agents."
+
+
 def _refuse_unsteered(connector_key: str | None, report, refuse) -> None:
+    if report.unsteered_device:
+        refuse(1, _UNSTEERED_DEVICE)
     if connector_key and (unsteered := _unsteered([connector_key], report)):
         refuse(1, unsteered)
 
@@ -6179,8 +6194,7 @@ def _refuse_unsteered(connector_key: str | None, report, refuse) -> None:
 def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) -> _SteeringPlan:
     """Turn a scope's steering on or off."""
     report = _steering_report(app, *scope, refuse)
-    if enable:
-        _refuse_unsteered(scope[0], report, refuse)
+    _refuse_unsteered(scope[0] if enable else None, report, refuse)
     state, where = "on" if enable else "off", _scope_words(*scope) if any(scope) else "every steered agent"
     name = normalize_connector(scope[0]) if scope[0] else ""
     row = next((r for r in report.scopes if (r.connector, r.profile) == (name, scope[1] or "")), None)
@@ -6348,6 +6362,8 @@ def _change_steering(
     json_out: bool,
 ) -> None:
     """Save one steering change of a scope: its switch without *entry_id*, else that one entry."""
+    from defenseclaw.config_inspect import ConfigInspectError
+
     sid = (entry_id or "").strip().upper()
 
     def _done(ok: bool, exit_code: int, message: str, warnings: tuple[str, ...] = ()) -> None:
@@ -6378,6 +6394,10 @@ def _change_steering(
             "starting with a letter or digit).",
         )
     scope = _resolve_scope(app, connector, profile, _fail)
+    # Before the lock, which only an administrator can take on a managed device. A gateway that can't
+    # answer refuses nothing here: each plan that needs its answer says so.
+    with suppress(ConfigInspectError):
+        _refuse_unsteered(None, _steering_report(app, *scope, lambda *_failure: None), _refuse)
     with _config_lock(app, _fail):
         if not sid:
             plan = _plan_steering_switch(app, scope, verb == "enable", _refuse)

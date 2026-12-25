@@ -376,6 +376,11 @@ class SteeringReport:
     payload: dict[str, Any]
 
     @property
+    def unsteered_device(self) -> bool:
+        """The gateway names no connector it steers: a managed device, which is never steered."""
+        return not self.steered_connectors
+
+    @property
     def new_session(self) -> str:
         """The sessions of the scope that start with the session note."""
         return "session" if self.connector else "Codex or Claude Code session"
@@ -416,7 +421,10 @@ def steering_report(
     completed = _run(argv)
     older = "this defenseclaw-gateway is older than this defenseclaw and cannot show steering; run defenseclaw upgrade"
     if completed.returncode != 0:
-        lines = _safe_detail(completed.stderr).splitlines()
+        # The gateway can log lines before its error.
+        stderr = completed.stderr or ""
+        error = next((line for line in stderr.splitlines() if line.startswith("Error: ")), stderr)
+        lines = _safe_detail(error).splitlines()
         reason = lines[0].removeprefix("Error: ").removeprefix("rulepack steering: ").strip() if lines else ""
         # A gateway without the command stops at its first flag.
         if reason.startswith(("unknown flag", "unknown command")):

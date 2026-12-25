@@ -112,6 +112,8 @@ type SteeringConfig struct {
 	Version int              `yaml:"version,omitempty" json:"version,omitempty"`
 	Entries []SteeringEntry  `yaml:"steering,omitempty" json:"steering,omitempty"`
 	Sources []SourceSteering `yaml:"source_steering,omitempty" json:"source_steering,omitempty"`
+	// turnedOffWhy is the Why each entry had when a config layer turned it off.
+	turnedOffWhy map[string]string
 }
 
 // SteeringFile is the steering component of a pack. Releases before 1.0.15
@@ -199,6 +201,8 @@ type SteeringIndex struct {
 	sources map[SteeringSource]SourceSteering
 	note    string
 	noteIDs []string
+	// turnedOffWhy is SteeringConfig.turnedOffWhy, for List.
+	turnedOffWhy map[string]string
 	// Invalid lists what was left out: a steering.yaml that cannot be used,
 	// then entries in order, then session note lines, then sources.
 	Invalid  []SteeringIssue
@@ -375,7 +379,11 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 	if rp.steeringFileIssue != "" {
 		index.Invalid = append(index.Invalid, SteeringIssue{Index: -1, Reason: rp.steeringFileIssue})
 	}
-	if rp.Steering == nil || (len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0) {
+	if rp.Steering == nil {
+		return index
+	}
+	index.turnedOffWhy = rp.Steering.turnedOffWhy
+	if len(rp.Steering.Entries) == 0 && len(rp.Steering.Sources) == 0 {
 		return index
 	}
 	rules, err := rp.steeringLintRules()
@@ -667,7 +675,7 @@ func appendSteeringLintRules(out []steeringLintRule, rules []RuleDefYAML, valida
 // names neither an entry of the pack or a layer nor a built-in one, which a
 // custom pack may have replaced. Source steering comes from the pack only.
 func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConfig {
-	out := &SteeringConfig{Version: 1}
+	out := &SteeringConfig{Version: 1, turnedOffWhy: map[string]string{}}
 	if base != nil {
 		out.Entries = slices.Clone(base.Entries)
 		out.Sources = base.Sources
@@ -692,6 +700,7 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 			if strings.TrimSpace(entry.Instead) == "" && steeringIDPattern.MatchString(entry.ID) {
 				front = slices.DeleteFunc(front, sameID)
 				optOuts = append(optOuts, entry)
+				out.turnedOffWhy[entry.ID] = strings.TrimSpace(known[entry.ID].Why)
 				continue
 			}
 			entry.FindingPattern = cmp.Or(entry.FindingPattern, known[entry.ID].FindingPattern)

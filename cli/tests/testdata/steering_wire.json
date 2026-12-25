@@ -24,7 +24,9 @@
     },
     {
       "id": "STEER-ENV-FILE", "on": false, "from": "global",
-      "finding_pattern": "", "preventive": false, "why": "", "instead": "", "block_text": ""
+      "finding_pattern": "", "preventive": false,
+      "why": "Env files and the process environment hold live credentials for this project.",
+      "instead": "", "block_text": ""
     }
   ],
   "session_note": "",

@@ -26,7 +26,9 @@ var ErrUnknownSteeringScope = errors.New("unknown steering scope")
 // SteeringReport is the steering one scope of a configuration gives, and
 // whether steering is on in every scope.
 type SteeringReport struct {
-	WireVersion       int                   `json:"wire_version"`
+	WireVersion int `json:"wire_version"`
+	// SteeredConnectors is empty on a deployment that is never steered
+	// (steeringDeployment).
 	SteeredConnectors []string              `json:"steered_connectors"`
 	Scope             SteeringReportScope   `json:"scope"`
 	Scopes            []SteeringScopeState  `json:"scopes"`
@@ -55,7 +57,8 @@ type SteeringScopeState struct {
 	On bool `json:"on"`
 }
 
-// SteeringReportEntry is one entry of the scope.
+// SteeringReportEntry is one entry of the scope. Of the text of one that is
+// off it has only Why, the reason it had, which `guardrail steer add` keeps.
 type SteeringReportEntry struct {
 	ID             string `json:"id"`
 	On             bool   `json:"on"`
@@ -128,7 +131,7 @@ func ReportSteering(cfg *config.Config, connectorName, profile string, proposed 
 	index := pack.SteeringIndex()
 	report := &SteeringReport{
 		WireVersion:       steeringReportWireVersion,
-		SteeredConnectors: slices.Sorted(maps.Keys(steeredHookBlocks)),
+		SteeredConnectors: []string{},
 		Scope:             SteeringReportScope{Connector: name, Profile: profile},
 		Scopes:            steeringScopeStates(cfg, derived),
 		Entries:           []SteeringReportEntry{},
@@ -137,6 +140,9 @@ func ReportSteering(cfg *config.Config, connectorName, profile string, proposed 
 	}
 	if name == "" || sessionNoteConnectors[name] {
 		report.SessionNote = index.SessionNote()
+	}
+	if steeringDeployment(cfg) {
+		report.SteeredConnectors = slices.Sorted(maps.Keys(steeredHookBlocks))
 	}
 	ownRuleIDs := func() ([]string, bool) { return operatorRuleIDs(cache, cfg) }
 	for _, entry := range index.List(steeringLayers(scoped, name)) {
