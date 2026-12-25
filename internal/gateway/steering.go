@@ -47,9 +47,9 @@ const steeringNoRetry = "Do not retry or test the blocked action. Only this acti
 type steeringOutcome uint8
 
 const (
-	// steerNone is the outcome of an event not in steeredHookBlockEvents; it
-	// has no wording, so its answers carry no steering.
-	steerNone steeringOutcome = iota
+	// Zero is the outcome of an event not in steeredHookBlockEvents; it has
+	// no wording, so its answers carry no steering.
+	_ steeringOutcome = iota
 	// steerBlock stops a call before it runs.
 	steerBlock
 	// steerBlockAfterTool flags a call that already ran.
