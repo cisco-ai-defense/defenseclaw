@@ -358,13 +358,18 @@ func (a *APIServer) emergencyStopInspect(
 		return false
 	}
 	reason := emergencyStopReasonText(dec)
+	var steering steeringResult
+	if conn == "openclaw" && route == "/api/v1/inspect/tool" {
+		// The OpenClaw plugin shows the agent this route's reason.
+		steering = a.sourceSteeringFor(r.Context(), conn, steerBlock, guardrail.SourceEmergencyStop, sinkPolicyFor(r.Context(), nil))
+	}
 	a.emergencyStop.emitEnforcementMetricV8(r.Context(), emergencystop.LayerInspect, conn, dec.Mode, "blocked", 1)
 	if a.logger != nil {
 		if emit, suppressed := a.emergencyStop.coalescer.allow(emergencyStopCoalesceKey{
 			layer: emergencystop.LayerInspect, connector: conn, directiveID: dec.DirectiveID, subject: esReq.Username,
 		}); emit {
 			details := fmt.Sprintf("severity=HIGH mode=action rule_id=%s directive_id=%s epoch=%d suppressed=%d",
-				emergencystop.RuleID, dec.DirectiveID, dec.Epoch, suppressed)
+				emergencystop.RuleID, dec.DirectiveID, dec.Epoch, suppressed) + inspectSteeringDetail(steering)
 			_ = a.logger.LogEventCtx(r.Context(), a.inspectAuditEvent(r, route, action, target, details))
 		}
 	}
@@ -374,7 +379,7 @@ func (a *APIServer) emergencyStopInspect(
 		Severity:   "HIGH",
 		Confidence: 1,
 		Findings:   []string{emergencystop.RuleID},
-		Reason:     reason,
+		Reason:     applySteeringSentence(reason, "", steering),
 		Mode:       "action",
 	})
 	return true
