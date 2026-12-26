@@ -1,9 +1,10 @@
 {
   "wire_version": 1,
-  "steered_connectors": ["antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro"],
+  "steered_connectors": ["amp", "antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro", "openclaw", "opencode"],
   "scope": {"connector": "codex", "profile": ""},
   "scopes": [
     {"connector": "", "profile": "", "set": true, "on": true, "follows": false},
+    {"connector": "amp", "profile": "", "set": null, "on": true, "follows": false},
     {"connector": "antigravity", "profile": "", "set": null, "on": true, "follows": false},
     {"connector": "claudecode", "profile": "", "set": false, "on": false, "follows": false},
     {"connector": "codex", "profile": "", "set": null, "on": true, "follows": true},
@@ -12,7 +13,10 @@
     {"connector": "devin", "profile": "", "set": null, "on": true, "follows": false},
     {"connector": "hermes", "profile": "", "set": null, "on": true, "follows": false},
     {"connector": "kiro", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "openclaw", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "opencode", "profile": "", "set": null, "on": true, "follows": false},
     {"connector": "", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "amp", "profile": "contractors", "set": null, "on": true, "follows": false},
     {"connector": "antigravity", "profile": "contractors", "set": null, "on": true, "follows": false},
     {"connector": "claudecode", "profile": "contractors", "set": null, "on": false, "follows": false},
     {"connector": "codex", "profile": "contractors", "set": null, "on": true, "follows": true},
@@ -20,7 +24,9 @@
     {"connector": "cursor", "profile": "contractors", "set": null, "on": true, "follows": false},
     {"connector": "devin", "profile": "contractors", "set": null, "on": true, "follows": false},
     {"connector": "hermes", "profile": "contractors", "set": null, "on": true, "follows": false},
-    {"connector": "kiro", "profile": "contractors", "set": null, "on": true, "follows": false}
+    {"connector": "kiro", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "openclaw", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "opencode", "profile": "contractors", "set": null, "on": true, "follows": false}
   ],
   "entries": [
     {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/sandboxauth"
@@ -238,8 +239,8 @@ func TestFoldedHookAnswerSteering(t *testing.T) {
 			api.mergeAgentHookFindings(ctx, profile, req, ruleBlock, enforcing, guardrailActionBlock)),
 			[]string{remove.ID, upload.ID}, []string{remove.Instead, upload.Instead}},
 		{"steering off", offAPI.mergeAgentHookFindings(offCtx, profile, req, allow, enforcing, guardrailActionBlock), nil, nil},
-		{"an unsteered connector", api.mergeAgentHookFindings(ctx, api.hookProfileForConnector("opencode"),
-			agentHookRequest{ConnectorName: "opencode", HookEventName: "tool.execute.before"}, allow, enforcing, guardrailActionBlock), nil, nil},
+		{"an unsteered connector", api.mergeAgentHookFindings(ctx, api.hookProfileForConnector(gatewayconnector.AgentGatewayConnectorName),
+			agentHookRequest{ConnectorName: gatewayconnector.AgentGatewayConnectorName, HookEventName: "PreToolUse"}, allow, enforcing, guardrailActionBlock), nil, nil},
 	} {
 		if tc.got.Action != "block" {
 			t.Errorf("%s: action %q", tc.name, tc.got.Action)

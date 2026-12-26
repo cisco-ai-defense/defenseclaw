@@ -258,9 +258,18 @@ func TestSteeringReportShowsTheSessionNoteWhereASessionGetsIt(t *testing.T) {
 	if got := steeringReport(t, cfg, "", "").SessionNote; got != steeringNote {
 		t.Errorf("every connector: session note %q, want %q", got, steeringNote)
 	}
+	// One gateway answers for every connector, which cfg then names in turn.
+	api, _, _ := steeringAuditedAPI(t, cfg, "codex")
 	for connector := range steeredHookBlocks {
+		if connector == "openclaw" {
+			// Its plugin asks the inspect route, which has no session start.
+			if note := steeringReport(t, cfg, connector, "").SessionNote; note != "" {
+				t.Errorf("openclaw: the report shows the session note %q, which no answer carries", note)
+			}
+			continue
+		}
 		cfg.Guardrail.Connector = connector
-		api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+		ctx := withPinnedGeneration(t.Context(), steeringGeneration(t, cfg, connector))
 		start := identityHook{payload: func(string) map[string]any {
 			return map[string]any{"session_id": "s1", "hook_event_name": "SessionStart", "cwd": "/repo", "source": "startup"}
 		}}
@@ -295,7 +304,8 @@ func TestSteeringReportShowsTheSessionNoteWhereASessionGetsIt(t *testing.T) {
 func TestSteeringReportSaysWhereSteeringIsOn(t *testing.T) {
 	steeringTestHome(t)
 	on := true
-	agents, none := []string{"antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro"}, []string{}
+	agents := []string{"amp", "antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro", "openclaw", "opencode"}
+	none := []string{}
 	for _, tc := range []struct {
 		name      string
 		configure func(*config.Config)
@@ -313,7 +323,7 @@ func TestSteeringReportSaysWhereSteeringIsOn(t *testing.T) {
 	} {
 		cfg := steeringTestConfig(&on)
 		tc.configure(cfg)
-		report := steeringReport(t, cfg, "opencode", "")
+		report := steeringReport(t, cfg, "zeptoclaw", "")
 		if report.SteeredConnectors == nil || !slices.Equal(report.SteeredConnectors, tc.steered) {
 			t.Errorf("%s: steered connectors %#v, want %q", tc.name, report.SteeredConnectors, tc.steered)
 		}

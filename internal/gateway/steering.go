@@ -155,6 +155,13 @@ var steeredHookBlocks = map[string]map[string]steeringOutcome{
 	"hermes":      {"pretoolcall": steerBlock},
 	"antigravity": {"pretooluse": steerBlock},
 	"kiro":        {"pretooluse": steerBlock},
+	"amp": {
+		"toolcall":   steerBlock,
+		"toolresult": steerBlockAfterTool,
+	},
+	"opencode": {"toolexecutebefore": steerBlock},
+	// OpenClaw has no hook. Its plugin asks /api/v1/inspect/tool.
+	"openclaw": {},
 }
 
 // hookBlockSteeringOutcome is the outcome of a block on connector's event,
@@ -348,10 +355,14 @@ func (a *APIServer) sourceSteeringFor(ctx context.Context, connector string, out
 // gateway cannot read (cause), with the steering of source while steering is
 // on, and that steering's IDs for the rejection's row. The hook shows the
 // steering after the refusal's text. It is worded for the event the hook is
-// bound to, else the one payload names; payload is nil when unreadable.
+// bound to, else the one payload names; payload is nil when unreadable. The
+// Amp and OpenCode plugins read only a refusal's status, so theirs has none.
 func (a *APIServer) hookPayloadRefusal(r *http.Request, connector string, payload map[string]interface{}, cause string, source guardrail.SteeringSource) (map[string]string, []string) {
 	ctx := r.Context()
 	body := map[string]string{"error": cause, "reason": hookexec.MalformedHookPayloadReason}
+	if connector == "amp" || connector == "opencode" {
+		return body, nil
+	}
 	event := firstNonEmpty(r.Header.Get("X-DefenseClaw-Hook-Event"), payloadString(payload, "hook_event_name"))
 	steering := a.sourceSteeringFor(ctx, connector, a.hookBlockSteeringOutcome(ctx, connector, event), source, sinkPolicyFor(ctx, nil))
 	if steering.Sentence != "" {

@@ -259,6 +259,9 @@ type ToolInspectVerdict struct {
 	// that left the action standing. Their sources do not steer the answer
 	// (steeringSourceOf). Never serialized.
 	besideBlock []string
+	// steering is what sanitizeForResponse adds to the reason of a block.
+	// Never serialized.
+	steering steeringResult
 }
 
 // applyMode stamps the active guardrail mode onto the verdict and,
@@ -3578,6 +3581,8 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		auditDetails += fmt.Sprintf(" request_id=%s", requestID)
 	}
 	auditDetails = appendHookEvaluationDetails(auditDetails, evalCtx)
+	verdict.steering = a.openClawInspectSteering(r, serverConnector, verdict)
+	auditDetails += inspectSteeringDetail(verdict.steering)
 	toolEvent := a.inspectToolAuditEvent(r, auditAction, req.Tool, auditDetails)
 	if verdict.Action != "allow" && verdict.Severity != "" && verdict.Severity != "NONE" {
 		// A block, confirm or alert row carries the verdict's severity.
@@ -3642,6 +3647,27 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 		response = inspectToolResponseEvidence(verdict, req.Args)
 	}
 	a.writeInspectVerdict(w, r, "/api/v1/inspect/tool", req.Tool, response)
+}
+
+// openClawInspectSteering is the steering of verdict when it blocks a call of
+// the OpenClaw plugin, which shows the agent the answer's reason. The
+// install-window block names its own next step, and a caller that asks for raw
+// evidence is a person who reads the reason as recorded.
+func (a *APIServer) openClawInspectSteering(r *http.Request, connector string, verdict *ToolInspectVerdict) steeringResult {
+	if connector != "openclaw" || verdict.Action != guardrailActionBlock || verdict.RawAction != guardrailActionBlock ||
+		slices.Contains(verdict.Findings, hookInstallWindowStrictRuleID) || wantsReveal(r) {
+		return steeringResult{}
+	}
+	return a.steeringFor(r.Context(), connector, steerBlock, verdict, sinkPolicyFor(r.Context(), verdict.RedactionEnabled))
+}
+
+// inspectSteeringDetail names steering in the audit row of a direct inspect
+// answer, "" for an answer without any.
+func inspectSteeringDetail(steering steeringResult) string {
+	if steering.Sentence == "" {
+		return ""
+	}
+	return " steering_ids=" + strings.Join(steering.EntryIDs, ",")
 }
 
 // inspectToolResponseEvidence gives each finding of the response that names
@@ -3836,7 +3862,7 @@ func (v *ToolInspectVerdict) sanitizeForResponse(reveal bool) *ToolInspectVerdic
 		return v
 	}
 	cp := *v
-	cp.Reason = agentVerdictReason(v.Action, v.Reason, defaultSinkDisplayReason(v.Reason, policy), policy)
+	cp.Reason = applySteeringSentence(agentVerdictReason(v.Action, v.Reason, defaultSinkDisplayReason(v.Reason, policy), policy), "", v.steering)
 	if len(v.DetailedFindings) == 0 {
 		return &cp
 	}

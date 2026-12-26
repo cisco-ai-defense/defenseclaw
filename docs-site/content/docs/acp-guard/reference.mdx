@@ -105,6 +105,7 @@ Every guarded decision is a `guardrail.evaluation.completed` event with these at
 | `defenseclaw.acp.surface` | `prompt`, `output`, `permission`, `filesystem`, `terminal`, `tool`, `protocol` |
 | `defenseclaw.acp.profile` | `kiro-only` |
 | `defenseclaw.acp.protocol.version` | `schema-v1.21.0` |
+| `defenseclaw.hook.steering_ids` | `STEER-SECRET-IN-TEXT`, only on a blocked prompt that carried [steering](/docs/guardrail/steering) |
 
 - The event also carries `defenseclaw.guardrail.raw_action`, `effective_action` and `would_block` (so an observe-mode pass-through is not mistaken for an action-mode allow), `rule_ids`, `finding_count`, `reason` and `defenseclaw.security.severity`.
 - A profile-denied method blocks with `finding_count` 0 and no `rule_ids`.
