@@ -36,6 +36,7 @@ This command surfaces the common policy levers directly:
   defenseclaw guardrail validate-pack  # strict offline rule-pack validation
   defenseclaw guardrail use-pack       # switch the rule pack, globally or per connector
   defenseclaw guardrail protection     # opt-in protection packs on/off per scope
+  defenseclaw guardrail steer          # what a blocked agent is told to do instead
 
 All of these accept ``--connector X`` to scope the change to one
 configured peer on a multi-connector install (one gateway enforces N
@@ -57,7 +58,8 @@ import re
 import shutil
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import Literal
@@ -72,6 +74,7 @@ from defenseclaw.config import (
     outage_block_hint,
     saved_hook_fail_mode_scope,
 )
+from defenseclaw.config_writer import Change as ConfigChange
 from defenseclaw.config_writer import ConfigWriteError
 from defenseclaw.connector_contracts import has_native_approval_prompt, normalize_connector
 from defenseclaw.context import AppContext, pass_ctx
@@ -225,7 +228,7 @@ def _enabled_connectors_need_model(cfg, connector: str) -> bool:
 
 
 def _connector_label(name: str) -> str:
-    return _CONNECTOR_LABELS.get(name, name)
+    return _CONNECTOR_LABELS.get(normalize_connector(name), name)
 
 
 def _active_connector_set(cfg, fallback: str) -> list[str]:
@@ -628,6 +631,7 @@ def guardrail() -> None:
       list-packs     list rule packs + the dir each connector enforces
       use-pack       switch the rule pack, globally or for one connector
       protection     turn opt-in protection packs on/off per scope
+      steer          show and change what a blocked agent is told to do instead
       validate-pack  validate one pack with the authoritative Go loader
 
     \b
@@ -762,7 +766,7 @@ def _connector_judge_value(gc, name: str) -> str:
     return "off"
 
 
-def _style_judge_value(value: str) -> str:
+def _style_on_off(value: str) -> str:
     if value == "on":
         return ux._style(value, fg="green", bold=True)
     return ux.dim(value)
@@ -805,7 +809,9 @@ def _render_connector_table(rows: list[dict[str, tuple[str, str]]]) -> None:
         ("hilt", "HILT"),
         ("scan", "Scan"),
         ("judge", "Judge"),
+        ("steering", "Steer"),
     ]
+    columns = [(key, header) for key, header in columns if key in rows[0]]
     widths = {
         key: max(len(header), *(len(row[key][0]) for row in rows))
         for key, header in columns
@@ -844,7 +850,9 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
         ("hilt", "hilt"),
         ("scan", "scan"),
         ("judge", "judge"),
+        ("steering", "steering"),
     ]
+    fields = [(key, label) for key, label in fields if key in rows[0]]
     label_width = max(len(label) for _, label in fields)
     for row in rows:
         click.echo(f"      - {row['label'][1]}")
@@ -857,6 +865,29 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
             )
 
 
+def _steering_states(app: AppContext, connectors: list[str]) -> tuple[dict[str, str], str]:
+    """``on`` or ``off`` per connector, ``unknown`` when the gateway can't say, and a warning ("" for none).
+
+    The gateway decides which connectors it steers. It is asked only when a
+    guardrail or automatic-protection block turns steering on.
+    """
+    from defenseclaw import config_inspect
+
+    ap = getattr(app.cfg, "application_protection", None)
+    blocks = [app.cfg.guardrail, *(getattr(app.cfg.guardrail, "connectors", None) or {}).values()]
+    blocks += [getattr(entry, "guardrail", None) for entry in (ap, *(getattr(ap, "connectors", None) or {}).values())]
+    if not any(getattr(getattr(block, "rules", None), "steering_enabled", None) is True for block in blocks):
+        return dict.fromkeys(connectors, "off"), ""
+    try:
+        report = config_inspect.steering_report(config_path=str(config_path_for_data_dir(app.cfg.data_dir)))
+    except config_inspect.ConfigInspectError:
+        return dict.fromkeys(connectors, "unknown"), ""
+    on = {row.connector for row in report.scopes if row.on and not row.profile} & set(report.steered_connectors)
+    states = {name: "on" if normalize_connector(name) in on else "off" for name in connectors}
+    ignored = f"config.yaml turns steering on, but it has no effect here. {_UNSTEERED_DEVICE}"
+    return states, ignored if report.unsteered_device else ""
+
+
 def _echo_status_json(
     gc, rows: list[dict[str, tuple[str, str]]], warnings: list[str], profile: dict | None = None,
     *, secure_client: bool = False,
@@ -864,11 +895,11 @@ def _echo_status_json(
     """Machine-readable ``guardrail status``: the same fields as the table."""
     import json  # noqa: PLC0415
 
-    keys = ("state", "mode", "fail", "rule_pack", "levels", "hilt", "scan", "judge")
+    keys = ("state", "mode", "fail", "rule_pack", "levels", "hilt", "scan", "judge", "steering")
     connectors = []
     for row in rows:
         item = {"connector": row["key"][0], "label": row["label"][0]}
-        item.update({("fail_mode" if key == "fail" else key): row[key][0] for key in keys})
+        item.update({("fail_mode" if key == "fail" else key): row[key][0] for key in keys if key in row})
         if item["fail_mode"] == "-":
             item["fail_mode"] = None
         connectors.append(item)
@@ -950,7 +981,7 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     One block per active connector: enabled state, mode (observe or action),
     fail mode, rule pack, block/alert levels, human approval (HILT), hook scan
-    strategy and judge. --connector NAME shows just that connector. With no
+    strategy, judge and steering. --connector NAME shows just that connector. With no
     connector set up, status says so and names the setup command.
     """
     from defenseclaw import policy_catalog
@@ -1048,9 +1079,10 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     rows: list[dict[str, tuple[str, str]]] = []
     any_disabled = False
+    steering, steering_ignored = _steering_states(app, actives)
     runtime_drift_rows: list[str] = []
     runtime_limit_rows: list[str] = []
-    posture_rows: list[str] = []
+    posture_rows: list[str] = [steering_ignored] if steering_ignored else []
     for name in actives:
         if not secure_client and normalize_connector(name) == "cursor":
             from defenseclaw.cursor_contract import cursor_prompt_hook_limitation
@@ -1208,7 +1240,9 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
                 "levels": (levels_raw, levels_str),
                 "hilt": (hilt_raw, hilt_str),
                 "scan": (scan_raw, _style_scan_value(scan_raw)),
-                "judge": (judge_raw, _style_judge_value(judge_raw)),
+                "judge": (judge_raw, _style_on_off(judge_raw)),
+                # Secure Client keeps the table without this column.
+                **({} if secure_client else {"steering": (steering[name], _style_on_off(steering[name]))}),
             }
         )
     from defenseclaw.gateway import current_user_guardrail_profile, gateway_reload_notice
@@ -3689,7 +3723,8 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
             f"judge_categories={summary['judge_category_count']} "
             f"local_patterns={summary['local_pattern_count']} "
             f"suppressions={summary['suppression_count']} "
-            f"sensitive_tools={summary['sensitive_tool_count']}"
+            f"sensitive_tools={summary['sensitive_tool_count']} "
+            f"steering={summary['steering_count']}"
         )
         click.echo(f"  digest: {summary['digest']}")
         click.echo(f"  files digest: {summary['files_digest']} (the guardrail.custom_packs pin)")
@@ -4190,6 +4225,12 @@ def roster_entry_is_redundant(cfg, connector: str, listed: list) -> bool:
     return bool(single) and single == name and name != "openclaw"
 
 
+def _entry_key(connectors, connector: str) -> str:
+    """The key a ``connectors`` map holds *connector* under, an alias included, else its canonical name."""
+    name = normalize_connector(connector)
+    return next((key for key in connectors or {} if normalize_connector(key) == name), name)
+
+
 def _scope_block(cfg, connector_key: str | None, profile: str | None):
     """The config block of a scope (None when it isn't written yet)."""
     block = cfg.guardrail
@@ -4587,9 +4628,51 @@ def _resolve_profile(app: AppContext, profile: str | None, fail) -> str | None:
     if not profile:
         return None
     name = profile.strip()
-    if name not in (getattr(app.cfg.guardrail, "profiles", None) or {}):
-        fail(1, f"There's no guardrail profile called {name!r}. Nothing was changed.")
+    profiles = getattr(app.cfg.guardrail, "profiles", None) or {}
+    if name not in profiles:
+        defined = ", ".join(profiles) or "none"
+        fail(1, f"There's no guardrail profile called {name!r} (defined: {defined}). Nothing was changed.")
     return name
+
+
+#: The ``(connector key, profile)`` of a guardrail scope block; both None is the global one.
+_Scope = tuple[str | None, str | None]
+
+
+def _resolve_scope(app: AppContext, connector: str | None, profile: str | None, fail) -> _Scope:
+    """The ``(connector key, profile)`` a writer's --connector and --profile name; *fail* reports an unknown one."""
+    from defenseclaw.connector_paths import is_known
+
+    profile_name = _resolve_profile(app, profile, fail)
+    if not connector:
+        return None, profile_name
+    connector_key, problem = _resolve_scope_connector(app, connector)
+    if profile_name:
+        # A profile can also name a built-in connector that isn't set up here.
+        own = app.cfg.guardrail.profiles[profile_name].connectors
+        connector_key = _entry_key(own, connector)
+        if connector_key in own or is_known(connector_key):
+            problem = ""
+    if problem:
+        fail(1, problem)
+    return connector_key, profile_name
+
+
+def _wider_scopes(cfg, connector_key: str | None, profile: str | None) -> list[_Scope]:
+    """The ``(connector, profile)`` scopes a scope inherits from, widest first."""
+    # A profile can hold the connector under another alias than guardrail.connectors does.
+    wider = _entry_key(cfg.guardrail.connectors, connector_key) if connector_key else None
+    scopes = [(None, None), (wider, None), (None, profile)]
+    return [scope for scope in dict.fromkeys(scopes) if scope != (connector_key, profile)]
+
+
+def _list_change(
+    app: AppContext, path: str, values: list, connector_key: str | None, profile: str | None
+) -> ConfigChange:
+    """The writer change that saves *values* at *path*, or drops the key when there are none."""
+    if values:
+        return ConfigChange(path, values)
+    return ConfigChange(path, unset=True, prune_empty_to=_rule_prune_scope(connector_key, profile, app.cfg))
 
 
 _scope_options = [
@@ -5290,7 +5373,7 @@ def _change_protection(
     enable: bool,
     json_out: bool,
 ) -> None:
-    from defenseclaw import config_writer, policy_catalog
+    from defenseclaw import policy_catalog
 
     scope = "global"
     connector_key: str | None = None
@@ -5320,14 +5403,8 @@ def _change_protection(
 
     profile_name: str | None = None
     _refuse_if_managed_device(app, f"guardrail protection {'enable' if enable else 'disable'} {name}", _fail)
-    profile_name = _resolve_profile(app, profile, _fail)
-    if connector:
-        if profile_name:
-            connector_key = normalize_connector(connector)
-        else:
-            connector_key, problem = _resolve_scope_connector(app, connector)
-            if problem:
-                _fail(1, problem)
+    connector_key, profile_name = _resolve_scope(app, connector, profile, _fail)
+    if connector_key:
         scope = normalize_connector(connector_key)
 
     packs = policy_catalog.protection_packs()
@@ -5348,23 +5425,13 @@ def _change_protection(
     with _config_lock(app, _fail):
         on_now = _listed_ids(_listed_now(app, path, _rule_ids(rules, "protections")))
         if not enable:
-            wider_scopes = [("guardrail", "global", None, None)]
-            if connector_key:
-                wider_scopes.append(
-                    (_scope_key(connector_key, None), _scope_words(connector_key, None), connector_key, None)
-                )
-            if profile_name:
-                wider_scopes.append(
-                    (_scope_key(None, profile_name), _scope_words(None, profile_name), None, profile_name)
-                )
-            for wider_path, wider_words, wider_connector, wider_profile in wider_scopes:
-                if wider_path == _scope_key(connector_key, profile_name):
-                    continue
-                wider_rules = _scope_rules(app.cfg, wider_connector, wider_profile)
+            for wider in _wider_scopes(app.cfg, connector_key, profile_name):
+                wider_rules = _scope_rules(app.cfg, *wider)
                 inherited = _listed_ids(
-                    _listed_now(app, f"{wider_path}.rules.protections", _rule_ids(wider_rules, "protections"))
+                    _listed_now(app, f"{_scope_key(*wider)}.rules.protections", _rule_ids(wider_rules, "protections"))
                 )
                 if name in inherited:
+                    wider_words = _scope_words(*wider) if any(wider) else "global"
                     _fail(
                         1,
                         f"{pack.title} is still active for {where} because it is enabled at the "
@@ -5385,12 +5452,7 @@ def _change_protection(
         desired = sorted(wanted, key=lambda n: order.get(n, len(order)))
         if enable and desired:
             _validate_composed_protections(app, connector_key, profile_name, tuple(desired), where, _fail)
-        change = (
-            config_writer.Change(path, desired)
-            if desired else config_writer.Change(
-                path, unset=True, prune_empty_to=_rule_prune_scope(connector_key, profile_name, app.cfg)
-            )
-        )
+        change = _list_change(app, path, desired, connector_key, profile_name)
         _preflight_config_write(app)
         verb = "enable" if enable else "disable"
         result = _write_guardrail_config(app, [change], f"guardrail protection {verb} {name}", _fail)
@@ -5436,12 +5498,15 @@ def _scope_blocks(cfg, connector_key: str | None, profile: str | None) -> list:
     """The config blocks that shape a scope, widest first: global, connector, profile, profile connector."""
     gc = cfg.guardrail
     profiles = getattr(gc, "profiles", None) or {}
-    blocks = [gc, (getattr(gc, "connectors", None) or {}).get(connector_key) if connector_key else None]
+
+    def entry(block):
+        connectors = getattr(block, "connectors", None) or {}
+        return connectors.get(_entry_key(connectors, connector_key)) if connector_key else None
+
+    blocks = [gc, entry(gc)]
     if profile:
         block = profiles.get(profile)
-        blocks.append(block)
-        if block is not None and connector_key:
-            blocks.append((getattr(block, "connectors", None) or {}).get(connector_key))
+        blocks += [block, entry(block)]
     return [b for b in blocks if b is not None]
 
 
@@ -5585,15 +5650,7 @@ def _change_rule_lists(
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
     if not enable:
         _refuse_gateway_owned_rule(rule_id, "", _fail)
-    profile_name = _resolve_profile(app, profile, _fail)
-    connector_key = None
-    if connector:
-        if profile_name:
-            connector_key = normalize_connector(connector)
-        else:
-            connector_key, problem = _resolve_scope_connector(app, connector)
-            if problem:
-                _fail(1, problem)
+    connector_key, profile_name = _resolve_scope(app, connector, profile, _fail)
     rules = _scope_rules(app.cfg, connector_key, profile_name)
     add_to, remove_from = ("enable", "disable") if enable else ("disable", "enable")
     key = _scope_key(connector_key, profile_name)
@@ -5683,12 +5740,7 @@ def rule_severity_cmd(
     if not _RULE_ID.fullmatch(rule_id):
         _fail(1, f"{rule_id!r} isn't a rule ID (letters, digits, ., _ and -). Nothing was changed.")
     _refuse_gateway_owned_rule(rule_id, " and its severity cannot be changed", _fail)
-    profile_name = _resolve_profile(app, profile, _fail)
-    connector_key = normalize_connector(connector) if connector else None
-    if connector and not profile_name:
-        connector_key, problem = _resolve_scope_connector(app, connector)
-        if problem:
-            _fail(1, problem)
+    connector_key, profile_name = _resolve_scope(app, connector, profile, _fail)
     # A dotted ID (exec.remote_ip_...) is one key, not a path of keys.
     overrides = config_writer.parse_path(f"{_scope_key(connector_key, profile_name)}.rules.severity_overrides")
     key = config_writer.format_path((*overrides, rule_id))
@@ -5773,7 +5825,6 @@ def _change_suppression(
     entry: dict | None,
     json_out: bool,
 ) -> None:
-    from defenseclaw import config_writer
 
     sid = suppression_id.strip().upper()
 
@@ -5796,12 +5847,7 @@ def _change_suppression(
     _refuse_if_managed_device(app, f"guardrail suppress {'add' if entry is not None else 'remove'} {sid}", _fail)
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,127}", sid):
         _fail(1, f"{sid!r} isn't a suppression ID (letters, digits, _ and -). Nothing was changed.")
-    profile_name = _resolve_profile(app, profile, _fail)
-    connector_key = normalize_connector(connector) if connector else None
-    if connector and not profile_name:
-        connector_key, problem = _resolve_scope_connector(app, connector)
-        if problem:
-            _fail(1, problem)
+    connector_key, profile_name = _resolve_scope(app, connector, profile, _fail)
     rules = _scope_rules(app.cfg, connector_key, profile_name)
     path = f"{_scope_key(connector_key, profile_name)}.rules.suppressions"
     where = _scope_words(connector_key, profile_name)
@@ -5826,12 +5872,7 @@ def _change_suppression(
         else:
             updated = [s for s in current if s["id"] != sid]
         updated = [{k: v for k, v in s.items() if v} for s in updated]
-        change = (
-            config_writer.Change(path, updated)
-            if updated else config_writer.Change(
-                path, unset=True, prune_empty_to=_rule_prune_scope(connector_key, profile_name, app.cfg)
-            )
-        )
+        change = _list_change(app, path, updated, connector_key, profile_name)
         _preflight_config_write(app)
         verb = "add" if entry is not None else "remove"
         result = _write_guardrail_config(app, [change], f"guardrail suppress {verb} {sid}", _fail)
@@ -5858,6 +5899,545 @@ def _suppression_never_silences(app: AppContext, connector_key: str | None, prof
                 f"or `defenseclaw guardrail rule severity {rule_id} LOW`."
             )
     return ""
+
+
+@guardrail.group("steer")
+def steer_group() -> None:
+    """Show and change what a blocked agent is told to do instead, per scope.
+
+    \b
+      list     the entries, and the exact text of one
+      enable   turn steering on, or turn one entry back on
+      disable  turn steering off, or turn one entry off
+      add      write an entry, or reword one
+      remove   drop your own entry
+
+    Steering changes the text of a block, never whether a call is blocked. It
+    also starts a Codex or Claude Code session with a note of steps to skip.
+    It is saved in guardrail.rules.steering_enabled and guardrail.rules.steering.
+    """
+
+
+@steer_group.command("list")
+@click.argument("entry_id", required=False)
+@_with_scope_options
+@click.option("--json", "json_out", is_flag=True, help="Print the scope's steering as JSON.")
+@pass_ctx
+def steer_list_cmd(
+    app: AppContext, entry_id: str | None, connector: str | None, profile: str | None, json_out: bool
+) -> None:
+    """Show the steering entries and session note of a scope, or the exact text of ENTRY_ID.
+
+    Read-only. The text is the gateway's own, also while steering is off.
+    """
+    sid = (entry_id or "").strip().upper()
+
+    def _fail(exit_code: int, message: str) -> None:
+        if json_out:
+            click.echo(json.dumps({"version": 1, "ok": False, "entry": sid, "message": message}, indent=2))
+        else:
+            ux.err(message, indent="  ")
+        raise SystemExit(exit_code)
+
+    connector_key, profile_name = _resolve_scope(app, connector, profile, _fail)
+    report = _steering_report(app, connector_key, profile_name, _fail)
+    entries = [entry for entry in report.entries if not sid or entry.id == sid]
+    invalid = [notice for notice in report.invalid if not sid or notice.id == sid]
+    warnings = [notice for notice in report.warnings if not sid or notice.id == sid]
+    where = _scope_words(connector_key, profile_name)
+    flags = _scope_flags(connector_key, profile_name)
+    if sid and not entries and not invalid:
+        _fail(1, _no_steering_entry(sid, where, flags))
+    if json_out:
+        payload = dict(report.payload)
+        if sid:
+            for key in ("entries", "invalid", "warnings"):
+                payload[key] = [row for row in payload[key] if row["id"] == sid]
+        click.echo(json.dumps(payload, indent=2))
+        return
+    _refuse_unsteered(connector_key, report, _fail)
+
+    if not sid:
+        ux.section(f"Steering for {where}", indent="  ")
+        active = app.cfg.active_connectors()
+        profiles = {row.profile: row.on for row in report.inside if not row.connector}
+        for row in report.inside:
+            if row.connector and row.set is None and (
+                row.connector not in active or row.profile and profiles.get(row.profile) is row.on
+            ):
+                continue  # an agent that isn't set up here, or one that is as the profile's row says
+            own = "" if row.set is None else " · set here"
+            state = _style_on_off("on" if row.on else "off")
+            ux.echo(f"  • {_scope_words(row.connector or None, row.profile or None)}: {state}{ux.dim(own)}")
+        click.echo()
+    # The gateway says "profile" for an entry of a profile's connector too.
+    own = _steering_entries_now(app, connector_key, profile_name) if connector_key and profile_name else []
+    for entry in entries:
+        source = "here" if any(_has_steering_id(e, entry.id) for e in own) else entry.source
+        origin = f" · {_steering_source(source, connector_key, profile_name)}"
+        if sid and entry.finding_pattern:
+            origin += f" · rules {entry.finding_pattern}"
+        ux.echo(f"  {ux.accent(entry.id)}  {_style_on_off('on' if entry.on else 'off')}{ux.dim(origin)}")
+        if sid:
+            for line in report.told(entry) if entry.on else ["An agent is told nothing by this entry."]:
+                ux.echo(f"    {line}")
+            if apart := _named(report, entry.apart):
+                ux.echo(f"    Set separately for: {', '.join(apart)}.")
+        elif entry.on:
+            ux.echo(f"    {entry.instead}")
+    for notice in [*invalid, *warnings]:
+        # Without an ID the reason names the place in the list.
+        ux.warn(f"{notice.id}: {notice.reason}" if notice.id else notice.reason, indent="  ")
+    if not sid:
+        if report.session_note:
+            click.echo()
+            ux.echo(f"  What a new {report.new_session} is told:")
+            for line in report.session_note.splitlines():
+                ux.echo(f"    {line}")
+        click.echo()
+        ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
+    if (state := _steering_state(report)) and (sid or not report.inside[0].on):
+        ux.subhead(state)
+    if not sid:
+        click.echo()
+
+
+@steer_group.command("enable")
+@click.argument("entry_id", required=False)
+@_with_scope_options
+@click.option("--json", "json_out", is_flag=True, help="Print the result as JSON.")
+@pass_ctx
+def steer_enable_cmd(
+    app: AppContext, entry_id: str | None, connector: str | None, profile: str | None, json_out: bool
+) -> None:
+    """Turn steering on for a scope, or turn ENTRY_ID back on there.
+
+    Blocks stay the same. An entry comes back with the text it had.
+    """
+    _change_steering(app, "enable", entry_id, connector, profile, json_out=json_out)
+
+
+@steer_group.command("disable")
+@click.argument("entry_id", required=False)
+@_with_scope_options
+@click.option("--json", "json_out", is_flag=True, help="Print the result as JSON.")
+@pass_ctx
+def steer_disable_cmd(
+    app: AppContext, entry_id: str | None, connector: str | None, profile: str | None, json_out: bool
+) -> None:
+    """Turn steering off for a scope, or turn only ENTRY_ID off there.
+
+    Blocks stay the same. Your own text is kept for a later enable. An entry's
+    line in the session note goes too.
+    """
+    _change_steering(app, "disable", entry_id, connector, profile, json_out=json_out)
+
+
+@steer_group.command("add")
+@click.argument("entry_id")
+@click.option("--instead", required=True, help="What the agent should do instead, written for the agent.")
+@click.option("--why", default=None, help="Why the step is stopped. Omit to keep the entry's current reason.")
+@click.option(
+    "--finding", "finding_pattern", default=None,
+    help="Rule IDs the entry applies to (regular expression). Omit to keep the entry's current rules.",
+)
+@click.option(
+    "--preventive", is_flag=True, help="Also put the text in the note a new Codex or Claude Code session starts with."
+)
+@_with_scope_options
+@click.option("--json", "json_out", is_flag=True, help="Print the result as JSON.")
+@pass_ctx
+def steer_add_cmd(
+    app: AppContext,
+    entry_id: str,
+    instead: str,
+    why: str | None,
+    finding_pattern: str | None,
+    preventive: bool,
+    connector: str | None,
+    profile: str | None,
+    json_out: bool,
+) -> None:
+    """Add steering entry ENTRY_ID to a scope, or reword the one it has.
+
+    An entry the gateway would leave out is refused and nothing is saved. An
+    entry with a line in the session note gets the new text there too.
+    """
+    given = {"finding_pattern": finding_pattern, "why": why, "instead": instead, "preventive": preventive or None}
+    _change_steering(app, "add", entry_id, connector, profile, given=given, json_out=json_out)
+
+
+@steer_group.command("remove")
+@click.argument("entry_id")
+@_with_scope_options
+@click.option("--json", "json_out", is_flag=True, help="Print the result as JSON.")
+@pass_ctx
+def steer_remove_cmd(
+    app: AppContext, entry_id: str, connector: str | None, profile: str | None, json_out: bool
+) -> None:
+    """Remove your own steering entry ENTRY_ID from a scope.
+
+    A wider scope's or the rule pack's entry with that ID applies again.
+    """
+    _change_steering(app, "remove", entry_id, connector, profile, json_out=json_out)
+
+
+_STEERING_ID = re.compile(r"[A-Z0-9][A-Z0-9_.-]{0,63}")
+
+
+@dataclass(frozen=True)
+class _SteeringPlan:
+    """What a steering command saves and says; without a *change* there is nothing to save."""
+
+    message: str
+    change: ConfigChange | None = None
+    warnings: tuple[str, ...] = ()
+
+
+def _scope_flags(connector_key: str | None, profile: str | None) -> str:
+    """The options that name a scope, for a command shown to the person."""
+    return (f" --connector {connector_key}" if connector_key else "") + (f" --profile {profile}" if profile else "")
+
+
+def _steering_source(source: str, connector_key: str | None, profile: str | None) -> str:
+    """Who wrote an entry, from the gateway's ``from``, or ``here`` for the scope shown."""
+    scopes = {
+        "global": (None, None),
+        "connector": (connector_key, None),
+        "profile": (None, profile),
+        "here": (connector_key, profile),
+    }
+    return f"set for {_scope_words(*scopes[source])}" if source in scopes else source.replace("-", " ")
+
+
+def _no_steering_entry(sid: str, where: str, flags: str) -> str:
+    return (
+        f"There's no steering entry called {sid!r} for {where}; "
+        f"see the IDs with: defenseclaw guardrail steer list{flags}."
+    )
+
+
+def _steering_report(app: AppContext, connector_key: str | None, profile: str | None, fail, proposed=None):
+    """The scope's steering from the gateway; *fail* reports why there is none."""
+    from defenseclaw import config_inspect
+
+    try:
+        return config_inspect.steering_report(
+            config_path=str(config_path_for_data_dir(app.cfg.data_dir)),
+            connector=normalize_connector(connector_key) if connector_key else "",
+            profile=profile or "",
+            proposed=proposed,
+        )
+    except config_inspect.ConfigInspectError as exc:
+        fail(1, f"Can't read the steering: {str(exc).rstrip('.')}.")
+        raise
+
+
+def _steering_entries_now(app: AppContext, connector_key: str | None, profile: str | None) -> list[dict]:
+    """The steering entries config.yaml holds for a scope now, each as it is written there."""
+    loaded = getattr(_scope_rules(app.cfg, connector_key, profile), "steering", None) or []
+    listed = _listed_now(app, f"{_scope_key(connector_key, profile)}.rules.steering", loaded)
+    return [
+        entry if isinstance(entry, dict) else {k: v for k, v in vars(entry).items() if v not in ("", None)}
+        for entry in listed
+    ]
+
+
+def _has_steering_id(entry: dict, sid: str) -> bool:
+    return str(entry.get("id") or "").strip().upper() == sid
+
+
+def _turns_steering_off(entry: dict) -> bool:
+    return not str(entry.get("instead") or "").strip()
+
+
+def _steering_text_and_state(listed: list[dict], sid: str) -> tuple[dict, bool | None]:
+    """The entry of *listed* that holds the text of *sid*, and whether the list turns *sid* on.
+
+    An entry without ``instead`` turns its ID off and one with it turns the ID
+    on again, so the last one decides, as composeSteering
+    (internal/guardrail/steering.go) reads a list. The state is None when the
+    list doesn't name *sid*.
+    """
+    text, on = {}, None
+    for entry in listed:
+        if not _has_steering_id(entry, sid):
+            continue
+        if _turns_steering_off(entry):
+            on = False
+        elif not on:
+            text, on = entry, True
+    return text, on
+
+
+def _named(report, rows) -> list[str]:
+    """The narrower scopes *rows* of *report* in the words of an answer."""
+    return report.names(rows, lambda connector, profile: _scope_words(connector or None, profile or None))
+
+
+def _except(report, rows) -> str:
+    names = _named(report, rows)
+    return f", except where it is set separately: {', '.join(names)}" if names else ""
+
+
+def _unsteered(connectors: list[str], report) -> str:
+    """The sentence that names those of *connectors* the gateway doesn't steer ("" for none)."""
+    names = [_connector_label(c) for c in connectors if normalize_connector(c) not in report.steered_connectors]
+    return f"DefenseClaw doesn't steer {' or '.join(names)}." if names else ""
+
+
+_UNSTEERED_DEVICE = "This device is managed, so DefenseClaw doesn't steer its agents."
+
+
+def _refuse_unsteered(connector_key: str | None, report, refuse) -> None:
+    if report.unsteered_device:
+        refuse(1, _UNSTEERED_DEVICE)
+    if connector_key and (unsteered := _unsteered([connector_key], report)):
+        refuse(1, unsteered)
+
+
+_NOTE_KEPT = "A session that already started keeps the note it got."
+
+
+def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) -> _SteeringPlan:
+    """Turn a scope's steering on or off."""
+    from defenseclaw.config_inspect import steering_change
+
+    report = _steering_report(app, *scope, refuse)
+    _refuse_unsteered(scope[0] if enable else None, report, refuse)
+    changed, kept = steering_change(report.inside, enable)
+    state, where = "on" if enable else "off", _scope_words(*scope) if any(scope) else "every steered agent"
+    where += _except(report, kept)
+    if not changed and report.inside[0].set is not (not enable):
+        return _SteeringPlan(f"Steering is already {state} for {where}; nothing was changed.")
+    message = f"Steering is {state} for {where}. Blocks stay the same."
+    if report.session_note:
+        starts = f"A new {report.new_session} gets the session note only where steering is on."
+        message += f" {starts if enable else _NOTE_KEPT}"
+    if enable and not any(scope) and (unsteered := _unsteered(app.cfg.active_connectors(), report)):
+        message += f" {unsteered}"
+    return _SteeringPlan(
+        message,
+        ConfigChange(f"{_scope_key(*scope)}.rules.steering_enabled", enable),
+    )
+
+
+def _plan_entry_change(
+    app: AppContext, scope: _Scope, updated: list[dict], message: str, warnings=()
+) -> _SteeringPlan:
+    """Save *updated* as the scope's entries."""
+    return _SteeringPlan(
+        message, _list_change(app, f"{_scope_key(*scope)}.rules.steering", updated, *scope), tuple(warnings)
+    )
+
+
+def _steering_state(report, so: str = "") -> str:
+    """Where steering is off in the report's scope, "" for nowhere; *so* follows when it is on nowhere there."""
+    scope, on = (report.connector or None, report.profile or None), report.inside[0].on
+    apart = _except(report, [row for row in report.inside if row.on is not on])
+    if on:
+        return f"Steering is on for {_scope_words(*scope)}{apart}." if apart else ""
+    turn_on = f"Turn it on with: defenseclaw guardrail steer enable{_scope_flags(*scope)}"
+    return f"Steering is off for {_scope_words(*scope)}{apart or so}. {turn_on}"
+
+
+def _steering_state_warning(report) -> list[str]:
+    state = _steering_state(report, ", so no agent is told this yet")
+    return [state] if state else []
+
+
+def _plan_entry_switch(app: AppContext, scope: _Scope, sid: str, enable: bool, refuse) -> _SteeringPlan:
+    """Turn one entry on or off; an entry that turns it off is added or dropped, and the text stays."""
+    from defenseclaw.config_inspect import steering_change
+
+    report = _steering_report(app, *scope, refuse)
+    _refuse_unsteered(scope[0], report, refuse)
+    where, flags, state = _scope_words(*scope), _scope_flags(*scope), "on" if enable else "off"
+    entry = next((e for e in report.entries if e.id == sid), None)
+    if entry is None:
+        reason = next((n.reason for n in report.invalid if n.id == sid), "")
+        refuse(
+            1,
+            f"The gateway already leaves {sid} out: {reason}. Change it with 'steer add' or drop it with "
+            "'steer remove'."
+            if reason
+            else _no_steering_entry(sid, where, flags),
+        )
+    changed, kept = steering_change(entry.apart, enable)
+    separate = _except(report, kept)
+    if entry.on is enable and not changed:
+        return _SteeringPlan(f"{sid} is already {state} for {where}{separate}; nothing was changed.")
+    listed = _steering_entries_now(app, *scope)
+    text, _on = _steering_text_and_state(listed, sid)
+    updated = [e for e in listed if not (_has_steering_id(e, sid) and _turns_steering_off(e))]
+    message = f"{sid} is {state} for {where}{separate}."
+    if not enable:
+        updated.append({"id": sid})
+        message += " Your text is kept." if text else ""
+        if entry.note_text:
+            message += f" Where it is off, its line is left out of the session note too. {_NOTE_KEPT}"
+        return _plan_entry_change(app, scope, updated, message)
+    if not text:
+        for wider in reversed(_wider_scopes(app.cfg, *scope)):
+            wider_on = _steering_text_and_state(_steering_entries_now(app, *wider), sid)[1]
+            if wider_on is None:
+                continue
+            if not wider_on:
+                refuse(
+                    1,
+                    f"{sid} is turned off for {_scope_words(*wider)}, and {where} follows that. Turn it on there with: "
+                    f"defenseclaw guardrail steer enable {sid}{_scope_flags(*wider)}. Or give {where} its own text "
+                    f"with: defenseclaw guardrail steer add {sid} --instead TEXT{flags}.",
+                )
+            break
+    return _plan_entry_change(app, scope, updated, message, _steering_state_warning(report))
+
+
+def _plan_entry_add(app: AppContext, scope: _Scope, sid: str, given: dict, refuse) -> _SteeringPlan:
+    """Add or reword one entry, once the gateway has accepted it."""
+    if not given["instead"].strip():
+        refuse(
+            1,
+            "--instead is empty. Say what the agent should do; to turn the entry off, use: "
+            f"defenseclaw guardrail steer disable {sid}{_scope_flags(*scope)}.",
+        )
+    for option, field in (("--instead", "instead"), ("--why", "why"), ("--finding", "finding_pattern")):
+        value = given[field] or ""
+        if value.encode("utf-8", "replace").decode() != value:
+            refuse(1, f"{option} isn't UTF-8 text. The value is {value!r}. Change {option} and run the command again.")
+    report = _steering_report(app, *scope, refuse)
+    _refuse_unsteered(scope[0], report, refuse)
+    before = next((e for e in report.entries if e.id == sid), None)
+    listed = _steering_entries_now(app, *scope)
+    text, _on = _steering_text_and_state(listed, sid)
+    # The gateway takes finding_pattern and preventive from a wider entry with this ID, but not why, and
+    # nothing from the entry this one replaces.
+    entry = {
+        "id": sid,
+        "finding_pattern": str(text.get("finding_pattern") or ""),
+        "why": (before.why if before else "") or str(text.get("why") or ""),
+        "preventive": bool(text.get("preventive")),
+        **{field: value for field, value in given.items() if value is not None},
+    }
+    report = _steering_report(app, *scope, refuse, proposed=entry)
+    notices = [n for n in report.invalid if n.id == sid]
+    for notice in notices:
+        if not notice.note_only:
+            refuse(1, _steering_refusal(sid, entry, notice.reason))
+    after = next((e for e in report.entries if e.id == sid), None)
+    warnings = [f"{sid}: {n.reason}." for n in notices]
+    finding = f"(--finding {(after.finding_pattern if after else entry['finding_pattern'])!r})"
+    for notice in (n for n in report.warnings if n.id == sid):
+        warnings.append(
+            f"{sid}: {notice.reason} {finding}, so it changes no block. Check the rule IDs and add it again."
+            if notice.reason.startswith("finding_pattern")
+            else f"{sid}: {notice.reason} {finding}. Reword that one instead, or change --finding and add {sid} again."
+        )
+    position = next((i for i, e in enumerate(listed) if _has_steering_id(e, sid)), len(listed))
+    updated = [e for e in listed if not _has_steering_id(e, sid)]
+    updated.insert(position, {field: value for field, value in entry.items() if value})
+    separate = _except(report, [row for row in after.apart if not row.follows] if after else [])
+    message = f"{sid} is {'changed' if before else 'added'} for {_scope_words(*scope)}{separate}."
+    if after:
+        message = " ".join([message, *report.told(after), *([_NOTE_KEPT] if after.note_text else [])])
+    return _plan_entry_change(app, scope, updated, message, warnings + _steering_state_warning(report))
+
+
+def _steering_refusal(sid: str, entry: dict, reason: str) -> str:
+    """Why the gateway would leave *entry* out, with the value and the option to change."""
+    options = {"instead": "--instead", "why": "--why", "finding_pattern": "--finding"}
+    field = next((name for name in options if reason.startswith(name)), "")
+    fix = ""
+    if field and entry[field]:
+        fix = f" The value is {entry[field]!r}. Change {options[field]} and run the command again."
+    elif field == "finding_pattern":
+        fix = " Name the rule IDs it applies to with --finding, or pass --preventive."
+    return f"The gateway would leave {sid} out: {reason}.{fix}"
+
+
+def _plan_entry_removal(app: AppContext, scope: _Scope, sid: str, report) -> _SteeringPlan:
+    """Drop the scope's own entry. *report* is None when the gateway can't answer, as an older one."""
+    listed, where = _steering_entries_now(app, *scope), _scope_words(*scope)
+    updated = [e for e in listed if not _has_steering_id(e, sid)]
+    if len(updated) == len(listed):
+        return _SteeringPlan(f"No steering entry {sid} of yours is set for {where}; nothing was changed.")
+    entry = next((e for e in report.entries if e.id == sid), None) if report else None
+    separate = _except(report, [row for row in entry.apart if not row.follows]) if entry else ""
+    message = f"Your steering entry {sid} is removed for {where}{separate}."
+    message += " The entry it replaced, if any, applies again."
+    message += f" {_NOTE_KEPT}" if entry and entry.note_text else ""
+    return _plan_entry_change(app, scope, updated, message)
+
+
+def _change_steering(
+    app: AppContext,
+    verb: str,
+    entry_id: str | None,
+    connector: str | None,
+    profile: str | None,
+    *,
+    given: dict | None = None,
+    json_out: bool,
+) -> None:
+    """Save one steering change of a scope: its switch without *entry_id*, else that one entry."""
+    from defenseclaw.config_inspect import ConfigInspectError
+    from defenseclaw.enforce.asset_lists import is_secure_client
+
+    sid = (entry_id or "").strip().upper()
+
+    def _done(ok: bool, exit_code: int, message: str, warnings: tuple[str, ...] = ()) -> None:
+        if json_out:
+            payload = {"version": 1, "ok": ok, "entry": sid, "message": message}
+            if warnings:
+                payload["warnings"] = list(warnings)
+            click.echo(json.dumps(payload, indent=2))
+        else:
+            (ux.ok if ok else ux.err)(message, indent="  ")
+            for warning in warnings:
+                ux.warn(warning, indent="  ")
+        if exit_code:
+            raise SystemExit(exit_code)
+
+    def _fail(exit_code: int, message: str) -> None:
+        _done(False, exit_code, message)
+
+    def _refuse(exit_code: int, message: str) -> None:
+        _fail(exit_code, f"{message} Nothing was changed.")
+
+    what = f"guardrail steer {verb} {sid}".strip()
+    _refuse_if_managed_device(app, what, _fail)
+    if is_secure_client(app.cfg):
+        _refuse(1, _UNSTEERED_DEVICE)
+    if entry_id is not None and not _STEERING_ID.fullmatch(sid):
+        _refuse(
+            1,
+            f"{sid!r} isn't a steering entry ID (1 to 64 letters, digits, _, . and -, "
+            "starting with a letter or digit).",
+        )
+    scope = _resolve_scope(app, connector, profile, _fail)
+    # Before the lock, which only an administrator can take on a managed device. A gateway that can't
+    # answer refuses nothing here: each plan that needs its answer says so.
+    report = None
+    with suppress(ConfigInspectError):
+        report = _steering_report(app, *scope, lambda *_failure: None)
+        _refuse_unsteered(None, report, _refuse)
+    with _config_lock(app, _fail):
+        if not sid:
+            plan = _plan_steering_switch(app, scope, verb == "enable", _refuse)
+        elif given is not None:
+            plan = _plan_entry_add(app, scope, sid, given, _refuse)
+        elif verb == "remove":
+            plan = _plan_entry_removal(app, scope, sid, report)
+        else:
+            plan = _plan_entry_switch(app, scope, sid, verb == "enable", _refuse)
+        if plan.change is None:
+            _done(True, 0, plan.message)
+            return
+        _preflight_config_write(app)
+        result = _write_guardrail_config(app, [plan.change], what, _fail)
+    detail = f"id={sid} {verb}" if sid else f"steering_enabled={str(plan.change.value).lower()}"
+    _log_guardrail_change(app, "guardrail-steer", f"scope={_scope_key(*scope)} {detail}")
+    _done(True, 0, f"{plan.message} {_applied_note(app, result)}", plan.warnings)
 
 
 # ---------------------------------------------------------------------------

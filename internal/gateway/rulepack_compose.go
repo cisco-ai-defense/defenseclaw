@@ -342,16 +342,22 @@ func guardrailCustomizations(layers []config.GuardrailRulesConfig) []guardrail.C
 				MinEntitiesForAlert: t.MinEntitiesForAlert,
 			})
 		}
-		for _, s := range layer.Steering {
-			c.Steering = append(c.Steering, guardrail.SteeringEntry{
-				ID:             s.ID,
-				FindingPattern: s.FindingPattern,
-				Instead:        s.Instead,
-				Why:            s.Why,
-				Preventive:     s.Preventive,
-			})
-		}
+		c.Steering = steeringEntries(layer.Steering)
 		out = append(out, c)
+	}
+	return out
+}
+
+func steeringEntries(entries []config.GuardrailSteeringEntry) []guardrail.SteeringEntry {
+	var out []guardrail.SteeringEntry
+	for _, s := range entries {
+		out = append(out, guardrail.SteeringEntry{
+			ID:             s.ID,
+			FindingPattern: s.FindingPattern,
+			Instead:        s.Instead,
+			Why:            s.Why,
+			Preventive:     s.Preventive,
+		})
 	}
 	return out
 }

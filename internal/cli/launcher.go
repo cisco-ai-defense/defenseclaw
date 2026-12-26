@@ -374,7 +374,7 @@ var launcherWriters = map[string]map[string]bool{
 	"guardrail": {
 		"alert-at": true, "allow-private-upstream": true, "block-at": true, "block-message": true, "disable": true,
 		"enable": true, "fail-mode": true, "hilt": true, "judge": true, "mode": true, "protection": true,
-		"rule": true, "suppress": true, "use-pack": true,
+		"rule": true, "steer": true, "suppress": true, "use-pack": true,
 	},
 	"policy": {"activate": true, "create": true, "delete": true, "edit": true},
 	"skill":  {"allow": true, "block": true, "unblock": true},
@@ -399,7 +399,7 @@ func launcherAuditedWriter(args []string) (string, bool) {
 		return managedRoutingWriter(args[1:])
 	}
 	if len(args) > 1 && launcherWriters[args[0]][args[1]] {
-		if args[0] == "guardrail" && args[1] == "protection" && len(args) > 2 && args[2] == "list" {
+		if args[0] == "guardrail" && (args[1] == "protection" || args[1] == "steer") && len(args) > 2 && args[2] == "list" {
 			return "", false
 		}
 		return args[0] + " " + args[1], true

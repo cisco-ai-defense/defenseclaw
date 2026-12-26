@@ -14,6 +14,7 @@ opt-in pack on, switch a connector's mode) and one render check at 160x45."""
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -104,6 +105,12 @@ async def until(pilot, condition, *, tries: int = 100) -> None:
     raise AssertionError("condition not reached")
 
 
+async def confirm(pilot) -> None:
+    """Enter on the consequence dialog, once it is drawn: until then it ignores the key."""
+    await until(pilot, lambda: getattr(pilot.app.screen, "_drawn_at", math.inf) < math.inf)
+    await pilot.press("enter")
+
+
 @pytest.mark.asyncio
 async def test_activate_strict_from_the_policies_view(tmp_path, monkeypatch) -> None:
     app, reads, _captured, runs = policies_app(tmp_path, monkeypatch)
@@ -113,9 +120,9 @@ async def test_activate_strict_from_the_policies_view(tmp_path, monkeypatch) -> 
         assert app.overview_model.active_policy is DEFAULT
         await pilot.press("P")
         assert app.active_panel == "policies"
-        await pilot.press(*["right"] * 4, "down", "down", "enter")  # Policies view, strict → picker
+        await pilot.press(*["right"] * 5, "down", "down", "enter")  # Policies view, strict → picker
         await pilot.press("enter")  # choose strict
-        await pilot.press("enter")  # consequence: activate
+        await confirm(pilot)  # consequence: activate
         await until(pilot, lambda: bool(runs))
         await until(pilot, lambda: len(reads) >= 2)
     assert runs == [("defenseclaw", ("policy", "activate", "strict"))]
@@ -126,13 +133,14 @@ async def test_switch_one_connectors_rule_pack_to_strict(tmp_path, monkeypatch) 
     app, _reads, captured, runs = policies_app(tmp_path, monkeypatch)
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
-        await pilot.press("P", *["right"] * 5, "down", "enter")  # Rule packs, the codex row → scope preselected
+        await pilot.press("P", *["right"] * 6, "down", "enter")  # Rule packs, the codex row → scope preselected
         await pilot.press("enter")  # keep codex
         await pilot.press("2", "enter")  # strict → validate
-        await until(pilot, lambda: bool(captured))
-        await pilot.press("enter")  # consequence: use
+        await until(pilot, lambda: any("validate-pack" in args for _binary, args in captured))
+        await confirm(pilot)  # consequence: use
         await until(pilot, lambda: bool(runs))
-    assert captured == [("defenseclaw", ("guardrail", "validate-pack", "/p/guardrail/strict", "--json"))]
+    validated = [call for call in captured if "steer" not in call[1]]  # the keys passed the Steering view
+    assert validated == [("defenseclaw", ("guardrail", "validate-pack", "/p/guardrail/strict", "--json"))]
     assert runs == [("defenseclaw", ("guardrail", "use-pack", "strict", "--connector", "codex"))]
 
 
@@ -145,7 +153,7 @@ async def test_turn_on_an_optin_pack_for_one_connector(tmp_path, monkeypatch) ->
         assert app.policy_model.scope_name() == "claudecode"
         assert "Kubernetes production" in screen_text(app)  # the pack rows are on screen at 80x24
         await pilot.press("down", "space")  # Kubernetes production → consequence
-        await pilot.press("enter")  # turn on
+        await confirm(pilot)  # turn on
         await until(pilot, lambda: bool(runs))
         await until(pilot, lambda: len(reads) >= 2)  # the panel re-reads after success
     assert runs == [
@@ -162,7 +170,7 @@ async def test_m_on_a_connector_switches_it_to_observe_after_a_second_confirm(tm
     async with app.run_test(size=(80, 24)) as pilot:
         await until(pilot, lambda: app.policy_model.loaded)
         await pilot.press("P", "down", "m")  # codex is in action mode → observe weakens
-        await pilot.press("enter")  # arms the red confirm
+        await confirm(pilot)  # arms the red confirm
         await pilot.pause()
         assert runs == []  # one press never runs a weakening change
         await pilot.press("enter")

@@ -1650,6 +1650,10 @@ class ScopePosture:
     # "CRITICAL" | "HIGH" | "MEDIUM" | "LOW", "" = inherits.
     own_block_at: str = ""
     own_alert_at: str = ""
+    # guardrail.rules.steering_enabled as config.yaml sets it. Which connectors
+    # it reaches is the gateway's answer (``guardrail steer list``).
+    steering: bool = False
+    steering_source: str = "global"  # "global" | "override"
 
     def to_json(self) -> dict[str, object]:
         out = asdict(self)
@@ -1710,6 +1714,10 @@ def configured_protection(block: Any) -> tuple[str, ...]:
     return tuple(str(name) for name in (names or []) if str(name or "").strip())
 
 
+def _steering_setting(block: Any) -> bool | None:
+    return getattr(getattr(block, "rules", None), "steering_enabled", None)
+
+
 def scope_postures(cfg: Any) -> list[ScopePosture]:
     """Posture of the global scope, then of every active connector.
 
@@ -1748,6 +1756,7 @@ def scope_postures(cfg: Any) -> list[ScopePosture]:
             levels_source=levels.source,
             own_block_at=global_levels[0],
             own_alert_at=global_levels[1],
+            steering=bool(_steering_setting(gc)),
         )
     ]
     for row in effective_packs(cfg):
@@ -1758,6 +1767,7 @@ def scope_postures(cfg: Any) -> list[ScopePosture]:
         effective_hilt = getattr(gc, "effective_hilt", None)
         hilt = effective_hilt(row.connector) if callable(effective_hilt) else getattr(gc, "hilt", None)
         own_levels = _level_pair(block)
+        own_steering = _steering_setting(block)
         levels = resolve_levels(row.path, global_levels, own_levels)
         out.append(
             ScopePosture(
@@ -1774,6 +1784,8 @@ def scope_postures(cfg: Any) -> list[ScopePosture]:
                 levels_source=levels.source,
                 own_block_at=own_levels[0],
                 own_alert_at=own_levels[1],
+                steering=bool(_steering_setting(gc) if own_steering is None else own_steering),
+                steering_source="global" if own_steering is None else "override",
             )
         )
     return out

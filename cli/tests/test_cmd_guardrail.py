@@ -243,11 +243,13 @@ class StatusCommandTests(unittest.TestCase):
             self.assertIs(payload["enabled"], True)
             self.assertEqual(payload["warnings"], [])
             self.assertNotIn("profile", payload)
+            self.assertNotIn("steering", payload["connectors"][0])
 
             text = CliRunner().invoke(cmd_guardrail.status_cmd, [], obj=app)
             self.assertEqual(text.exit_code, 0, msg=text.output)
             self.assertIn("enabled:    yes", text.output)
             self.assertNotIn("action mode with fail mode open", text.output)
+            self.assertNotIn("steer", text.output.lower())
 
     def test_status_flags_action_connector_on_fail_open(self):
         # GAP-0415: an upgrade keeps the fail mode an older setup chose.
@@ -2311,7 +2313,8 @@ class CommandRegistrationTests(unittest.TestCase):
         # allow-private-upstream records private upstream hosts the
         # gateway may reach (guardrail.allow_private_upstreams). profile
         # lists and explains the identity-based guardrail profiles. rule and
-        # suppress edit guardrail.rules (enable/disable/severity, suppressions).
+        # suppress edit guardrail.rules (enable/disable/severity, suppressions);
+        # steer shows and edits its steering.
         # cascade explains the effective guardrail cascade (guardrail.cascade).
         # Keep this assertion exact so accidental command removal
         # (e.g. a careless `del`) is caught immediately.
@@ -2335,6 +2338,7 @@ class CommandRegistrationTests(unittest.TestCase):
                 "protection",
                 "rule",
                 "semantic",
+                "steer",
                 "suppress",
                 "use-pack",
                 "secret-flow",

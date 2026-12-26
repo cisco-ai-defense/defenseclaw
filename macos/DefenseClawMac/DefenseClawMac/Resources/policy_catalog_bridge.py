@@ -31,6 +31,7 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
 
     read = read_policy_catalog(config)
     model = p.PoliciesPanelModel()
+    model.steering_supported = False  # the app has no Steering view
     model.set_config(config)
     model.apply_policies(read.policies)
     model.apply_packs(read.global_pack, read.connectors, read.packs)
@@ -138,7 +139,7 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
     views = []
     scopes = [row.scope for row in model.postures] or ["global"]
     for scope_index, scope in enumerate(scopes):
-        for view in p.POLICY_VIEWS:
+        for view in model.views():
             if scope_index and view not in ("optin", "families"):
                 continue
             model.set_view(view)

@@ -174,8 +174,13 @@ internal/config/emergency_stop*.go
 internal/acp/emergency_latch*.go
 cli/defenseclaw/commands/cmd_emergency_stop.py
 
-# Steering: the check that keeps it off managed computers, and the tests and
-# recorded answers that hold managed hook answers to their wording.
+# Steering: the check that keeps it off managed computers, the report that
+# says so, the CLI and launcher that refuse to change it there, and the tests
+# and recorded answers that hold managed hook answers to their wording.
+internal/cli/launcher.go
+cli/defenseclaw/commands/cmd_guardrail.py
+cli/tests/test_cmd_guardrail_steer.py
+internal/gateway/steering_report*.go
 internal/gateway/steering.go
 internal/gateway/steering_deployment_test.go
 internal/gateway/steering_hook_agents_test.go

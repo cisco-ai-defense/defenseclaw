@@ -121,7 +121,7 @@ from defenseclaw.tui.panels.setup import (
 )
 from defenseclaw.tui.panels.skills import SkillsPanelModel
 from defenseclaw.tui.panels.tools import ToolsPanelModel
-from defenseclaw.tui.policy_panel import PolicyPanelMixin
+from defenseclaw.tui.policy_panel import PolicyConsequenceScreen, PolicyPanelMixin
 from defenseclaw.tui.registry import CmdEntry, build_registry
 from defenseclaw.tui.routing_panel import RoutingPanelMixin
 from defenseclaw.tui.sandbox_panel import SandboxPanelMixin
@@ -824,9 +824,12 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
        scroll in Textual, so a tall Overview (many connectors + all the
        panels) clipped the CONNECTORS / AI-agents boxes off-screen. Default
        height:auto keeps it a small header for the DataTable panels; the
-       ``overview-scroll`` class makes it fill + scroll only on the Overview. */
+       ``overview-scroll`` class makes it fill + scroll only on the Overview.
+       Elsewhere a scrollbar left over from it took two columns: a line as
+       wide as the body wrapped, and the extra row kept the scrollbar. */
     #body-scroll {
         height: auto;
+        overflow-y: hidden;
     }
 
     #body-scroll.overview-scroll {
@@ -1964,7 +1967,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
                     ):
                         yield Button(label, id=button_id, compact=True, tooltip=tip)
                 # Actions only: the views are switched from the navigation
-                # list (or the one-line switcher and 1-7 on narrow screens).
+                # list (or the one-line switcher on narrow screens).
                 with Horizontal(id="policies-controls", classes="panel-controls hidden"):
                     for button_id, label, tip in (
                         ("policies-mode", "Mode", "Switch the scope between observe and action (m)"),
@@ -1980,7 +1983,8 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
                         ),
                         ("policies-approval", "Approval", "Pick when the scope asks a human first (h)"),
                         ("policies-rule-pack", "Rule pack", "Switch the scope's rule pack (p)"),
-                        ("policies-toggle", "Turn on", "Turn the opt-in pack on or off for the scope (Space)"),
+                        ("policies-toggle", "Turn on", "Turn the pack or steering entry on or off for the scope (Space)"),
+                        ("policies-steering", "Steering on", "Turn steering on or off for the scope (t)"),
                         ("policies-scope", "Next scope", "Show the next scope: global, then each connector (s)"),
                         ("policies-activate", "Activate", "Pick a policy, preview what changes, activate it (Enter)"),
                         ("policies-change-pack", "Change pack", "Switch the rule pack for all connectors or one (Enter)"),
@@ -2534,6 +2538,8 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             if isinstance(top, FieldEditorScreen) and event.is_printable and event.character:
                 top.type_text(event.character)
                 event.stop()
+            elif isinstance(top, PolicyConsequenceScreen):
+                top.on_key(event)  # an Enter of that burst must not confirm
             return
 
         command = self.query_one("#command-input", Input)
@@ -3019,6 +3025,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
                 self._schedule_policy_load()
             if model.view == "sandbox_packs" and not model.sandbox_loaded:
                 self._schedule_policy_load(sandbox=True)
+            self._schedule_steering_load()
         if panel == "routing":
             self._schedule_routing_load()
         if panel == "vault":
@@ -5225,7 +5232,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
                 *vault_help_rows(),
             ],
             "policies": [
-                *((keys, what) for keys, what, _views in policy_keymap_rows(self.policy_model.sandbox_supported)),
+                *((keys, what) for keys, what, _views in policy_keymap_rows(self.policy_model.views())),
                 ("A", "Activity panel (a is the alert level on Posture and Policies)"),
                 ("p (Overview)", "Opens this panel; Runtime keeps p for its planes"),
             ],
@@ -11140,7 +11147,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             logs_paused=bool(self.logs_model.paused),
             new_lines_since_pause=int(self.logs_model.new_lines_since_pause),
             panel_view=self._hint_panel_view(active_panel),
-            panel_keys=self._sandbox_keys_line() if active_panel == "sandboxes" else "",
+            panel_keys=self._hint_panel_keys(active_panel),
             panel_conditions=self._hint_panel_conditions(active_panel),
             panel_has_rows=bool(self._table_rows) if active_panel == "sandboxes" else True,
             not_configured=self.config is None,
@@ -11150,6 +11157,11 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
         )
         hint.refresh_hint(hint_state, self._hint_status_model())
         self.hint_text = str(getattr(hint, "content", ""))
+
+    def _hint_panel_keys(self, active_panel: str) -> str:
+        if active_panel == "sandboxes":
+            return self._sandbox_keys_line()
+        return self.policy_model.keys_hint() if active_panel == "policies" else ""
 
     def _hint_panel_conditions(self, active_panel: str) -> tuple[str, ...]:
         if self.active_panel == "setup":
@@ -13884,10 +13896,12 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
         elif command == "policy" or (
             command == "guardrail"
             and len(args) > 1
-            and args[1] in {"use-pack", "enable", "disable", "mode", "block-at", "alert-at", "hilt", "protection"}
+            and args[1]
+            in {"use-pack", "enable", "disable", "mode", "block-at", "alert-at", "hilt", "protection", "steer"}
         ):
             if command == "guardrail":
                 self._refresh_cached_config()
+            self._policy_steering_changed()
             self._schedule_policy_load(sandbox=self.policy_model.sandbox_loaded)
         elif command == "agent":
             # Enable/disable/scan (and runtime enable/scan) change what the AI
@@ -14164,6 +14178,7 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
         self.setup_model.set_config(new_cfg, external=external)
         self.sandbox_model.set_config(new_cfg)
         self.policy_model.set_config(new_cfg)
+        self._policy_steering_changed()
         self.tools_model.config = new_cfg
         if self.policy_model.loaded:
             # Scope postures (mode, approval, packs) come from config.yaml.

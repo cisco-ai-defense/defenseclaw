@@ -141,7 +141,7 @@ The top-level and `summary` counts keep their health-only meaning; `repair_summa
 
 ## config.yaml schema
 
-Every block is optional, and setup commands preserve comments and unrelated hand edits. Do not copy every default into the file.
+Every block is optional, and setup commands preserve comments and unrelated hand edits. A command that changes a list, such as `defenseclaw guardrail steer add`, drops the comments beside its entries. Do not copy every default into the file.
 
 Before validating this example, make `GALILEO_API_KEY` and `SPLUNK_ACCESS_TOKEN`
 available to the validation process from your credential store. The Galileo and

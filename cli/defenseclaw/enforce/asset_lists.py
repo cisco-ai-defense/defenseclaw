@@ -269,7 +269,7 @@ def audit_managed_refusal(action: str, target: str, details: str = "") -> None:
 #: ``guardrail`` verbs that write policy (the rest read: status, list-packs, validate-pack).
 _GUARDRAIL_WRITERS = frozenset({
     "alert-at", "allow-private-upstream", "block-at", "block-message", "disable", "enable", "fail-mode", "hilt",
-    "judge", "mode", "protection", "rule", "suppress", "use-pack",
+    "judge", "mode", "protection", "rule", "steer", "suppress", "use-pack",
 })
 _POLICY_WRITERS = frozenset({"activate", "create", "delete", "edit"})
 
@@ -293,14 +293,16 @@ def audit_first_run_refusal(root: click.Command, argv: list[str]) -> None:
     the command's own managed gate that audits, so its refusals left no row
     (GAP-0205). Resolve *argv* against the command tree and record the row the
     gate would: the block/allow/unblock action for skill, mcp, plugin and tool,
-    the generic action row for the guardrail and policy writers. Reads and
-    unknown commands record nothing."""
+    the generic action row for the guardrail and policy writers. Reads,
+    unknown commands and a group without a subcommand record nothing."""
     command, path, rest = root, [], list(argv)
     while isinstance(command, click.Group) and rest and not rest[0].startswith("-"):
         child = command.commands.get(rest[0])
         if child is None:
             break
         command, path, rest = child, [*path, rest[0]], rest[1:]
+    if isinstance(command, click.Group):
+        return
     group, verb = (path + ["", ""])[:2]
     if len(path) == 2 and group in TARGET_TYPES and verb in (OP_BLOCK, OP_ALLOW, OP_UNBLOCK):
         target = _first_argument(command, verb, rest) or group
