@@ -25,6 +25,11 @@ const HookRefusalPayloadTooLarge = "payload_too_large"
 // closes this failure outside Secure Client, including in per-user open mode.
 const MalformedHookPayloadReason = "malformed_hook_payload"
 
+// RefusalSteeringField is the field of a gateway refusal that carries its
+// steering, shown after the refusal's own text. The gateway sets it only
+// while steering is on.
+const RefusalSteeringField = "steering"
+
 // oversizedRefusalReportTimeout bounds the report, so a slow gateway never
 // delays the refusal the agent is waiting for.
 var oversizedRefusalReportTimeout = 2 * time.Second

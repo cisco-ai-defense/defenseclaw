@@ -120,8 +120,9 @@ type rulePackWireResponse struct {
 	Valid       bool                       `json:"valid"`
 	Summary     *guardrail.RulePackSummary `json:"summary,omitempty"`
 	Error       *rulePackWireDiagnostic    `json:"error,omitempty"`
-	// Warnings are the valid pack's detection-only rules, as the text output
-	// prints them, so `defenseclaw guardrail validate-pack` shows them too.
+	// Warnings are the steering the gateway leaves out of the valid pack and
+	// its detection-only rules, as the text output prints them, so
+	// `defenseclaw guardrail validate-pack` shows them too.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -255,7 +256,8 @@ func runRulePackValidate(cmd *cobra.Command, _ []string) error {
 	}
 
 	summary := rp.Summary()
-	warnings, note := rulePackDetectionOnlyWarnings(rp)
+	detectionOnly, note := rulePackDetectionOnlyWarnings(rp)
+	warnings := append(rulePackSteeringWarnings(rp), detectionOnly...)
 	response := rulePackWireResponse{
 		WireVersion: rulePackWireVersion,
 		Kind:        "validation",
@@ -296,6 +298,15 @@ func runRulePackValidate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	return nil
+}
+
+// rulePackSteeringWarnings names what the gateway leaves out of the pack's
+// steering, worded as its own startup warning.
+func rulePackSteeringWarnings(rp *guardrail.RulePack) (warnings []string) {
+	for _, issue := range rp.SteeringIndex().Invalid {
+		warnings = append(warnings, safeRulePackWireText(issue.String(), 512, guardrail.SteeringInvalid+": (unsafe rule id)"))
+	}
+	return warnings
 }
 
 // rulePackDetectionOnlyWarnings names each enabled customer rule that uses
@@ -345,8 +356,7 @@ func boundedRulePackWireWarnings(warnings []string) []string {
 		return warnings
 	}
 	kept := append([]string(nil), warnings[:maxRulePackWireWarnings-1]...)
-	return append(kept, fmt.Sprintf("%d more customer rules use tool_call_only without an expression; "+
-		"their tool-call pattern matches use the regex fallback, which is detection-only and cannot block",
+	return append(kept, fmt.Sprintf("%d more warnings; `defenseclaw-gateway rulepack validate --dir` without --json prints them all",
 		len(warnings)-len(kept)))
 }
 

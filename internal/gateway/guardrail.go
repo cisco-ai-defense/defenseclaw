@@ -950,7 +950,7 @@ func (g *GuardrailInspector) inspectManagedAIDOnly(ctx context.Context, directio
 // what sends tool calls, in a shape it builds itself. client is the caller's
 // currentCiscoInspector snapshot.
 func inspectCisco(ctx context.Context, client Inspector, messages []ChatMessage) *ScanVerdict {
-	v := client.Inspect(ctx, withoutAIDToolCalls(messages))
+	v := client.Inspect(ctx, withoutAIDToolCalls(messages, proxySteeringIndex(ctx)))
 	if v == nil {
 		// No verdict (down, timeout, token failure): the request fails open
 		// past AI Defense, so the inspection is degraded (GAP-0255).
@@ -959,13 +959,15 @@ func inspectCisco(ctx context.Context, client Inspector, messages []ChatMessage)
 	return v
 }
 
-// withoutAIDToolCalls copies messages with ToolCalls cleared, leaving the
+// withoutAIDToolCalls copies messages with ToolCalls cleared and steering's
+// text left out of each Content (withoutSteeringEchoOf), leaving the
 // caller's slice untouched.
-func withoutAIDToolCalls(messages []ChatMessage) []ChatMessage {
+func withoutAIDToolCalls(messages []ChatMessage, steering *guardrail.SteeringIndex) []ChatMessage {
 	out := make([]ChatMessage, len(messages))
 	copy(out, messages)
 	for i := range out {
 		out[i].ToolCalls = nil
+		out[i].Content = withoutSteeringEchoOf(steering, out[i].Content)
 	}
 	return out
 }
@@ -1352,7 +1354,7 @@ func (g *GuardrailInspector) inspectRegexJudge(ctx context.Context, direction, c
 		if judge != nil {
 			judgeStart := time.Now()
 			judgeCtx, endJudge := g.startPhaseSpan(ctx, "judge.adjudicate")
-			judgeVerdict = judge.AdjudicateFindings(judgeCtx, direction, content, review)
+			judgeVerdict = judge.AdjudicateFindings(withJudgeSteering(judgeCtx, proxySteeringIndex(ctx)), direction, content, review)
 			endJudge(phaseAction(judgeVerdict), phaseSeverity(judgeVerdict), time.Since(judgeStart))
 		}
 		if judgeVerdict == nil || judgeVerdict.JudgeFailed {
@@ -1375,7 +1377,7 @@ func (g *GuardrailInspector) inspectRegexJudge(ctx context.Context, direction, c
 	if len(signals) == 0 && g.judgeSweep && judge != nil {
 		sweepStart := time.Now()
 		sweepCtx, endSweep := g.startPhaseSpan(ctx, "judge.sweep")
-		judgeVerdict = judge.RunJudges(sweepCtx, direction, content, "")
+		judgeVerdict = judge.RunJudges(withJudgeSteering(sweepCtx, proxySteeringIndex(ctx)), direction, content, "")
 		endSweep(phaseAction(judgeVerdict), phaseSeverity(judgeVerdict), time.Since(sweepStart))
 		if judgeVerdict == nil || judgeVerdict.JudgeFailed || judgeVerdict.judgeDegraded {
 			markInspectDegraded(ctx)
@@ -1448,7 +1450,7 @@ func (g *GuardrailInspector) inspectJudgeFirst(ctx context.Context, direction, c
 			}()
 			judgeStart := time.Now()
 			judgeCtx, endJudge := g.startPhaseSpan(ctx, "judge.sweep")
-			v := judge.RunJudges(judgeCtx, direction, content, "")
+			v := judge.RunJudges(withJudgeSteering(judgeCtx, proxySteeringIndex(ctx)), direction, content, "")
 			endJudge(phaseAction(v), phaseSeverity(v), time.Since(judgeStart))
 			judgeCh <- result{verdict: v}
 		}()

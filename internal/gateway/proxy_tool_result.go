@@ -274,7 +274,7 @@ func (g *GuardrailInspector) InspectToolResult(ctx context.Context, tool, conten
 				judgeCtx = withoutToolResultCall(judgeCtx)
 			}
 			start := time.Now()
-			jv := judge.RunJudges(judgeCtx, directionToolResult, content, tool)
+			jv := judge.RunJudges(withJudgeSteering(judgeCtx, proxySteeringIndex(ctx)), directionToolResult, content, tool)
 			if jv != nil && strings.EqualFold(jv.Severity, "CRITICAL") {
 				capped := *jv
 				capped.Severity = "HIGH"

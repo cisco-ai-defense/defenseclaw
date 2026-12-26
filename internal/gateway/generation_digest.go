@@ -118,9 +118,11 @@ var configDigestRuntimeKeys = map[string]struct{}{
 }
 
 // configDigest is "sha256:" + hex of the canonical JSON of cfg: secret values
-// dropped, paths under data_dir rewritten to ${data_dir}. Map keys marshal
-// sorted, so the JSON is canonical.
+// dropped, paths under data_dir rewritten to ${data_dir}, and an ineffective
+// steering_enabled: false left out. Map keys marshal sorted, so the JSON is
+// canonical.
 func configDigest(cfg *config.Config, scope digestScope) (string, error) {
+	cfg = cfg.WithoutSteeringOff()
 	if canonical := cfg.OpenShellPackDirForDigest(); canonical != cfg.Sandbox.PackDir {
 		copy := *cfg
 		copy.Sandbox.PackDir = canonical

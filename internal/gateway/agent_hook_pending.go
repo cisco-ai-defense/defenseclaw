@@ -165,8 +165,9 @@ type pendingHookResponse struct {
 	ReasonRedactionPresent bool
 	// Reason and SourceReason are the answer's own reasons, an empty one
 	// included, so every write of a verdict is the same as the live one.
-	Reason       string `json:",omitempty"`
-	SourceReason string `json:",omitempty"`
+	Reason       string   `json:",omitempty"`
+	SourceReason string   `json:",omitempty"`
+	SteeringIDs  []string `json:",omitempty"`
 }
 
 func pendingResponse(resp agentHookResponse) pendingHookResponse {
@@ -178,6 +179,7 @@ func pendingResponse(resp agentHookResponse) pendingHookResponse {
 		ReasonRedactionEnabled: resp.ReasonRedactionEnabled,
 		ReasonRedactionPresent: resp.ReasonRedactionPresent,
 		Reason:                 resp.Reason, SourceReason: resp.SourceReason,
+		SteeringIDs: resp.steering.EntryIDs,
 	}
 }
 
@@ -188,6 +190,7 @@ func (p pendingHookResponse) response() agentHookResponse {
 		WouldBlock: p.WouldBlock, EvaluationID: p.EvaluationID,
 		RuleIDs: p.RuleIDs, RuleNames: p.RuleNames, RedactionEnabled: p.RedactionEnabled,
 		ReasonRedactionEnabled: p.ReasonRedactionEnabled, ReasonRedactionPresent: p.ReasonRedactionPresent,
+		steering: steeringResult{EntryIDs: p.SteeringIDs},
 	}
 }
 

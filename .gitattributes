@@ -112,6 +112,8 @@ internal/watcher/testdata/hermes-vendor/** binary
 # The Secure Client evaluation goldens are compared byte for byte, also on a
 # Windows checkout.
 internal/gateway/testdata/secure_client_evaluation/** text eol=lf
+# The hook answers recorded before steering are compared byte for byte.
+internal/gateway/testdata/steering_off_*_answers.jsonl text eol=lf
 
 # The kernel controls are embedded and pinned by SHA-256 (policies/kernel
 # TestDigestIsPinned, the CHANGELOG digest line and tetragon verify); a CRLF

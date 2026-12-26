@@ -1270,6 +1270,17 @@ func mainAPIRoutePaths(t *testing.T) []string {
 	return slices.Compact(known)
 }
 
+// Every route the OpenClaw plugin credential reaches is one APIServer.Run
+// serves.
+func TestOpenClawPluginRoutesAreServed(t *testing.T) {
+	registered := routesRegisteredInRun(t)
+	for path := range openClawPluginRoutes {
+		if !slices.Contains(registered, path) {
+			t.Errorf("the OpenClaw plugin credential reaches %s, which APIServer.Run does not serve", path)
+		}
+	}
+}
+
 // routesRegisteredInRun parses APIServer.Run and returns every path it
 // passes to mux.Handle/HandleFunc, resolving the package constants it uses
 // and the concatenations it builds from them. A {wildcard} segment becomes

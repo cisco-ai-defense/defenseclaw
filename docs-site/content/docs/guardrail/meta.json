@@ -19,6 +19,7 @@
     "compare",
     "---Change what it does---",
     "rules",
+    "steering",
     "thresholds",
     "defaults",
     "user-and-group-policies",

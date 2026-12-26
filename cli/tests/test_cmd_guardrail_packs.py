@@ -203,6 +203,30 @@ def test_registered_custom_pack_key_is_selected_by_name(env):
     assert unknown.exit_code == 1 and "guardrail.custom_packs name (team)" in unknown.output
 
 
+def test_use_pack_names_the_releases_that_refuse_a_custom_pack(env):
+    app, root, custom, _writes = env
+    (custom / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (root / "strict" / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+
+    result = _run(app, ["use-pack", str(custom)])
+    assert result.exit_code == 0, result.output
+    assert (
+        "DefenseClaw releases before 1.0.15 refuse a custom rule pack holding steering.yaml: a downgrade to one "
+        "stops, and a rollback to one can put the built-in 'default' pack in its place." in result.output
+    )
+
+    # --json keeps stdout to the result, so the warning goes to stderr.
+    as_json = _run(app, ["use-pack", str(custom), "--json"])
+    assert as_json.exit_code == 0, as_json.output
+    assert json.loads(as_json.stdout)["ok"] is True
+    assert "warning" not in json.loads(as_json.stdout)
+    assert "warning: DefenseClaw releases before 1.0.15 refuse a custom rule pack" in as_json.stderr
+
+    preset = _run(app, ["use-pack", "strict"])
+    assert preset.exit_code == 0, preset.output
+    assert "refuse" not in preset.output
+
+
 def test_directory_identity_cannot_bypass_any_registered_pin(env, monkeypatch):
     app, _root, custom, writes = env
     alias_path = str(custom.with_name("Team"))

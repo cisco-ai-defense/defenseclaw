@@ -516,6 +516,7 @@ func (v *ToolInspectVerdict) applyCascadeOutcome(out CascadeOutcome, err error) 
 		if err != nil {
 			finding = cascadePolicyErrorID
 			note = "cascade policy failed (" + out.Error + "); the cascade's action stands"
+			v.besideBlock = append(v.besideBlock, finding)
 		}
 	}
 	if cascadeRank(finalAction) != cascadeRank(v.Action) {

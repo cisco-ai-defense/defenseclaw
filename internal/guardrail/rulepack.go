@@ -74,6 +74,15 @@ type RulePack struct {
 	// defaults" — explicitly different from an empty struct, which
 	// would override every field to empty.
 	LocalPatterns *LocalPatterns
+	// Steering is the built-in defaults/steering.yaml, or the pack's own
+	// steering.yaml, with every guardrail.rules.steering layer laid over it.
+	// Summary leaves it out: steering changes what an agent is told, never a
+	// verdict.
+	Steering *SteeringConfig
+	// steeringFileIssue is why the pack's steering.yaml cannot be used, ""
+	// when it can or the pack has none. Such a pack has no steering of its
+	// own; the guardrail.rules.steering layers still steer.
+	steeringFileIssue string
 	// filesDigest is FilesDigest, set by LoadRulePack.
 	filesDigest string
 	// manifestDigest is the sha256 of the pack's defenseclaw-pack.json, ""
@@ -82,6 +91,7 @@ type RulePack struct {
 	manifestDigest  string
 	manifestPosture string
 	compilation     *rulePackCompilation
+	steeringIndex   *lazySteeringIndex
 }
 
 // rulePackCompilation is shared by a loaded pack and its in-memory variants.
@@ -405,7 +415,10 @@ type rulePackInventory struct {
 // validated embedded defaults. A non-empty directory is an operator-supplied
 // overlay: omitted built-in components inherit the embedded version, while a
 // present unreadable, malformed, unsupported, or invalid component fails
-// closed. At least one recognized component must be present.
+// closed. At least one recognized component must be present. Only the content
+// of steering.yaml is exempt: one that was read and does not decode leaves the
+// pack without steering (decodeSteeringFile). One over a size limit or
+// unreadable fails the pack as any other component does.
 func LoadRulePack(dir string) (*RulePack, error) {
 	return loadRulePack(dir, true)
 }
@@ -438,20 +451,27 @@ func loadRulePack(dir string, validateManifest bool) (*RulePack, error) {
 
 	var bytesRead int64
 	fileSums := make(map[string]string, len(inventory.files))
-	decode := func(rel string, out any) error {
+	read := func(rel string) ([]byte, error) {
 		file, ok := inventory.files[rel]
 		if !ok {
-			return rulePackErr(rel, "internal", "recognized component was not inventoried")
+			return nil, rulePackErr(rel, "internal", "recognized component was not inventoried")
 		}
 		data, err := readRulePackFile(file)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sum := sha256.Sum256(data)
 		fileSums[rel] = hex.EncodeToString(sum[:])
 		bytesRead += int64(len(data))
 		if bytesRead > maxRulePackAggregateBytes {
-			return rulePackErr(".", "aggregate_size_limit", "rule-pack YAML exceeds the aggregate byte limit")
+			return nil, rulePackErr(".", "aggregate_size_limit", "rule-pack YAML exceeds the aggregate byte limit")
+		}
+		return data, nil
+	}
+	decode := func(rel string, out any) error {
+		data, err := read(rel)
+		if err != nil {
+			return err
 		}
 		return decodeStrictYAML(data, rel, out)
 	}
@@ -480,6 +500,13 @@ func loadRulePack(dir string, validateManifest bool) (*RulePack, error) {
 			return nil, err
 		}
 		rp.SensitiveTools = &cfg
+	}
+	if _, ok := inventory.files[SteeringFile]; ok {
+		data, err := read(SteeringFile)
+		if err != nil {
+			return nil, err
+		}
+		rp.Steering, rp.steeringFileIssue = decodeSteeringFile(data)
 	}
 	for _, name := range knownJudgeNames {
 		rel := path.Join("judge", name+".yaml")
@@ -621,9 +648,16 @@ func (rp *RulePack) Posture() string {
 
 func loadEmbeddedRulePack() (*RulePack, error) {
 	rp := &RulePack{
-		JudgeConfigs: make(map[string]*JudgeYAML, len(knownJudgeNames)),
-		compilation:  &rulePackCompilation{patterns: make(map[string]*regexp.Regexp)},
+		JudgeConfigs:  make(map[string]*JudgeYAML, len(knownJudgeNames)),
+		compilation:   &rulePackCompilation{patterns: make(map[string]*regexp.Regexp)},
+		steeringIndex: &lazySteeringIndex{},
 	}
+
+	steering, err := decodeEmbeddedYAML[SteeringConfig](SteeringFile)
+	if err != nil {
+		return nil, err
+	}
+	rp.Steering = steering
 
 	suppressions, err := decodeEmbeddedYAML[SuppressionsConfig]("suppressions.yaml")
 	if err != nil {
@@ -822,7 +856,7 @@ func isRecognizedRulePackYAML(rel string) bool {
 		return false
 	}
 	switch rel {
-	case "suppressions.yaml", "sensitive-tools.yaml", "rules/local-patterns.yaml", decide.TiersFile:
+	case "suppressions.yaml", "sensitive-tools.yaml", "rules/local-patterns.yaml", decide.TiersFile, SteeringFile:
 		return true
 	}
 	for _, name := range knownJudgeNames {

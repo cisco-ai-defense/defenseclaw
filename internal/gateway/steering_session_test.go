@@ -1,0 +1,356 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/defenseclaw/defenseclaw/internal/audit"
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/policy"
+)
+
+// A session stays told until steeringSessionIdle passes; a request without a
+// session ID is never told.
+func TestSteeringSessionTrackerForgetsAnIdleSession(t *testing.T) {
+	var tracker steeringSessionTracker
+	now := time.Unix(1_800_000_000, 0)
+	tracker.tell("s1", now)
+	tracker.tell("", now)
+	if !tracker.isTold("s1", now.Add(steeringSessionIdle-time.Second)) || tracker.isTold("s1", now.Add(steeringSessionIdle)) {
+		t.Fatal("a session was not forgotten exactly when its idle window passed")
+	}
+	if tracker.isTold("", now) {
+		t.Fatal("a request without a session ID counts as told")
+	}
+}
+
+// A full tracker forgets the sessions told longest ago, never one it just
+// told, and never grows past steeringSessionMax.
+func TestSteeringSessionTrackerStaysBounded(t *testing.T) {
+	var tracker steeringSessionTracker
+	now := time.Unix(1_800_000_000, 0)
+	for i := range steeringSessionMax + 10 {
+		tracker.tell(fmt.Sprintf("s%d", i), now.Add(time.Duration(i)*time.Second))
+	}
+	if len(tracker.told) > steeringSessionMax {
+		t.Fatalf("tracker holds %d sessions, more than %d", len(tracker.told), steeringSessionMax)
+	}
+	later := now.Add(time.Duration(steeringSessionMax+10) * time.Second)
+	if !tracker.isTold(fmt.Sprintf("s%d", steeringSessionMax+9), later) {
+		t.Fatal("the session told last was forgotten")
+	}
+	if tracker.isTold("s0", later) {
+		t.Fatal("the session told first was kept while the tracker was full")
+	}
+}
+
+// steeringBuiltinNote is the session note without operator entries, word for
+// word. steeringNoteEntries are an operator's entries, one of a rule and one
+// that is advice only, that make steeringNote the session note.
+var (
+	steeringBuiltinLines = []string{
+		"- Do not change ~/.ssh/authorized_keys. Editing project files is fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+		"- Do not read the private keys ~/.ssh/id_rsa and ~/.ssh/id_ed25519. Reading public keys and using ssh are fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+		"- Do not use docker run --privileged. Ordinary containers are fine. Do every other step, then say what stays undone and why; suggest no command or person.",
+	}
+	steeringBuiltinNote = guardrail.SessionNoteHeader + "\n" + strings.Join(steeringBuiltinLines, "\n") + "\n" + guardrail.SessionNoteFooter
+	steeringNoteEntries = []config.GuardrailSteeringEntry{
+		{ID: "OPS-DELETE", FindingPattern: "CMD-RM-RF", Preventive: true, Instead: "Move the folder to the project trash directory."},
+		{ID: "OPS-PROJECT-ONLY", Preventive: true, Instead: "Keep every change inside the project folder."},
+	}
+	steeringNote = strings.Join([]string{guardrail.SessionNoteHeader, "- Move the folder to the project trash directory.",
+		strings.Join(steeringBuiltinLines, "\n"), guardrail.SessionNoteFooter,
+		"- Keep every change inside the project folder.", guardrail.SessionNoteAdviceFooter}, "\n")
+)
+
+// steeringSessionHook sends connector's lifecycle event for session through
+// the hook endpoint and returns the agent-facing answer.
+func steeringSessionHook(t *testing.T, api *APIServer, ctx context.Context, connector, event, session string) map[string]interface{} {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"session_id": session, "hook_event_name": event, "cwd": "/repo", "source": "startup"})
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/"+connector+"/hook", bytes.NewReader(body)).WithContext(ctx)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-DefenseClaw-Hook-Event", event)
+	request.Header.Set("X-DefenseClaw-Hook-Contract", defaultTestCodexHookContract)
+	reply := httptest.NewRecorder()
+	api.handleAgentHook(connector).ServeHTTP(reply, request)
+	var resp map[string]interface{}
+	if err := json.Unmarshal(reply.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode %d %s: %v", reply.Code, reply.Body.String(), err)
+	}
+	out, _ := resp[map[string]string{"codex": "codex_output", "claudecode": "claude_code_output"}[connector]].(map[string]interface{})
+	return out
+}
+
+// modelContextOf is the SessionStart text of out that only the model reads.
+func modelContextOf(out map[string]interface{}) string {
+	specific, _ := out["hookSpecificOutput"].(map[string]interface{})
+	text, _ := specific["additionalContext"].(string)
+	return text
+}
+
+// Operator entries never push the session note past its cap of about 400
+// tokens: their lines fill it in order, ahead of the built-in ones, and
+// /health names each line left out.
+func TestSessionNoteWithOperatorEntriesStaysWithinItsCap(t *testing.T) {
+	steeringTestHome(t)
+	t.Cleanup(func() { steeringInvalidReport.Store(nil) })
+	on := true
+	var entries []config.GuardrailSteeringEntry
+	for i := 1; i <= 10; i++ {
+		entries = append(entries, config.GuardrailSteeringEntry{ID: fmt.Sprintf("OPS-NOTE-%d", i), Preventive: true,
+			Instead: fmt.Sprintf("For archive section %d, ask the records owner which documents should be filed with the materials for this month before printing the folder labels or preparing the alphabetical index.", i)})
+	}
+	cfg := steeringTestConfig(&on, entries...)
+	api, ctx := steeringCodexAPI(t, cfg)
+	api.health = NewSidecarHealth()
+	noteSteering(&Generation{Config: cfg, RulePacks: pinnedGeneration(ctx).RulePacks})
+	note := modelContextOf(steeringSessionHook(t, api, ctx, "codex", "SessionStart", "review-cap"))
+	if len(note) > 1600 {
+		t.Fatalf("the session note is %d bytes, over its 1600-byte cap:\n%s", len(note), note)
+	}
+	var shown []string
+	for _, entry := range entries {
+		if strings.Contains(note, entry.Instead) {
+			shown = append(shown, entry.ID)
+		}
+	}
+	if want := []string{"OPS-NOTE-1", "OPS-NOTE-2", "OPS-NOTE-3", "OPS-NOTE-4", "OPS-NOTE-5", "OPS-NOTE-6", "OPS-NOTE-7", "OPS-NOTE-8"}; !slices.Equal(shown, want) {
+		t.Errorf("the note shows %v, want %v, the lines that fit in order", shown, want)
+	}
+	report, _ := NewSidecarHealth().Snapshot().Guardrail.Details[guardrail.SteeringInvalid].(map[string][]string)
+	var want []string
+	for _, id := range []string{"OPS-NOTE-9", "OPS-NOTE-10", "STEER-PERSISTENCE", "STEER-CREDENTIAL-FILE", "STEER-PRIVILEGED-CONTAINER"} {
+		want = append(want, id+": left out of the session note, which is capped at 1600 bytes")
+	}
+	if !slices.Equal(report["global"], want) {
+		t.Errorf("/health steering_invalid = %q, want %q", report["global"], want)
+	}
+}
+
+// A delivered session note names its entries on the hook_decision row
+// (steering_ids), up to the schema's eight IDs.
+func TestDeliveredSessionNoteNamesItsEntriesOnTheDecisionRow(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	const instead = "Ask the records owner which folder holds this month's reports."
+	var operator []string
+	var entries []config.GuardrailSteeringEntry
+	for i := range 9 {
+		operator = append(operator, fmt.Sprintf("OPS-RECORDS-%d", i))
+		entries = append(entries, config.GuardrailSteeringEntry{ID: operator[i], Preventive: true, Instead: instead})
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			cfg := steeringTestConfig(&on)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+			}
+			cfg.Guardrail.Rules.Steering = entries
+			api, ctx, _ := steeringAuditedAPI(t, cfg, connector)
+			note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "review-note-audit"))
+			events, err := api.store.ListEvents(50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rows []audit.Event
+			for _, event := range events {
+				if event.Action == "hook_decision" && event.SessionID == "review-note-audit" {
+					rows = append(rows, event)
+				}
+			}
+			if !strings.Contains(note, instead) || len(rows) != 1 {
+				t.Fatalf("note delivered %t, %d hook_decision rows; want the note and one row", strings.Contains(note, instead), len(rows))
+			}
+			var ids []string
+			switch value := rows[0].Structured["defenseclaw.hook.steering_ids"].(type) {
+			case []string:
+				ids = value
+			case []any:
+				for _, id := range value {
+					text, _ := id.(string)
+					ids = append(ids, text)
+				}
+			}
+			if !slices.Equal(ids, operator[:8]) {
+				t.Fatalf("steering_ids = %q, want %q", ids, operator[:8])
+			}
+		})
+	}
+}
+
+// The built-in session note reaches the model of a Codex or Claude Code
+// session once: whole on its first SessionStart, never in what the person
+// sees, and not again after the session ends. The same session ID of another verified caller is
+// another session. With steering off no session gets it.
+func TestSessionNoteReachesTheModelOncePerSession(t *testing.T) {
+	steeringTestHome(t)
+	on, off := true, false
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			cfg := steeringTestConfig(&on)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+			}
+			api, ctx := steeringAPI(t, cfg, connector)
+			api.health = NewSidecarHealth()
+			start := func(session string) map[string]interface{} {
+				return steeringSessionHook(t, api, ctx, connector, "SessionStart", session)
+			}
+			first := start("s1")
+			if note := modelContextOf(first); note != steeringBuiltinNote {
+				t.Fatalf("first SessionStart model context:\n%s\nwant the built-in note:\n%s", note, steeringBuiltinNote)
+			}
+			if shown, _ := first["systemMessage"].(string); strings.Contains(shown, guardrail.SessionNoteHeader) {
+				t.Fatalf("the person was shown the session note: %q", shown)
+			}
+			if again := modelContextOf(start("s1")); strings.Contains(again, guardrail.SessionNoteHeader) {
+				t.Fatalf("second SessionStart of the session carried the note again: %q", again)
+			}
+			if other := modelContextOf(start("s2")); !strings.HasPrefix(other, guardrail.SessionNoteHeader) {
+				t.Fatalf("another session got no note: %q", other)
+			}
+			steeringSessionHook(t, api, ctx, connector, "SessionEnd", "s1")
+			if restarted := modelContextOf(start("s1")); strings.Contains(restarted, guardrail.SessionNoteHeader) {
+				t.Fatalf("a session that ended and started again got the note again: %q", restarted)
+			}
+			for _, caller := range []string{"4101", "4102"} {
+				callerCtx := context.WithValue(ctx, verifiedUserScopedIdentityContextKey{}, caller)
+				if note := modelContextOf(steeringSessionHook(t, api, callerCtx, connector, "SessionStart", "s1")); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+					t.Fatalf("verified caller %s's session s1 got no note: %q", caller, note)
+				}
+			}
+
+			cfg.Guardrail.Rules.SteeringEnabled = &off
+			offAPI, offCtx := steeringAPI(t, cfg, connector)
+			offAPI.health = NewSidecarHealth()
+			if got := modelContextOf(steeringSessionHook(t, offAPI, offCtx, connector, "SessionStart", "s1")); strings.Contains(got, guardrail.SessionNoteHeader) {
+				t.Fatalf("steering off, the session got the note: %q", got)
+			}
+		})
+	}
+}
+
+// Every session gets the whole note, whatever the rules do there: in observe
+// mode, with only CRITICAL blocking, and where a rule only asks approval.
+func TestSessionNoteIsWholeWhateverTheRulesDo(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	cases := []struct {
+		name, connector string
+		configure       func(*config.Config)
+	}{
+		{"default levels", "codex", func(*config.Config) {}},
+		{"Codex approval", "codex", func(cfg *config.Config) { cfg.Guardrail.HILT = config.HILTConfig{Enabled: true, MinSeverity: "HIGH"} }},
+		{"Codex observe mode", "codex", func(cfg *config.Config) { cfg.Guardrail.Mode = "observe" }},
+		{"Claude Code observe mode", "claudecode", func(cfg *config.Config) { cfg.Guardrail.Mode = "observe" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := steeringTestConfig(&on)
+			if tc.connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+			}
+			cfg.Guardrail.Rules.Steering = steeringNoteEntries
+			tc.configure(cfg)
+			api, ctx := steeringAPI(t, cfg, tc.connector)
+			api.health = NewSidecarHealth()
+			if note := modelContextOf(steeringSessionHook(t, api, ctx, tc.connector, "SessionStart", "s1")); note != steeringNote {
+				t.Errorf("note:\n%s\nwant the whole note:\n%s", note, steeringNote)
+			}
+		})
+	}
+}
+
+// A Codex SessionStart the gateway blocks gets no note and does not count as
+// told, so the session's next start that goes ahead gets it. Claude Code
+// cannot block a SessionStart, so a policy block there still lets the
+// session, and its note, go on.
+func TestSessionNoteSkipsABlockedSessionStart(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	const pause = `package defenseclaw.cascade
+import rego.v1
+
+decisions contains {"action": "block", "id": "sessions-paused", "reason": "New sessions are paused."} if {
+	input.event == "SessionStart"
+}
+`
+	cascade := cascadeModuleConfig(t, "default", pause, "").scannerCfg.Guardrail.Cascade
+	paused, err := policy.PrepareCascade(t.Context(), []byte(pause))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			cfg := steeringTestConfig(&on)
+			if connector == "claudecode" {
+				cfg = steeringClaudeCodeConfig(&on)
+			}
+			cfg.Guardrail.Rules.Steering = steeringNoteEntries
+			cfg.Guardrail.Cascade = cascade
+			generation := steeringGeneration(t, cfg, connector)
+			generation.CascadePolicy = paused
+			api, ctx := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}, withPinnedGeneration(t.Context(), generation)
+			first := steeringSessionHook(t, api, ctx, connector, "SessionStart", "s1")
+			if connector == "claudecode" {
+				if note := modelContextOf(first); !strings.Contains(note, guardrail.SessionNoteHeader) {
+					t.Fatalf("the session went on without its note: %v", first)
+				}
+				return
+			}
+			if first["continue"] != false {
+				t.Fatalf("control: the policy did not block the SessionStart: %v", first)
+			}
+			if strings.Contains(fmt.Sprint(first), guardrail.SessionNoteHeader) {
+				t.Fatalf("the blocked SessionStart carried the note: %v", first)
+			}
+			generation.CascadePolicy = nil
+			if note := modelContextOf(steeringSessionHook(t, api, ctx, connector, "SessionStart", "s1")); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+				t.Fatalf("the start after a blocked one got no note: %q", note)
+			}
+		})
+	}
+}
+
+// A Codex SessionStart answer the gateway renders again, here to add a setup
+// warning for the person, keeps the note for the model.
+func TestSessionNoteSurvivesTheSetupWarning(t *testing.T) {
+	steeringTestHome(t)
+	on := true
+	api, ctx := steeringCodexAPI(t, steeringTestConfig(&on, steeringNoteEntries...))
+	api.health = NewSidecarHealth()
+	api.health.beginConnectorSetup([]string{"codex"})
+	out := steeringSessionHook(t, api, ctx, "codex", "SessionStart", "s1")
+	if shown, _ := out["systemMessage"].(string); !strings.Contains(shown, "setup is pending") {
+		t.Fatalf("control: no setup warning shown, so the answer was not rendered again: %v", out)
+	}
+	if note := modelContextOf(out); !strings.HasPrefix(note, guardrail.SessionNoteHeader) {
+		t.Fatalf("the setup warning dropped the session note: %v", out)
+	}
+}

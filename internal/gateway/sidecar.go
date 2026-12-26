@@ -732,6 +732,9 @@ func (s *Sidecar) publishGeneration(g *Generation) {
 	if s == nil || g == nil {
 		return
 	}
+	// /health names the steering entries g's packs leave out by the time g is
+	// live.
+	noteSteering(g)
 	publishGeneration(g)
 	s.generation.Store(g)
 	noteCascade(s.logger, g)

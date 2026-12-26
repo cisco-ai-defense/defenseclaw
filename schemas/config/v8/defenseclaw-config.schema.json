@@ -7612,10 +7612,39 @@
         }
       }
     },
+    "guardrailSteeringEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Corrective steering entry. The gateway checks id, finding_pattern and text when it builds the pack's steering and leaves a bad entry out as steering_invalid; an empty instead turns off the entry with that id.",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/boundedString",
+          "description": "1 to 64 upper-case letters, digits, '_', '.' or '-', starting with a letter or digit. The gateway leaves an entry with another id out."
+        },
+        "finding_pattern": {
+          "$ref": "#/$defs/boundedString",
+          "description": "A Go regular expression matched against the whole rule ID, at most 2048 bytes. The gateway leaves an entry with a longer or invalid pattern out."
+        },
+        "instead": {
+          "$ref": "#/$defs/boundedString",
+          "description": "16 to 200 bytes once trimmed, or empty to turn off the entry with this id. The gateway leaves an entry with other text out."
+        },
+        "why": {
+          "$ref": "#/$defs/boundedString",
+          "description": "Optional. 16 to 200 bytes once trimmed. The gateway leaves an entry with other text out."
+        },
+        "preventive": {
+          "type": "boolean"
+        }
+      }
+    },
     "guardrailRules": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Customisation layered on rule_pack in this order: protections, enable/disable, severity_overrides, suppressions, sensitive_tools.",
+      "description": "Customisation layered on rule_pack in this order: protections, enable/disable, severity_overrides, suppressions, sensitive_tools. steering_enabled and steering set corrective steering, off unless a scope turns it on.",
       "properties": {
         "protections": {
           "type": "array",
@@ -7663,6 +7692,16 @@
           "maxItems": 1024,
           "items": {
             "$ref": "#/$defs/guardrailSensitiveTool"
+          }
+        },
+        "steering_enabled": {
+          "type": "boolean"
+        },
+        "steering": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/guardrailSteeringEntry"
           }
         }
       }

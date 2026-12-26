@@ -182,6 +182,7 @@ func claudeCodeResponseToAgentHookResponse(resp claudeCodeHookResponse) agentHoo
 		InspectedContentPresent:   resp.InspectedContentPresent,
 		SourceReason:              resp.SourceReason,
 		SuppressNotification:      resp.SuppressNotification,
+		steering:                  resp.steering,
 		aiDefenseEnforced:         resp.aiDefenseEnforced,
 		laneVerdict:               resp.laneVerdict,
 	}
@@ -205,6 +206,8 @@ func codexResponseToAgentHookResponse(resp codexHookResponse) agentHookResponse 
 		RedactionEnabled:       resp.RedactionEnabled,
 		SourceReason:           resp.SourceReason,
 		SuppressNotification:   resp.SuppressNotification,
+		steering:               resp.steering,
+		modelContext:           resp.modelContext,
 		aiDefenseEnforced:      resp.aiDefenseEnforced,
 		laneVerdict:            resp.laneVerdict,
 	}

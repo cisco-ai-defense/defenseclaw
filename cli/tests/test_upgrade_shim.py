@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -1091,6 +1092,348 @@ def test_rollback_uses_the_saved_installer(home: Path, execs: list[list[str]]) -
 
     assert execs[0][2:] == ["--rollback", "--yes"]
     assert execs[0][1] != str(saved)
+
+
+def test_rollback_names_the_custom_packs_the_restored_release_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    outside = tmp_path / "packs" / "team"
+    outside.mkdir(parents=True)
+    (outside / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (outside / "tiers.yaml").write_text("version: 1\n", encoding="utf-8")
+    # A pack in the data folder is the copy the rollback moves back, which has no steering.yaml.
+    (home / "policies" / "guardrail" / "mine").mkdir(parents=True)
+    (home / "policies" / "guardrail" / "mine" / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    restored = home / "previous" / "data"
+    (restored / "policies" / "guardrail" / "mine").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    packs = {
+        "team": {"path": str(outside), "digest": "sha256:" + "a" * 64},
+        "mine": {"path": "policies/guardrail/mine", "digest": "sha256:" + "b" * 64},
+    }
+    (restored / "config.yaml").write_text(yaml.safe_dump({"guardrail": {"custom_packs": packs}}), encoding="utf-8")
+    monkeypatch.setattr(upgrade_shim.os, "execv", lambda path, argv: print("the installer runs"))
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    out = capsys.readouterr().out
+    warning = (
+        "  ! Custom rule pack 'team': DefenseClaw 1.0.14 refuses a custom rule pack holding steering.yaml "
+        "and enforces the built-in 'default' pack in its place."
+    )
+    assert warning in out
+    assert out.index(warning) < out.index("the installer runs")
+    assert "'mine'" not in out
+
+
+INSIDE = "home/.defenseclaw/conf/dc.yaml"
+
+
+@pytest.mark.parametrize(
+    ("config_at", "active_at", "saved_at", "marker", "saved_packs", "live_packs", "warns"),
+    [
+        # install.sh and install.ps1 keep a config outside the data folder under different names.
+        ("work/dc.yaml", None, "external-config.yaml", "EXTERNAL_CONFIG", True, False, True),
+        ("work/dc.yaml", None, "config/dc.yaml", "CONFIG_PATH", True, False, True),
+        ("work/dc.yaml", None, "external-config.yaml", "EXTERNAL_CONFIG", False, True, False),
+        # None was saved, so the rollback leaves the live one in place.
+        ("work/dc.yaml", None, None, None, False, True, True),
+        (INSIDE, None, "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, None, "data/conf/dc.yaml", None, False, True, False),
+        # DEFENSECLAW_CONFIG spells the config another way: through a linked folder, as a linked file,
+        # in another case on Windows, or in another case that this disk may tell apart.
+        (INSIDE, f"link/{INSIDE}", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "link.yaml", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "home/.DefenseClaw/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, True),
+        (INSIDE, "home/.DEFENSECLAW/conf/dc.yaml", "data/conf/dc.yaml", None, True, False, None),
+        ("work/dc.yaml", "link.yaml", "config/dc.yaml", "CONFIG_PATH", True, False, True),
+        # The same with the live config gone.
+        ("work/dc.yaml", "link/work/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, None, True),
+        # The saved config goes back to a file that is not the active one.
+        ("work/dc.yaml", "other/dc.yaml", "external-config.yaml", "EXTERNAL_CONFIG", True, False, False),
+        # The config's folder in the data folder is now a link leading out of it.
+        ("far/dc.yaml", INSIDE, "data/conf/dc.yaml", None, True, False, True),
+        # The saved config is a relative link out of the data folder, which leads nowhere from its copy.
+        ("far/dc.yaml", INSIDE, "data/conf/dc.yaml", None, None, True, True),
+        # The live config is newer than the saved data folder, so the rollback removes it.
+        (INSIDE, None, None, None, False, True, False),
+    ],
+)
+def test_rollback_reads_the_packs_of_the_config_it_puts_back(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config_at: str,
+    active_at: str | None,
+    saved_at: str | None,
+    marker: str | None,
+    saved_packs: bool | None,
+    live_packs: bool | None,
+    warns: bool | None,
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    previous = home / "previous"
+    (previous / "data").mkdir(parents=True)
+    (previous / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    config = tmp_path / config_at
+    active = tmp_path / (active_at or config_at)
+    if active_at == "link.yaml":
+        active.symlink_to(config)
+    elif active_at and active_at.startswith("link/"):
+        (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+    elif config_at.startswith("far/"):
+        active.parent.symlink_to(config.parent, target_is_directory=True)
+    if warns is None:
+        warns = (tmp_path / "HOME").exists()
+    if active_at == "home/.DefenseClaw/conf/dc.yaml":
+        # Only the Windows path rules say the two are one folder, not this disk.
+        windows = types.SimpleNamespace(**vars(os.path))
+        windows.normcase, windows.samefile = ntpath.normcase, lambda one, other: one == other
+        monkeypatch.setattr(upgrade_shim.os, "path", windows)
+    inside = active.parent.name == "conf"
+    # A relative path is against the folder the config goes back to, not the one it is saved in.
+    pack = (previous / "data" / "conf" if inside else active.parent) / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+
+    def write(path: Path, packs: bool) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"team": {"path": "team", "digest": "sha256:" + "a" * 64}} if packs else {}
+        path.write_text(yaml.safe_dump({"config_version": 9, "guardrail": {"custom_packs": entry}}), encoding="utf-8")
+
+    config.parent.mkdir(parents=True, exist_ok=True)
+    if live_packs is not None:
+        write(active, live_packs)
+    if saved_at and saved_packs is None:
+        (previous / saved_at).symlink_to(os.path.relpath(config, active.parent))
+    elif saved_at:
+        write(previous / saved_at, saved_packs)
+    if marker:
+        (previous / marker).write_text(f"{config}\n", encoding="utf-8-sig" if marker == "CONFIG_PATH" else "utf-8")
+    # A config.yaml the restored install does not read selects nothing.
+    if config_at.startswith("work/"):
+        write(previous / "data" / "config.yaml", not warns)
+    monkeypatch.setenv("DEFENSECLAW_CONFIG", str(active))
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert ("  ! Custom rule pack 'team': DefenseClaw 1.0.14 refuses" in capsys.readouterr().out) is warns
+
+
+def test_rollback_runs_when_the_previous_version_is_unreadable(
+    home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    (home / "previous").mkdir()
+    (home / "previous" / "VERSION").write_bytes(b"\xff\xfe1.0.14\n")
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert "Custom rule pack" not in capsys.readouterr().out
+
+
+def test_downgrade_names_the_custom_packs_the_older_release_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    pack = tmp_path / "packs" / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (pack / "tiers.yaml").write_text("version: 1\n", encoding="utf-8")
+    packs = {"team": {"path": str(pack), "digest": "sha256:" + "a" * 64}}
+    (home / "config.yaml").write_text(yaml.safe_dump({"guardrail": {"custom_packs": packs}}), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.10")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.10", "--yes"]) == 0
+
+    assert (
+        "  ! Custom rule pack 'team': DefenseClaw 1.0.10 refuses a custom rule pack holding tiers.yaml and "
+        "steering.yaml, so the downgrade will stop before it changes a program." in capsys.readouterr().out
+    )
+
+
+def test_rollback_names_the_rule_pack_dir_pack_the_restored_release_refuses(
+    home: Path, execs: list[list[str]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    pack = tmp_path / "packs" / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (home / "previous" / "data").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    document = {"config_version": 8, "guardrail": {"rule_pack_dir": str(pack)}}
+    (home / "previous" / "data" / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert (
+        "  ! Custom rule pack in guardrail.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+        "holding steering.yaml and the config that selects it." in capsys.readouterr().out
+    )
+
+
+def test_downgrade_names_custom_packs_as_the_gateway_reads_their_names(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    pack = home / "team"
+    pack.mkdir()
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    entry = "{path: team, digest: 'sha256:" + "a" * 64 + "'}"
+    (home / "config.yaml").write_text(
+        f"config_version: 9\nguardrail:\n  custom_packs:\n    team: {entry}\n    on: {entry}\n    7: {entry}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
+
+    warned = [line.split("'")[1] for line in capsys.readouterr().out.splitlines() if "! Custom rule pack" in line]
+    assert warned == ["7", "on", "team"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        b"guardrail: [\n",
+        b"\xff\xfe\x00",
+        b"",
+        b"guardrail:\n  custom_packs: [team]\n",
+        b'guardrail:\n  custom_packs: {team: {path: "/\\0"}}\n',
+    ],
+)
+def test_rollback_runs_when_the_config_it_puts_back_is_unreadable(
+    home: Path, execs: list[list[str]], capsys: pytest.CaptureFixture[str], config: bytes
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    (home / "previous" / "data").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    (home / "previous" / "data" / "config.yaml").write_bytes(config)
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert len(execs) == 1
+    assert "Custom rule pack" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("scope", "rule_pack_at"),
+    [
+        (("guardrail",), ()),
+        (("guardrail", "connectors", "codex"), ()),
+        (("guardrail", "profiles", "eng"), ()),
+        (("guardrail", "profiles", "eng", "connectors", "codex"), ()),
+        (("guardrail", "connectors", "codex"), ("guardrail", "connectors", "codex")),
+        (("guardrail", "connectors", "codex"), ("guardrail",)),
+    ],
+)
+def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scope: tuple[str, ...],
+    rule_pack_at: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    pack = tmp_path / "packs" / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    clean = tmp_path / "packs" / "clean"
+    clean.mkdir()
+    document: dict = {"config_version": 8, "guardrail": {"connectors": {"claudecode": {"rule_pack_dir": str(clean)}}}}
+
+    def block(path: tuple[str, ...]) -> dict:
+        node = document
+        for key in path:
+            node = node.setdefault(key, {})
+        return node
+
+    block(scope)["rule_pack_dir"] = str(pack)
+    if rule_pack_at:
+        block(rule_pack_at)["rule_pack"] = "strict"
+    (home / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
+
+    warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("  ! Custom rule pack")]
+    assert warnings == (
+        []
+        if rule_pack_at == scope
+        else [
+            f"  ! Custom rule pack in {'.'.join(scope)}.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+            "holding steering.yaml, so the downgrade will stop before it changes a program."
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "in_user_home", "warns"),
+    [("packs/team", False, True), ("~/team", True, False), ("~/team", False, True)],
+)
+def test_downgrade_reads_a_rule_pack_dir_where_the_gateway_loads_it(
+    home: Path,
+    execs: list[list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    written: str,
+    in_user_home: bool,
+    warns: bool,
+) -> None:
+    # The migration pins the folder as written, and the gateway loads the pin against the
+    # config file's folder without expanding ~ (customPackPathIn).
+    monkeypatch.setattr("defenseclaw.__version__", "1.0.15")
+    user = home.parent
+    monkeypatch.setenv("HOME", str(user))
+    pack = user / "team" if in_user_home else home / written
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    document = {"config_version": 8, "guardrail": {"rule_pack_dir": written}}
+    (home / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    monkeypatch.setenv(upgrade_shim.LOCAL_DIR_ENV, str(_release_dir(tmp_path, "1.0.14")))
+
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.14", "--yes"]) == 0
+
+    warning = (
+        "  ! Custom rule pack in guardrail.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+        "holding steering.yaml, so the downgrade will stop before it changes a program."
+    )
+    assert (warning in capsys.readouterr().out) is warns
 
 
 def test_windows_rollback_to_the_setup_package_refuses_in_this_terminal(
@@ -3077,6 +3420,25 @@ def test_downgrade_sets_aside_explicit_tool_result_settings(threshold: float | N
     }
     assert upgrade_shim.newer_config_values({"guardrail": {}}, target) == {}
     assert upgrade_shim.newer_config_values(config, (1, 0, 13)) == {}
+
+
+def test_downgrade_below_1_0_15_sets_steering_aside_at_every_scope() -> None:
+    steering = [{"id": "STEER-X", "instead": "Ask the user which files to remove first."}]
+    config = {
+        "guardrail": {
+            "rules": {"steering_enabled": False, "disable": ["CMD-SUDO"]},
+            "connectors": {"codex": {"rules": {"steering": steering}}},
+            "profiles": {"eng": {"connectors": {"codex": {"rules": {"steering_enabled": True}}}}},
+        },
+        "application_protection": {"connectors": {"bedrock": {"guardrail": {"rules": {"steering_enabled": True}}}}},
+    }
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {
+        "guardrail.rules.steering_enabled": False,
+        "guardrail.connectors.codex.rules.steering": steering,
+        "guardrail.profiles.eng.connectors.codex.rules.steering_enabled": True,
+        "application_protection.connectors.bedrock.guardrail.rules.steering_enabled": True,
+    }
+    assert upgrade_shim.newer_config_values(config, (1, 0, 15)) == {}
 
 
 def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:

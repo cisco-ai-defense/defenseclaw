@@ -3709,6 +3709,11 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
 
     if not result.valid:
         raise SystemExit(1)
+    from defenseclaw.upgrade_shim import rule_pack_refusal
+
+    refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
+    if refusal:
+        click.echo(f"warning: {refusal}.", err=True)
 
 
 @guardrail.command("list-packs")
@@ -4668,6 +4673,8 @@ def use_pack_cmd(
         warning: str = "",
     ) -> None:
         if json_out:
+            if warning:
+                click.echo(f"warning: {warning}", err=True)
             click.echo(
                 json.dumps(
                     {
@@ -5068,6 +5075,12 @@ def use_pack_cmd(
         + (f" repin_shared={';'.join(shared)}" if shared else "")
         + (f" moved_off_deleted={';'.join(moved)}" if moved else ""),
     )
+    if kind != "preset":
+        from defenseclaw.upgrade_shim import rule_pack_refusal
+
+        refusal = rule_pack_refusal(path, f"the built-in '{policy_catalog.builtin_rule_pack_fallback(name)}' pack")
+        if refusal:
+            warning = f"{refusal}."
     _finish(
         ok=True,
         exit_code=0,

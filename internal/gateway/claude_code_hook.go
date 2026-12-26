@@ -143,7 +143,9 @@ type claudeCodeHookResponse struct {
 	InspectedContentPresent bool   `json:"-"`
 	SourceReason            string `json:"-"`
 	SuppressNotification    bool   `json:"-"`
-	aiDefenseEnforced       bool
+	// steering is the steering the reason carries. Never on the wire.
+	steering          steeringResult
+	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict. The
 	// sandbox-unblock lift (liftUnblockedDestinations) refuses to lift
@@ -261,7 +263,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 			claudeCodePromptContent(req), "prompt",
 		))
 		if intentEvent {
-			a.observeUserTurn(ctx, req.Prompt, req.Prompt, req.CWD, verdict)
+			a.observeUserTurn(ctx, "claudecode", req.Prompt, req.Prompt, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, "claudecode", req.Prompt, verdict)
 		}
 		if req.HookEventName == "UserPromptExpansion" {
@@ -387,13 +389,13 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		// Retain the normalized submitted error content on hook_decision even when a
 		// model-response companion has the same text. Destinations may collect
 		// guardrail.evaluation without model.io and still need the inspected evidence.
-		inspectedContent = claudeCodeToolOutput(req)
+		content := claudeCodeToolOutput(req)
+		inspectedContent = content
 		if !a.managedAIDOnly() {
-			inspectedContent = withoutBlockMessageEcho(cfg, "claudecode", inspectedContent)
+			inspectedContent = echoedBlockMessage(cfg, "claudecode", content).cutFrom(content)
 		}
 		verdict = a.inspectMessageContent(ctx, &ToolInspectRequest{
-			Tool: "message", Content: inspectedContent, Direction: "tool_result", Connector: "claudecode",
-			blockMessageEchoNormalized: !a.managedAIDOnly(),
+			Tool: "message", Content: content, Direction: "tool_result", Connector: "claudecode",
 		})
 	case "Stop", "SubagentStop", "SessionEnd":
 		if !req.StopHookActive && cfg != nil && cfg.ConnectorHookConfig("claudecode").ScanOnStop {
@@ -456,6 +458,8 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 	if strings.TrimSpace(inspectedContent) != "" && verdict != nil && verdict.aiDefenseSubmitted &&
 		cfg != nil && cfg.Guardrail.IncludeHookEventContent {
 		inspectedContentPresent = true
+		// As inspectMessageContent sends it.
+		inspectedContent = a.withoutSteeringEcho(ctx, "claudecode", inspectedContent)
 	} else {
 		// Do not retain or emit content handled only by local rules or the
 		// optional judge: the canonical field is evidence of AID submission.
@@ -496,6 +500,7 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		action = "alert"
 	}
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
+	ruleReason := verdict.Reason
 	for _, asset := range assetDecisions {
 		mergedAction, mergedRawAction, mergedSeverity, mergedReason, mergedFindings, assetWouldBlock := mergeAssetDecision(
 			asset.decision, true, asset.targetType, req.HookEventName, action, rawAction, verdict.Severity, verdict.Reason, verdict.Findings,
@@ -536,6 +541,14 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		action = decisionConfirmWithoutAsk(verdict, "block")
 	}
 	resp := claudeCodeResponseFor(req, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	// A confirmation the permission mode turned into a block keeps its next
+	// step: its raw action is not a block.
+	if steering := a.evaluatedHookSteering(ctx, "claudecode", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason,
+		verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled)); steering.Sentence != "" {
+		resp.Reason = applySteeringSentence(resp.Reason, a.blockMessageFor(ctx, "claudecode"), steering)
+		resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+		resp.steering = steering
+	}
 	// A tool result cannot be unread. When it carries text aimed at the
 	// agent, the answer (a PostToolUse block in strict, context otherwise)
 	// tells the agent not to follow it (GAP-0605). It is added to the
@@ -555,6 +568,15 @@ func (a *APIServer) evaluateClaudeCodeHook(ctx context.Context, req claudeCodeHo
 		if cfg := a.decisionConfig(ctx); cfg == nil || !cfg.SecureClientIntegration() {
 			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + sqlAlertOnlyHookNotice)
 			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+		}
+	}
+	// A SessionStart's additionalContext reaches the model only, and Claude
+	// Code cannot block one, so every session start goes on.
+	if req.HookEventName == "SessionStart" {
+		if note, steering := a.steeringSessionNote(ctx, "claudecode", req.SessionID); note != "" {
+			resp.AdditionalContext = strings.TrimSpace(resp.AdditionalContext + "\n\n" + note)
+			resp.ClaudeCodeOutput = claudeCodeOutput(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+			resp.steering = steering
 		}
 	}
 	resp.SourceReason = verdict.Reason
@@ -1094,7 +1116,7 @@ func (a *APIServer) inspectClaudeCodeToolResult(
 	content := claudeCodeToolOutput(req)
 	if req.HookEventName == "PostToolUse" {
 		for _, j := range a.hookSessionJudges(ctx) {
-			j.ObserveToolResult(ctx, content) // decision_model.history_tool_results only
+			j.ObserveToolResult(ctx, a.withoutSteeringEcho(ctx, "claudecode", content)) // decision_model.history_tool_results only
 		}
 	}
 	// The tool-result judges get the call this output answers (judge_packet.go).

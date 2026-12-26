@@ -18,6 +18,7 @@ package connector
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -138,7 +139,23 @@ func codexProfileMapVerdict(in HookVerdictInput) HookVerdictOutput {
 // TestUnifiedHookProfileRespond_CodexParity in PR 5's test suite.
 func codexProfileRespond(in HookRespondInput) HookRespondOutput {
 	output := codexOutputForProfile(in.Req.HookEventName, in.Action, in.RawAction, in.Reason, in.AdditionalContext)
-	return HookRespondOutput{FieldName: "codex_output", Output: output}
+	return HookRespondOutput{FieldName: "codex_output", Output: CodexWithModelContext(output, in.Req.HookEventName, in.ModelContext)}
+}
+
+// CodexWithModelContext is out, Codex's answer to event, with modelContext
+// where only the model reads it: a SessionStart that lets the session go on
+// carries it as hookSpecificOutput.additionalContext, next to the
+// systemMessage the person sees. Any other answer is out as it is.
+func CodexWithModelContext(out map[string]interface{}, event, modelContext string) map[string]interface{} {
+	if modelContext == "" || event != "SessionStart" || out["continue"] == false {
+		return out
+	}
+	with := maps.Clone(out)
+	if with == nil {
+		with = map[string]interface{}{}
+	}
+	with["hookSpecificOutput"] = map[string]interface{}{"hookEventName": event, "additionalContext": modelContext}
+	return with
 }
 
 // codexOutputForProfile is the connector-package mirror of the

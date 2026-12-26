@@ -45,6 +45,9 @@ import (
 // PackManifestFile is the manifest filename of a rule pack directory.
 const PackManifestFile = "defenseclaw-pack.json"
 
+// steeringFile is guardrail.SteeringFile.
+const steeringFile = "steering.yaml"
+
 // SecretAssignmentRuleID is the rule that reads a key vocabulary.
 const SecretAssignmentRuleID = "SEC-SECRET-ASSIGN"
 
@@ -290,20 +293,27 @@ func validatePack(dir string) (rawDigest, posture string, err error) {
 
 	var bytesRead int64
 	fileSums := make(map[string]string, len(inventory.files)+1)
-	decode := func(rel string, out any) error {
+	read := func(rel string) ([]byte, error) {
 		file, ok := inventory.files[rel]
 		if !ok {
-			return rulePackErr(rel, "internal", "recognized component was not inventoried")
+			return nil, rulePackErr(rel, "internal", "recognized component was not inventoried")
 		}
 		data, err := readRulePackFile(file)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sum := sha256.Sum256(data)
 		fileSums[rel] = hex.EncodeToString(sum[:])
 		bytesRead += int64(len(data))
 		if bytesRead > maxRulePackAggregateBytes {
-			return rulePackErr(".", "aggregate_size_limit", "rule-pack YAML exceeds the aggregate byte limit")
+			return nil, rulePackErr(".", "aggregate_size_limit", "rule-pack YAML exceeds the aggregate byte limit")
+		}
+		return data, nil
+	}
+	decode := func(rel string, out any) error {
+		data, err := read(rel)
+		if err != nil {
+			return err
 		}
 		return decodeStrictYAML(data, rel, out)
 	}
@@ -337,6 +347,14 @@ func validatePack(dir string) (rawDigest, posture string, err error) {
 			return "", "", err
 		}
 		sensitiveTools = &cfg
+	}
+
+	// The gateway keeps a pack whose steering.yaml it cannot use and reports
+	// that on /health (guardrail.decodeSteeringFile), so only the bytes count.
+	if _, ok := inventory.files[steeringFile]; ok {
+		if _, err := read(steeringFile); err != nil {
+			return "", "", err
+		}
 	}
 
 	judges := make(map[string]*judgeYAML, len(knownJudgeNames))
@@ -568,7 +586,7 @@ func isRecognizedRulePackYAML(rel string) bool {
 		return false
 	}
 	switch rel {
-	case "suppressions.yaml", "sensitive-tools.yaml", "rules/local-patterns.yaml", decide.TiersFile:
+	case "suppressions.yaml", "sensitive-tools.yaml", "rules/local-patterns.yaml", decide.TiersFile, steeringFile:
 		return true
 	}
 	for _, name := range knownJudgeNames {

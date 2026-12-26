@@ -301,7 +301,7 @@ func MCPRulePackFor(cfg *config.Config, connector string) MCPRulePack {
 	if cfg == nil || cfg.SecureClientIntegration() {
 		return MCPRulePack{}
 	}
-	layers := cfg.EffectiveRulesForConnector(connector)
+	layers := cfg.ScanRulesForConnector(connector)
 	dir := cfg.EffectiveRulePackDirForConnector(connector)
 	if dir == "" && len(layers) > 0 {
 		dir = cfg.ResolveRulePackDir(config.RulePackRef{Name: "default"})

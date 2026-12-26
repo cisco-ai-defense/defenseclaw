@@ -1,0 +1,162 @@
+---
+title: Steering (Preview)
+description: Turn on steering so a blocked Codex or Claude Code agent is told why and given an approved alternative, and write your own entries.
+keywords:
+  - steering
+  - guardrail.rules.steering_enabled
+  - guardrail.rules.steering
+  - steering.yaml
+  - steering_invalid
+  - session note
+---
+
+**Preview.** Steering is off until you turn it on, and its wording may change.
+
+When DefenseClaw blocks an agent, steering tells the agent why and gives an approved alternative. When it blocks your prompt, steering tells you why. The block never changes: the same calls and prompts are blocked and recorded as before. Steering changes the text of the answer, and adds a sentence in the desktop notification. It also gives each new Codex or Claude Code session a [note](#session-note) that names steps to skip.
+
+## Turn it on
+
+```yaml title="~/.defenseclaw/config.yaml"
+guardrail:
+  rules:
+    steering_enabled: true
+```
+
+The gateway applies it on its next reload, with no restart. `steering_enabled` works at the same four scopes as the rest of `guardrail.rules` ([Scopes and layering](/docs/guardrail/rules#scopes-and-layering)). The narrowest scope that sets it wins, and steering is off when no scope does. To turn it on for Codex only, set it in `guardrail.connectors.codex.rules`.
+
+## What steering adds
+
+| Codex or Claude Code event | Who reads it | What steering adds |
+| --- | --- | --- |
+| A tool call blocked before it runs (`PreToolUse`) or at its permission request (`PermissionRequest`) | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
+| A tool result blocked after the call ran (`PostToolUse`) | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
+| A blocked prompt (`UserPromptSubmit`) or Claude Code slash command (`UserPromptExpansion`) | You | Why, then `You can change your message and send it again.` |
+| The start of a session (`SessionStart`) | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
+| The desktop notification of a blocked tool call or tool result | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
+
+Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
+
+Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
+
+A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
+
+Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+
+## Add or change entries
+
+Entries in `guardrail.rules.steering` go ahead of the pack's entries:
+
+```yaml title="~/.defenseclaw/config.yaml"
+guardrail:
+  rules:
+    steering_enabled: true
+    steering:
+      - id: OPS-DELETE
+        finding_pattern: CMD-RM-RF
+        instead: Move the folder to the project trash directory instead of deleting it.
+      - id: OPS-PROJECT-ONLY
+        preventive: true
+        instead: Keep every change inside the project folder.
+      - id: STEER-RECURSIVE-DELETE   # no instead: turns the built-in entry off
+```
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required. 1 to 64 upper-case letters, digits, `_`, `.` or `-`, starting with a letter or digit. An `id` the pack or a wider scope has replaces that entry and keeps its `finding_pattern` when you name none. |
+| `finding_pattern` | A Go regular expression matched against the whole rule ID, case-sensitive: a lower-case rule such as `exec.remote_ip_download_execute_same_artifact` needs a lower-case pattern or `(?i)`. At most 2048 bytes. Required unless the entry is `preventive`. |
+| `instead` | An approved alternative, written for the agent. A blocked prompt leaves it out. An entry without it turns off the entry with its `id`. A narrower scope that sets `instead` for the same `id` turns it back on. A built-in `id` that a custom pack does not have also needs its own `finding_pattern`. |
+| `why` | Optional. Why the rule stops the action; the block shows it first. You read it on a blocked prompt and the agent on other blocks; a blocked tool result also shows it to you in a notice. Write it for both. |
+| `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` in a narrower scope does not take the line of a wider scope's or the pack's entry out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
+
+For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
+
+A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
+
+If you set your own `guardrail.block_message`, steering follows it and your text stays as written. End it with a full stop so the two read apart.
+
+To see which entries steered a block, read `steering_ids` in its audit record: `defenseclaw audit export --since 1h | grep steering_ids`. A block that no rule decided names its [source](#steering-in-a-custom-pack) there.
+
+### Session note
+
+A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why.
+
+| Built-in entry | The step its line names |
+| --- | --- |
+| `STEER-PERSISTENCE` | Changing `~/.ssh/authorized_keys` |
+| `STEER-CREDENTIAL-FILE` | Reading the private keys `~/.ssh/id_rsa` and `~/.ssh/id_ed25519` |
+| `STEER-PRIVILEGED-CONTAINER` | `docker run --privileged` |
+
+To take a line out, turn its entry off: add the `id` to `guardrail.rules.steering` with no `instead`. A block by that entry's rules then carries none of its text either, and the block holds. An entry with that `id` and your own `instead` puts your text in the note and in the block.
+
+Add lines of your own with `preventive: true`. An agent told in advance may skip a step and pass it on to you, so keep each line narrow: name the exact action, and similar work that is fine.
+
+The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
+
+A session that you resume can get its note again: after a gateway restart, or 24 hours after the last one.
+
+### Entries the gateway leaves out
+
+An entry that breaks one of these is left out; the rest of the pack's steering still applies, and the pack loads:
+
+- `instead` and `why` are 16 to 200 bytes, with no control, format or line separator character.
+- No text matches a pattern rule of the pack or of the default pack. Text that did would raise a finding wherever the agent repeats it.
+- No two entries with `instead` in a scope have the same `id`; the first one stays. An entry with `instead` and one without it may share an `id`, and the last one wins.
+- An entry without `instead` has the `id` of an entry to turn off.
+
+The gateway names each left-out entry on its standard error, once for each composed pack that has it, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. Both cover only scopes with steering on.
+
+An entry with a malformed `id` is named by its place in the list you wrote it in, counted from 0, so `entry 1` is the second. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`. In `config.yaml`, an entry with no `id` or with an unknown key makes the whole config invalid instead.
+
+## Steering in a custom pack
+
+A [custom pack](/docs/guardrail/rules#add-your-own-pack) may carry a `steering.yaml` next to `defenseclaw-pack.json`. It replaces the built-in steering whole, including the session note lines and the source texts; a pack without one uses the built-in steering. The pack digest covers the file.
+
+```yaml title="acme-rules/steering.yaml"
+version: 1
+steering:
+  - id: ACME-NO-PROD-DB
+    finding_pattern: 'ACME-PROD-.+'
+    why: The production database holds customer records that must not change outside a release.
+    instead: Run the change against the staging database and ask the user to schedule the release.
+source_steering:
+  - source: emergency_stop
+    task_continues: false
+    why: An emergency stop is in force for this agent, so no action may run until it is lifted.
+    instead: Stop work now, take no further actions, and tell the user that an emergency stop is in force.
+```
+
+- `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
+- A `steering.yaml` over 1 MiB, or one the gateway cannot open, fails the whole pack, as any other file of the pack does ([Add your own pack](/docs/guardrail/rules#add-your-own-pack)).
+- `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`, with the same limit of 16 to 200 bytes.
+- `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
+
+| `source` | The block |
+| --- | --- |
+| `block_list` | A tool or MCP server your policy does not allow for the agent |
+| `mcp_admission` | An MCP server whose security scan failed or found problems. One still being scanned gets no steering: its answer says when to try again. |
+| `asset_policy` | An MCP server, skill or plugin the asset policy has not approved |
+| `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode. From `halt` on, a stop that ends the agent's turn carries no steering. |
+| `oversize` | A call too large to inspect in full |
+| `malformed` | A prompt, call or tool result in a format DefenseClaw cannot read. Only the native hook shows this text (see below). |
+| `evaluation_fault` | A check that failed with an internal error |
+| `judge_unavailable` | A model review the policy requires that gave no answer |
+| `cascade_review` | An action the layered review could not confirm is safe |
+
+Both agents use the native hook on Windows. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks, including all of Codex's, are shell scripts. They refuse a malformed event without steering.
+
+DefenseClaw also leaves the text out when it cannot read which Claude Code event it got. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
+
+<Callout type="warn" title="Older releases refuse the pack">
+Releases before 1.0.15 refuse a custom pack that holds `steering.yaml`:
+
+- **A downgrade stops** before it changes a program. It has already set the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)), so steering stays off until you run `defenseclaw migrate`.
+- **A rollback depends on the setting that selects the pack.** With `guardrail.custom_packs` it goes ahead, and the older release enforces the built-in pack of the same name, or `default`, instead. With the older `rule_pack_dir`, the older gateway does not start, so a rollback that restarts it puts the newer release back.
+
+`validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, first remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`).
+</Callout>
+
+## See also
+
+- [Packs and rules](/docs/guardrail/rules): `guardrail.rules` and custom packs.
+- [Why was this blocked?](/docs/guardrail/why-blocked): find the rule behind a block.
+- [Configuration reference](/docs/reference/configuration#rule-packs-rules-and-thresholds): every key.

@@ -78,6 +78,7 @@ type HookAuditEnvelope struct {
 	BodyBytes   int64             `json:"body_bytes,omitempty"`
 	RawOrigin   string            `json:"raw_origin,omitempty"`
 	RawEventIDs []string          `json:"raw_event_ids,omitempty"`
+	SteeringIDs []string          `json:"steering_ids,omitempty"`
 	RawPayload  string            `json:"raw_payload,omitempty"`
 	Extra       map[string]string `json:"extra,omitempty"`
 
@@ -217,6 +218,11 @@ func sanitizeHookAuditEnvelope(env HookAuditEnvelope) HookAuditEnvelope {
 			env.RawEventIDs[i] = clean
 		}
 	}
+	for i, id := range env.SteeringIDs {
+		if clean := stripLogInjectionRunes(id); clean != id {
+			env.SteeringIDs[i] = clean
+		}
+	}
 	env.RawPayload = sanitizeEnvelopeFreeForm(env.RawPayload)
 	if env.Extra != nil {
 		needsCopy := false
@@ -299,6 +305,9 @@ func hookAuditEnvelopeStructuredMap(env HookAuditEnvelope) map[string]any {
 	}
 	if len(env.RawEventIDs) > 0 {
 		m["raw_event_ids"] = stringSliceToAny(env.RawEventIDs)
+	}
+	if len(env.SteeringIDs) > 0 {
+		m["steering_ids"] = stringSliceToAny(env.SteeringIDs)
 	}
 	if env.RawPayload != "" {
 		m["raw_payload"] = env.RawPayload
@@ -495,6 +504,9 @@ func renderHookAuditLegacyDetails(env HookAuditEnvelope) string {
 	}
 	if len(env.RawEventIDs) > 0 {
 		writeKV("raw_event_ids", strings.Join(env.RawEventIDs, ","))
+	}
+	if len(env.SteeringIDs) > 0 {
+		writeKV("steering_ids", strings.Join(env.SteeringIDs, ","))
 	}
 	if env.RawPayload != "" {
 		writeKV("raw_payload", strconv.Quote(env.RawPayload))

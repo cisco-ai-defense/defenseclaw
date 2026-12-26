@@ -445,6 +445,10 @@ func TestReleaseKeyAndValueFloors(t *testing.T) {
 		{"substrate: {}\n", "substrate", "1.0.10", "1.0.9"},
 		{"guardrail:\n  cascade:\n    lanes:\n      effects: \"on\"\n", "guardrail.cascade.lanes.effects: on", "1.0.11", "1.0.10"},
 		{"routing:\n  admin:\n    rules:\n      - match:\n          substrate: true\n", "routing.admin.rules.match.substrate", "1.0.11", "1.0.10"},
+		{"guardrail:\n  rules:\n    steering_enabled: false\n", "guardrail.rules.steering_enabled", "1.0.15", "1.0.14"},
+		{"guardrail:\n  connectors:\n    codex:\n      rules:\n        steering: [{id: STEER-X}]\n", "guardrail.connectors.*.rules.steering", "1.0.15", "1.0.14"},
+		{"guardrail:\n  profiles:\n    eng:\n      connectors:\n        codex:\n          rules: {steering_enabled: true}\n", "guardrail.profiles.*.connectors.*.rules.steering_enabled", "1.0.15", "1.0.14"},
+		{"application_protection:\n  connectors:\n    bedrock:\n      guardrail:\n        rules: {steering_enabled: true}\n", "application_protection.connectors.*.guardrail.rules.steering_enabled", "1.0.15", "1.0.14"},
 	} {
 		for _, min := range []string{"", tc.below} {
 			if err := enterprisebundle.CheckKeyProductFloor(&config.Config{}, []byte(tc.raw), min); err == nil ||
@@ -463,6 +467,7 @@ func TestReleaseKeyAndValueFloors(t *testing.T) {
 	for _, raw := range []string{
 		"guardrail:\n  enabled: true\n",
 		"config_version: 9\n",
+		"guardrail:\n  connectors:\n    codex:\n      rules: {disable: [CMD-SUDO]}\n",
 	} {
 		if keys, floor := config.ReleaseKeyFloorsInRaw([]byte(raw)); len(keys) != 0 || floor != "" {
 			t.Errorf("%q: floors %v %q, want none", raw, keys, floor)

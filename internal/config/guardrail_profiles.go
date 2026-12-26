@@ -505,6 +505,11 @@ func guardrailPolicyDigest(cfg *Config, sandboxDigest string, rewrite func(strin
 	if cfg == nil {
 		return "", errors.New("guardrail policy digest: configuration is unavailable")
 	}
+	// The digest covers no other profile, so another profile's
+	// steering_enabled does not decide what a false here means.
+	covered := *cfg
+	covered.Guardrail.Profiles = nil
+	cfg = covered.WithoutSteeringOff()
 	g := cfg.Guardrail
 	view := guardrailPolicyDigestView{
 		Version:               1,
@@ -577,6 +582,55 @@ func digestConnectors(in map[string]PerConnectorGuardrailConfig) map[string]PerC
 		out[name] = pc
 	}
 	return out
+}
+
+// WithoutSteeringOff is c as a digest covers it: while no rules scope sets
+// steering_enabled true, a copy without any steering_enabled: false, because
+// steering is off with the key unset too. Under a true a false can turn a
+// scope off, so c is returned as written.
+func (c *Config) WithoutSteeringOff() *Config {
+	on, off := false, false
+	unset := func(rules *GuardrailRulesConfig) *GuardrailRulesConfig {
+		if rules == nil || rules.SteeringEnabled == nil {
+			return rules
+		}
+		on, off = on || *rules.SteeringEnabled, true
+		without := *rules
+		without.SteeringEnabled = nil
+		if without.IsZero() {
+			return nil
+		}
+		return &without
+	}
+	unsetEach := func(connectors map[string]PerConnectorGuardrailConfig) map[string]PerConnectorGuardrailConfig {
+		out := maps.Clone(connectors)
+		for name, connector := range out {
+			connector.Rules = unset(connector.Rules)
+			out[name] = connector
+		}
+		return out
+	}
+	out := *c
+	g, automatic := &out.Guardrail, &out.ApplicationProtection
+	unset(&g.Rules)
+	g.Rules.SteeringEnabled = nil
+	g.profileRules = unset(g.profileRules)
+	g.Connectors, g.profileConnectors = unsetEach(g.Connectors), unsetEach(g.profileConnectors)
+	g.Profiles = maps.Clone(g.Profiles)
+	for name, profile := range g.Profiles {
+		profile.Rules, profile.Connectors = unset(profile.Rules), unsetEach(profile.Connectors)
+		g.Profiles[name] = profile
+	}
+	automatic.Guardrail.Rules = unset(automatic.Guardrail.Rules)
+	automatic.Connectors = maps.Clone(automatic.Connectors)
+	for name, connector := range automatic.Connectors {
+		connector.Guardrail.Rules = unset(connector.Guardrail.Rules)
+		automatic.Connectors[name] = connector
+	}
+	if on || !off {
+		return c
+	}
+	return &out
 }
 
 // HILTBlockedByThreshold reports a valid but inert approval setting. Blocking

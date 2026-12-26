@@ -609,6 +609,7 @@ func publishGeneration(g *Generation) {
 	defer publishGenerationMu.Unlock()
 	g.N = generationSeq.Add(1)
 	bindRegisteredConnectorRules(g)
+	retireSteeringEchoes(liveGeneration.Load(), g)
 	liveGeneration.Store(g)
 	packs.UseGenerationPacks(g.sandboxPackDir, g.sandboxPacks)
 	publishPackPostures()

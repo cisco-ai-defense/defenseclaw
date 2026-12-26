@@ -103,6 +103,16 @@
       "maxItems": 64,
       "uniqueItems": true
     },
+    "steering_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "maxItems": 64,
+      "uniqueItems": true,
+      "description": "Steering entry IDs, or block sources, whose text the hook answer carried. The text itself is not recorded."
+    },
     "raw_payload": {
       "type": "string",
       "maxLength": 65536,

@@ -520,7 +520,7 @@ func TestAgentHookDispatch_BlockFiresOnBlock(t *testing.T) {
 		ToolName:      "Bash",
 	}
 	api.dispatchAgentHookNotification(context.Background(), req, "block", "block", "HIGH",
-		"matched policy: deny-rm-rf", false, hookEvaluationContext{})
+		"matched policy: deny-rm-rf", false, hookEvaluationContext{}, steeringResult{})
 
 	got := rec.WaitFor(t, 1)
 	if !strings.Contains(strings.ToLower(got[0].Title), "block") {
@@ -554,7 +554,7 @@ func TestAgentHookDispatch_ConfirmCarriesConnectorAndEvent(t *testing.T) {
 			ToolName:      "shell",
 		},
 		"confirm", "confirm", "HIGH", "matched: deny-rm-rf", false,
-		hookEvaluationContext{},
+		hookEvaluationContext{}, steeringResult{},
 	)
 	got := rec.WaitFor(t, 1)
 	if !strings.Contains(got[0].Title, "Approval needed") {
@@ -600,7 +600,7 @@ func TestAgentHookDispatch_ConfirmDowngradedRewordsToast(t *testing.T) {
 		// the surface action to "alert" because beforeReadFile is
 		// not in cursor's AskEvents.
 		"alert", "confirm", "HIGH", "matched: gateway.json access", false,
-		hookEvaluationContext{},
+		hookEvaluationContext{}, steeringResult{},
 	)
 	got := rec.WaitFor(t, 1)
 	if strings.Contains(got[0].Subtitle, "reply in chat") {
@@ -644,7 +644,7 @@ func TestAgentHookDispatch_ObserveModeConfirmRoutesThroughWouldBlock(t *testing.
 			ToolName:      "Shell",
 		},
 		"allow", "confirm", "HIGH", "matched: rm -rf /", false,
-		hookEvaluationContext{},
+		hookEvaluationContext{}, steeringResult{},
 	)
 	got := rec.WaitFor(t, 1)
 	if strings.Contains(strings.ToLower(got[0].Title), "approval needed") {
@@ -674,7 +674,7 @@ func TestAgentHookDispatch_RedactsReason(t *testing.T) {
 		agentHookRequest{ConnectorName: "copilot", HookEventName: "PreToolUse", ToolName: "shell"},
 		"block", "block", "HIGH",
 		"prompt contained AKIAIOSFODNN7EXAMPLE", false,
-		hookEvaluationContext{},
+		hookEvaluationContext{}, steeringResult{},
 	)
 	got := rec.WaitFor(t, 1)
 	if strings.Contains(got[0].Body, "AKIAIOSFODNN7EXAMPLE") {
@@ -1296,7 +1296,7 @@ func TestAgentHookDispatch_WouldBlockFiresOnWouldBlock(t *testing.T) {
 	api.dispatchAgentHookNotification(context.Background(),
 		agentHookRequest{ConnectorName: "copilot", HookEventName: "preToolUse", ToolName: "Read"},
 		"allow", "block", "MEDIUM", "observe-mode", true,
-		hookEvaluationContext{},
+		hookEvaluationContext{}, steeringResult{},
 	)
 	got := rec.WaitFor(t, 1)
 	if !strings.Contains(strings.ToLower(got[0].Title), "would") {

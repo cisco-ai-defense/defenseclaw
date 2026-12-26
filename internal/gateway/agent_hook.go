@@ -45,6 +45,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/notifier"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -221,6 +222,15 @@ type agentHookResponse struct {
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
+	// steering is the steering the answer carried; the audit row names its
+	// entries (steering_ids). Never on the wire.
+	steering steeringResult
+	// blockMessage is the operator's configured block message the reason may
+	// carry; steering never rewrites it. Never on the wire.
+	blockMessage string
+	// modelContext is the HookOutput text only the model reads, passed to
+	// every render of the answer (connector.HookRespondInput.ModelContext).
+	modelContext string
 	// FailedOpen marks a failed check that Secure Client's fail-open contract
 	// answered with an allow: no policy verdict. Never on the wire.
 	FailedOpen bool `json:"-"`
@@ -457,17 +467,17 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			}
 			var maxBytesError *http.MaxBytesError
 			if errors.As(err, &maxBytesError) {
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "request body too large", guardrail.SourceOversize)
 				a.recordConnectorHookRejection(
 					r.Context(), connectorName, "unknown", "body_too_large",
-					apiRequestBodyMaxBytes+1,
+					apiRequestBodyMaxBytes+1, steeringIDs...,
 				)
-				a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-					"error": "request body too large", "reason": hookexec.MalformedHookPayloadReason,
-				})
+				a.writeJSON(w, http.StatusRequestEntityTooLarge, refusal)
 				return
 			}
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body", "reason": hookexec.MalformedHookPayloadReason})
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "invalid JSON body", guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		receiptID, receiptBody, receiptLike := classifySandboxHookReceiptBody(rawBody)
@@ -505,15 +515,15 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		}
 		payload, b, err := rawPayloadFromJSONDecoder(json.NewDecoder(bytes.NewReader(rawBody)))
 		if err != nil {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0)
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body", "reason": hookexec.MalformedHookPayloadReason})
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, nil, "invalid JSON body", guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", "invalid_json", 0, steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		if _, reason := hookEventEnvelope(payload); reason != "" {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)))
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "malformed hook event: " + reason, "reason": hookexec.MalformedHookPayloadReason,
-			})
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		registeredEvent := ""
@@ -601,8 +611,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "installer-bound Codex hook event is required", "reason": hookexec.MalformedHookPayloadReason})
 				return
 			case stdinEvent == "" || stdinEvent != boundEvent:
-				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "bound_event_mismatch", int64(len(b)))
-				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Codex stdin event does not match installer-bound event", "reason": hookexec.MalformedHookPayloadReason})
+				refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "Codex stdin event does not match installer-bound event", guardrail.SourceMalformed)
+				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "bound_event_mismatch", int64(len(b)), steeringIDs...)
+				a.writeJSON(w, http.StatusBadRequest, refusal)
 				return
 			case boundContract == "":
 				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "missing_bound_contract", int64(len(b)))
@@ -645,8 +656,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			return
 		}
 		if reason := malformedHookPayloadReason(connectorName, rawBody, payload, registeredEvent); reason != "" {
-			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)))
-			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "malformed hook event: " + reason, "reason": hookexec.MalformedHookPayloadReason})
+			refusal, steeringIDs := a.hookPayloadRefusal(r, connectorName, payload, "malformed hook event: "+reason, guardrail.SourceMalformed)
+			a.recordConnectorHookRejection(r.Context(), connectorName, "unknown", reason, int64(len(rawBody)), steeringIDs...)
+			a.writeJSON(w, http.StatusBadRequest, refusal)
 			return
 		}
 		if connectorName == "hermes" && registeredEvent == "" {
@@ -1284,6 +1296,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				}
 				resp = oversizeUninspectedHookResponse(profile, req, mode, resp,
 					secureClient || sandboxHookForConnector(ctx, connectorName))
+				resp = withHookSteering(profile, req, resp, a.sourceHookSteering(ctx, connectorName, req, resp, guardrail.SourceOversize))
 			}
 		}
 		if payload["bounded_prefix_review"] == true && (resp.Action == "allow" || resp.Action == "alert") {
@@ -1310,7 +1323,8 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			if profile.Respond != nil {
 				resp.HookOutput = profile.Respond(connector.HookRespondInput{
 					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
-					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, ModelContext: resp.modelContext,
+					Caps: profile.Capabilities,
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
@@ -1332,7 +1346,8 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			if profile.Respond != nil {
 				resp.HookOutput = profile.Respond(connector.HookRespondInput{
 					Req: hookProfileRequestFromAgentHook(req), Action: resp.Action, RawAction: resp.RawAction,
-					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, Caps: profile.Capabilities,
+					Reason: resp.Reason, AdditionalContext: resp.AdditionalContext, ModelContext: resp.modelContext,
+					Caps: profile.Capabilities,
 				}).Output
 			} else {
 				resp.HookOutput = hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, profile.Capabilities)
@@ -1576,6 +1591,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			accountingCtx, managedAIDFailOpenGate, resp.Action, panicked,
 		)
 
+		sent := capacityReceipt != nil && capacityReceipt.line == hookexec.HookDeliveryReceiptAck
 		// Render the wire response with the connector-specific
 		// top-level field name for the output map (e.g.
 		// "claude_code_output", "codex_output", "hook_output").
@@ -1593,7 +1609,12 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			// response stream may already be partially written, and a
 			// second attempt against the same writer would just re-panic.
 			attemptedWrite = true
-			a.writeHookAnswer(w, body)
+			sent = a.writeHookAnswer(w, body) && r.Context().Err() == nil
+		}
+		// Last, so that a start whose answer is replaced or lost anywhere
+		// above gets its session note again.
+		if sent && resp.steering.noteSession != "" {
+			a.steeringSessions.tell(resp.steering.noteSession, time.Now())
 		}
 	}
 }
@@ -1695,8 +1716,9 @@ func encodeHookAnswer(profile connector.HookProfile, resp agentHookResponse, rec
 	return append(body, '\n'), nil
 }
 
-// writeHookAnswer writes an encoded hook answer.
-func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
+// writeHookAnswer writes an encoded hook answer and reports whether the write
+// worked.
+func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) bool {
 	if runtime.GOOS == "linux" && a.scannerCfg != nil && a.scannerCfg.DeploymentMode != "managed_enterprise" &&
 		!a.firstHookAnswerRecorded.Load() {
 		a.firstHookAnswerMu.Lock()
@@ -1706,7 +1728,7 @@ func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
 				if err := hookexec.PerUserGatewayRecordLocalAnswer(dataDir); err != nil {
 					a.firstHookAnswerMu.Unlock()
 					http.Error(w, "gateway answer unavailable", http.StatusServiceUnavailable)
-					return
+					return false
 				}
 			}
 			a.firstHookAnswerRecorded.Store(true)
@@ -1715,7 +1737,8 @@ func (a *APIServer) writeHookAnswer(w http.ResponseWriter, body []byte) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, err := w.Write(body)
+	return err == nil
 }
 
 func validAntigravityHookEvent(event string) bool {
@@ -1851,6 +1874,7 @@ func (a *APIServer) finalizeAgentHookAnswer(
 		BodyBytes:    int64(len(rawBody)),
 		RawOrigin:    rawOriginIfHook(rawEventIDs),
 		RawEventIDs:  rawEventIDs,
+		SteeringIDs:  resp.steering.EntryIDs,
 		EvaluationID: resp.EvaluationID,
 		RuleIDs:      resp.RuleIDs,
 		RuleNames:    resp.RuleNames,
@@ -2192,6 +2216,7 @@ func (a *APIServer) hookAuditFailureResponse(
 		resp.Severity = "WARN"
 		resp.WouldBlock = false
 		resp.SourceReason = "defenseclaw audit is degraded"
+		resp.steering = steeringResult{}
 		return a.renderSandboxVerdict(ctx, a.hookProfileForRequest(ctx, connectorName), req, rawBody, req.Payload, resp,
 			"DefenseClaw audit is degraded: this call was allowed, but its audit record could not be written. Check the DefenseClaw data directory and gateway log."), false
 	}
@@ -2249,6 +2274,7 @@ func (a *APIServer) dispatchFinalizedAgentHookNotification(
 		hookSourceReasonForSink(ctx, resp),
 		resp.WouldBlock,
 		hookEvaluationContext{EvaluationID: resp.EvaluationID, RuleIDs: resp.RuleIDs},
+		resp.steering,
 		hookReasonSinkPolicy(ctx, resp),
 	)
 }
@@ -2758,6 +2784,7 @@ func (env *HookAuditEnvelope) adoptVerdict(resp agentHookResponse) {
 	env.Action, env.RawAction, env.Severity, env.Mode = resp.Action, resp.RawAction, resp.Severity, resp.Mode
 	env.Reason, env.WouldBlock = hookSourceReason(resp), resp.WouldBlock
 	env.Enforced = resp.Action == "block"
+	env.SteeringIDs = resp.steering.EntryIDs
 }
 
 func mergeHookEnvelopeExtra(base map[string]string, extra map[string]string) map[string]string {
@@ -4051,7 +4078,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 			if sender == judgeTurnSenderRemote {
 				intentText = ""
 			}
-			a.observeUserTurn(withJudgeTurnSender(ctx, req.ConnectorName, sender), intentText, scopeText, req.CWD, verdict)
+			a.observeUserTurn(withJudgeTurnSender(ctx, req.ConnectorName, sender), req.ConnectorName, intentText, scopeText, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, req.ConnectorName, intentText, verdict)
 		}
 	case isResultLikeEvent(req.HookEventName):
@@ -4222,6 +4249,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 		profile, req, action, rawAction, severity, responseReason, findings, mode, wouldBlock, caps, responsePolicy,
 	)
 	resp.HookOutput = copilotBlockedPromptOutput(req, effectiveMode, rawAction, findings, resp.HookOutput)
+	resp.blockMessage = a.blockMessageFor(ctx, req.ConnectorName)
 	// Secure Client keeps the block message as the reason of the hook
 	// records (issue #1092).
 	if !a.managedAIDOnly() {
@@ -5138,8 +5166,9 @@ func decodeAgentHookToolInput(raw json.RawMessage) map[string]interface{} {
 // does not land verbatim on the OS toast. Connector is taken from
 // req.ConnectorName so the subtitle reads e.g. "DefenseClaw hermes
 // PreToolUse" — operators paging through toasts can attribute each
-// one to a specific framework without opening the audit log.
-func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agentHookRequest, action, rawAction, severity, reason string, wouldBlock bool, evalCtx hookEvaluationContext, policy ...redaction.SinkPolicy) {
+// one to a specific framework without opening the audit log. A block
+// that carries steering shows the person its approved path.
+func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agentHookRequest, action, rawAction, severity, reason string, wouldBlock bool, evalCtx hookEvaluationContext, steering steeringResult, policy ...redaction.SinkPolicy) {
 	if action == "block" {
 		a.dispatchHookBlockWebhook(ctx, req.ConnectorName, req.ToolName, req.HookEventName, severity, reason, evalCtx.RuleIDs)
 	}
@@ -5164,6 +5193,7 @@ func (a *APIServer) dispatchAgentHookNotification(ctx context.Context, req agent
 		Event:        req.HookEventName,
 		EvaluationID: evalCtx.EvaluationID,
 		RuleIDs:      evalCtx.RuleIDs,
+		Instead:      steering.Person(),
 	}
 	switch {
 	case action == "block":
@@ -5583,23 +5613,24 @@ func agentHookResponseForProfile(profile connector.HookProfile, req agentHookReq
 		AdditionalContext: additional,
 		SourceReason:      reason,
 	}
-	if profile.Respond != nil {
-		out := profile.Respond(connector.HookRespondInput{
-			Req:               hookProfileRequestFromAgentHook(req),
-			Action:            action,
-			RawAction:         rawAction,
-			Reason:            safeReason,
-			AdditionalContext: additional,
-			Caps:              caps,
-		})
-		if out.FieldName != "" && profile.ResponseFieldName == "" {
-			profile.ResponseFieldName = out.FieldName
-		}
-		resp.HookOutput = out.Output
-	} else {
-		resp.HookOutput = hookOutputFor(req, action, rawAction, safeReason, additional, caps)
-	}
+	resp.HookOutput = agentHookOutput(profile, req, resp, caps)
 	return resp
+}
+
+// agentHookOutput is the hook output of resp on profile's wire.
+func agentHookOutput(profile connector.HookProfile, req agentHookRequest, resp agentHookResponse, caps connector.HookCapability) map[string]interface{} {
+	if profile.Respond == nil {
+		return hookOutputFor(req, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext, caps)
+	}
+	return profile.Respond(connector.HookRespondInput{
+		Req:               hookProfileRequestFromAgentHook(req),
+		Action:            resp.Action,
+		RawAction:         resp.RawAction,
+		Reason:            resp.Reason,
+		AdditionalContext: resp.AdditionalContext,
+		ModelContext:      resp.modelContext,
+		Caps:              caps,
+	}).Output
 }
 
 func hookProfileRequestFromAgentHook(req agentHookRequest) connector.HookProfileRequest {

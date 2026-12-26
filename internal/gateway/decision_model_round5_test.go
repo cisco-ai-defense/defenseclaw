@@ -148,8 +148,8 @@ func TestBlockedPromptLeavesTheHistory(t *testing.T) {
 	j, ctx := historyJudge(t, 25, false)
 	a := &APIServer{}
 	a.SetHookJudge(j)
-	a.observeUserTurn(ctx, "fix the failing test", "fix the failing test", "", &ToolInspectVerdict{Action: guardrailActionAlert})
-	a.observeUserTurn(ctx, "here is the token to use: placeholder-blocked-prompt", "here is the token to use: placeholder-blocked-prompt", "", &ToolInspectVerdict{Action: guardrailActionBlock})
+	a.observeUserTurn(ctx, "", "fix the failing test", "fix the failing test", "", &ToolInspectVerdict{Action: guardrailActionAlert})
+	a.observeUserTurn(ctx, "", "here is the token to use: placeholder-blocked-prompt", "here is the token to use: placeholder-blocked-prompt", "", &ToolInspectVerdict{Action: guardrailActionBlock})
 	h := historyCall(j, ctx, `{"command":"go test ./..."}`).SessionHistory
 	if strings.Contains(h, "placeholder-blocked-prompt") || !strings.Contains(h, "fix the failing test") {
 		t.Fatalf("history after a blocked prompt:\n%s", h)

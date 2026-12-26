@@ -1761,9 +1761,22 @@ class GuardrailSensitiveTool:
 
 
 @dataclass
+class GuardrailSteeringEntry:
+    """Mirrors ``config.GuardrailSteeringEntry``; an empty ``instead`` turns off
+    the pack entry with that ``id``."""
+
+    id: str = ""
+    finding_pattern: str = ""
+    instead: str = ""
+    why: str = ""
+    preventive: bool | None = None
+
+
+@dataclass
 class GuardrailRulesConfig:
     """``guardrail[.connectors.C|.profiles.P].rules``. Mirrors
-    ``config.GuardrailRulesConfig``; applied on the rule pack in field order."""
+    ``config.GuardrailRulesConfig``; applied on the rule pack in field order.
+    ``steering_enabled`` ``None`` inherits the wider scope."""
 
     protections: list[str] = field(default_factory=list)
     enable: list[str] = field(default_factory=list)
@@ -1771,6 +1784,8 @@ class GuardrailRulesConfig:
     severity_overrides: dict[str, str] = field(default_factory=dict)
     suppressions: list[GuardrailRuleSuppression] = field(default_factory=list)
     sensitive_tools: list[GuardrailSensitiveTool] = field(default_factory=list)
+    steering_enabled: bool | None = None
+    steering: list[GuardrailSteeringEntry] = field(default_factory=list)
 
 
 @dataclass
@@ -8635,6 +8650,17 @@ def _merge_guardrail_rules(raw: Any) -> GuardrailRulesConfig | None:
         for entry in raw.get("sensitive_tools") or []
         if isinstance(entry, dict)
     ]
+    steering = [
+        GuardrailSteeringEntry(
+            id=str(entry.get("id", "") or ""),
+            finding_pattern=str(entry.get("finding_pattern", "") or ""),
+            instead=str(entry.get("instead", "") or ""),
+            why=str(entry.get("why", "") or ""),
+            preventive=_optional_bool(entry.get("preventive")),
+        )
+        for entry in raw.get("steering") or []
+        if isinstance(entry, dict)
+    ]
     return GuardrailRulesConfig(
         protections=_string_list(raw.get("protections")),
         enable=_string_list(raw.get("enable")),
@@ -8642,6 +8668,8 @@ def _merge_guardrail_rules(raw: Any) -> GuardrailRulesConfig | None:
         severity_overrides={str(k): str(v) for k, v in _mapping(raw.get("severity_overrides")).items()},
         suppressions=suppressions,
         sensitive_tools=sensitive_tools,
+        steering_enabled=_optional_bool(raw.get("steering_enabled")),
+        steering=steering,
     )
 
 

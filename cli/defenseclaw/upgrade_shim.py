@@ -199,6 +199,18 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.profiles.*.machine_overlay", (1, 0, 13)),
     ("enterprise.owner_selection", (1, 0, 13)),
     ("emergency_stop", (1, 0, 14)),
+    ("guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.rules.steering", (1, 0, 15)),
+    ("guardrail.connectors.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.connectors.*.rules.steering", (1, 0, 15)),
+    ("guardrail.profiles.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.profiles.*.rules.steering", (1, 0, 15)),
+    ("guardrail.profiles.*.connectors.*.rules.steering_enabled", (1, 0, 15)),
+    ("guardrail.profiles.*.connectors.*.rules.steering", (1, 0, 15)),
+    ("application_protection.guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("application_protection.guardrail.rules.steering", (1, 0, 15)),
+    ("application_protection.connectors.*.guardrail.rules.steering_enabled", (1, 0, 15)),
+    ("application_protection.connectors.*.guardrail.rules.steering", (1, 0, 15)),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -224,6 +236,14 @@ NEWER_CONFIG_SUBTREES = (
     ("guardrail.profiles.*.sandbox.sandbox_class", (1, 0, 10)),
     ("guardrail.profiles.*.sandbox.unattended_asks", (1, 0, 10)),
     ("guardrail.profiles.*.sandbox.url_rules", (1, 0, 10)),
+)
+# Custom rule-pack files added after 1.0.9, with the first release that reads
+# each. An older release refuses a custom pack that holds one
+# (inventory_unexpected) and loads a built-in pack in its place, so rolling
+# back to it can loosen a stricter custom pack.
+NEWER_RULE_PACK_FILES = (
+    ("tiers.yaml", (1, 0, 11)),
+    ("steering.yaml", (1, 0, 15)),
 )
 # Values an older release refuses or cannot run, under keys it has
 # (rel-1-0-10:GAP-0767, GAP-0769), with the first release that has them:
@@ -549,6 +569,7 @@ def _upgrade(version: str | None, *, yes: bool) -> int:
         raise ShimError(f"DefenseClaw {installed} cannot install {version}; 1.x installs only 1.0.0 or later")
     if _key(version) < _key(installed):
         _refuse_unguarding_downgrade(version)
+        _warn_refused_rule_packs(version)
 
     print(f"  → Installing DefenseClaw {version} (installed: {installed})")
     workdir = tempfile.mkdtemp(prefix="defenseclaw-upgrade-")
@@ -1345,6 +1366,141 @@ def _set_aside_newer_keys(version: str) -> None:
     )
 
 
+def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "", *, rollback: bool = False) -> str:
+    """Why an older release refuses the custom pack in *pack_dir*, "" when none does.
+
+    That is DefenseClaw *target*, or without one every release before the newest file the pack
+    holds (NEWER_RULE_PACK_FILES). A downgrade stops at that release's ``migrate --check``. A
+    *rollback* skips that check: the release starts and enforces *fallback* in the pack's place, or
+    without one (a v8 rule_pack_dir pack) refuses the config that selects the pack.
+    """
+    held = [
+        (name, since)
+        for name, since in NEWER_RULE_PACK_FILES
+        if os.path.isfile(os.path.join(pack_dir, name)) and (not target or _key(target) < since)
+    ]
+    if not held:
+        return ""
+    refuses = f"a custom rule pack holding {' and '.join(name for name, _ in held)}"
+    if not target:
+        before = ".".join(str(part) for part in max(since for _, since in held))
+        return (
+            f"DefenseClaw releases before {before} refuse {refuses}: a downgrade to one stops, "
+            f"and a rollback to one can put {fallback} in its place"
+        )
+    if not rollback:
+        return f"DefenseClaw {target} refuses {refuses}, so the downgrade will stop before it changes a program"
+    return f"DefenseClaw {target} refuses {refuses} and " + (
+        f"enforces {fallback} in its place" if fallback else "the config that selects it"
+    )
+
+
+def _same_path(one: str, other: str) -> bool:
+    """Whether both name one file or folder, through a link or in a case its file system ignores."""
+    try:
+        return os.path.normcase(one) == os.path.normcase(other) or os.path.samefile(one, other)
+    except (OSError, ValueError):  # one is missing or cannot be a path
+        return False
+
+
+def _saved_external_config(previous: str, config: str) -> str:
+    """The copy of *config* saved in *previous* because it is outside the data folder, "" when none is.
+
+    install.sh (save_external_config) and install.ps1 (Save-ExternalConfig) keep it beside a file
+    that names where it goes back, each under its own names.
+    """
+    for marker in ("EXTERNAL_CONFIG", "CONFIG_PATH"):
+        try:
+            with open(os.path.join(previous, marker), encoding="utf-8-sig") as stream:
+                goes_to = os.path.abspath(stream.read().strip())
+            active = _same_path(os.path.realpath(goes_to), os.path.realpath(config))
+        except (OSError, ValueError):  # no marker, or it holds no path
+            continue
+        copy = "external-config.yaml" if marker == "EXTERNAL_CONFIG" else f"config/{os.path.basename(goes_to)}"
+        if active and os.path.isfile(saved := os.path.join(previous, copy)):
+            return saved
+    return ""
+
+
+def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
+    """Name each custom rule pack DefenseClaw *target* refuses, before moving to it.
+
+    The packs are the guardrail.custom_packs entries and the folders a config_version 8
+    rule_pack_dir names in any guardrail scope (migrate_v9.go v9GuardrailScopes), except one
+    the same scope's rule_pack overrides, which migrateRulePacks drops unread.
+    *previous* is the install a rollback puts back: its saved config selects the packs, and
+    a config or a pack inside the data folder is its copy in previous/data.
+    Best effort: without the rest of the CLI or a readable config.yaml it says nothing.
+    """
+    if not _VERSION.fullmatch(target):
+        return
+    home = os.path.abspath(_data_home())
+    config = os.path.abspath(_active_config_path())
+
+    def restored(path: str) -> str:
+        try:
+            spellings = (path, os.path.realpath(path)) if previous else ()
+        except (OSError, ValueError):  # it cannot be a path
+            return path
+        # As written first: a link in the data folder may lead out of it.
+        for spelled in spellings:
+            folder, below = spelled, ""
+            while folder != below:
+                if _same_path(folder, home):
+                    return os.path.join(previous, "data", os.path.relpath(spelled, folder))
+                folder, below = os.path.dirname(folder), folder
+        return path
+
+    source = (_saved_external_config(previous, config) if previous else "") or restored(config)
+    source = config if _recovery_path_has_dangling_link(source) else source  # a relative link broken by the copy
+    try:
+        from defenseclaw.config import parse_config_yaml, read_config_text
+        from defenseclaw.policy_catalog import builtin_rule_pack_fallback
+
+        guardrail = parse_config_yaml(read_config_text(source))["guardrail"]
+        # PyYAML reads a pack named 7 as an int key, which does not sort with the others.
+        entries = (guardrail.get("custom_packs") or {}).items()
+        custom_packs = sorted({str(name): entry for name, entry in entries}.items())
+    except Exception:  # noqa: BLE001 - no config, or no guardrail block
+        return
+
+    def children(block: object, key: str) -> list[tuple[object, object]]:
+        table = block.get(key) if isinstance(block, dict) else None
+        return list(table.items()) if isinstance(table, dict) else []
+
+    scopes = [("guardrail", guardrail)]
+    scopes += [(f"guardrail.connectors.{name}", body) for name, body in children(guardrail, "connectors")]
+    for name, profile in children(guardrail, "profiles"):
+        scopes.append((f"guardrail.profiles.{name}", profile))
+        scopes += [
+            (f"guardrail.profiles.{name}.connectors.{connector}", body)
+            for connector, body in children(profile, "connectors")
+        ]
+    packs = [
+        (
+            f"Custom rule pack '{name}'",
+            entry.get("path") if isinstance(entry, dict) else "",
+            f"the built-in '{builtin_rule_pack_fallback(name)}' pack",
+        )
+        for name, entry in custom_packs
+    ]
+    packs += [
+        (f"Custom rule pack in {scope}.rule_pack_dir", block.get("rule_pack_dir"), "")
+        for scope, block in scopes
+        if isinstance(block, dict) and not str(block.get("rule_pack") or "").strip()
+    ]
+    for label, where, fallback in packs:
+        where = str(where or "").strip()
+        if not where:
+            continue
+        # A relative path is against the config file's folder and ~ is not expanded, as the gateway loads
+        # a custom_packs path and the pin a rule_pack_dir migrates to (policy_catalog.custom_pack_dir).
+        pack_dir = os.path.normpath(os.path.join(os.path.dirname(config), where))
+        refusal = rule_pack_refusal(restored(pack_dir), fallback, target, rollback=bool(previous))
+        if refusal:
+            print(f"  ! {label}: {refusal}.")
+
+
 # Where a release wheel keeps the guardrail rule packs it ships.
 _WHEEL_RULE_PACKS = "defenseclaw/_data/policies/guardrail/"
 # A wheel is about 6 MB and its rule packs about 1 MB; these only stop a damaged archive.
@@ -1680,6 +1836,12 @@ def _rollback(*, yes: bool) -> int:
     except BaseException:
         shutil.rmtree(workdir, ignore_errors=True)
         raise
+    try:
+        with open(os.path.join(previous, "VERSION"), encoding="utf-8-sig") as handle:
+            restores = handle.read(64).strip()
+    except (OSError, UnicodeError):
+        restores = ""
+    _warn_refused_rule_packs(restores, previous)
     rerun = "defenseclaw rollback" + (" --yes" if yes else "")
     # The route-only agent settings go back in the saved installer's
     # prepare-rollback step, after its prompt and with the gateway stopped.

@@ -914,7 +914,11 @@ type HookRespondInput struct {
 	RawAction         string
 	Reason            string
 	AdditionalContext string
-	Caps              HookCapability
+	// ModelContext is text for the model alone, such as the session note.
+	// Only Codex renders it (CodexWithModelContext): its SessionStart shows
+	// AdditionalContext to the person. Every other profile ignores it.
+	ModelContext string
+	Caps         HookCapability
 }
 
 // HookRespondOutput is Respond's return value. FieldName is the JSON
