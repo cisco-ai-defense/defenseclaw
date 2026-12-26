@@ -613,10 +613,11 @@ func steeringClause(text string) string {
 // applySteeringSentence is where an answer takes its steering, after its
 // text is shaped for the reader: the sentence takes the place of
 // DefenseClaw's agentBlockNoRetry, which it would contradict, and follows a
-// text without one. A sandbox verdict keeps both. blockMessage is the
-// operator's configured block message ("" when none): it keeps its bytes
-// even where it repeats agentBlockNoRetry, so only DefenseClaw's text before
-// it takes the sentence in place.
+// text without one, which is first ended as a sentence. A sandbox verdict
+// keeps both. blockMessage is the operator's configured block message (""
+// when none): it keeps its bytes even where it repeats agentBlockNoRetry or
+// has no full stop, so only DefenseClaw's text before it takes the sentence
+// in place.
 func applySteeringSentence(display, blockMessage string, steering steeringResult) string {
 	if steering.Sentence == "" {
 		return display
@@ -629,6 +630,9 @@ func applySteeringSentence(display, blockMessage string, steering steeringResult
 		if before, after, ok := strings.Cut(own, agentBlockNoRetry); ok {
 			return before + steering.Sentence + after + display[len(own):]
 		}
+	}
+	if own == display {
+		display = steeringClause(display)
 	}
 	return strings.TrimSpace(display + " " + steering.Sentence)
 }

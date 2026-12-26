@@ -72,6 +72,8 @@ For each rule that decided a block, the first entry whose `finding_pattern` matc
 
 A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
 
+If you set your own `guardrail.block_message`, steering follows it and your text stays as written. End it with a full stop so the two read apart.
+
 ### Session note
 
 A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why.

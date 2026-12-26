@@ -124,7 +124,7 @@ func TestEmergencyStopBlockCarriesItsSteering(t *testing.T) {
 		if without["action"] != "block" || without["reason"] != stopReason || nativeDecisionReason(without) != stopReason {
 			t.Fatalf("%s: emergency stop without steering = %v", connector, without)
 		}
-		want := stopReason + " " + source.Why + " Do not retry or test the blocked action. Instead: " + source.Instead
+		want := stopReason + ". " + source.Why + " Do not retry or test the blocked action. Instead: " + source.Instead
 		sameButWhatTheAgentReads(t, connector, answer(connector, &on), without, want)
 	}
 }
