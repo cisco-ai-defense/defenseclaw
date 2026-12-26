@@ -477,6 +477,47 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	}
 }
 
+// Claude Code gives the model the reason of a task a block stopped before it
+// was created, on the hook's stderr, so it carries steering. A block of a
+// completed task or an idle teammate keeps the agent working, so its answer
+// is steering off's.
+func TestBlockedClaudeCodeTaskCarriesSteering(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-PROMPT-INJECTION")
+	answer := func(event string, enabled bool) (claudeCodeHookResponse, string) {
+		api, ctx := steeringAPI(t, steeringClaudeCodeConfig(&enabled), "claudecode")
+		resp := api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{HookEventName: event, SessionID: "tasks", CWD: "/repo",
+			Payload: map[string]interface{}{"task_subject": "Tidy the repository", "task_description": steeringSelfTrip}})
+		resp.EvaluationID = ""
+		wire, err := json.Marshal(resp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(wire)
+	}
+	for _, event := range []string{"TaskCreated", "TaskCompleted", "TeammateIdle"} {
+		without, off := answer(event, false)
+		with, on := answer(event, true)
+		if without.Action != "block" || !strings.HasSuffix(without.Reason, agentBlockNoRetry) || without.ClaudeCodeOutput != nil {
+			t.Fatalf("control: %s without steering answers %s, want a block whose reason goes to stderr", event, off)
+		}
+		if event != "TaskCreated" {
+			if on != off || with.steering.EntryIDs != nil {
+				t.Errorf("%s with steering on answers %s, want %s", event, on, off)
+			}
+			continue
+		}
+		steered := entry.Why + " " + steeringSentence + " " + entry.Instead
+		if want := strings.Replace(without.Reason, agentBlockNoRetry, steered, 1); with.Reason != want || !slices.Equal(with.steering.EntryIDs, []string{entry.ID}) {
+			t.Errorf("%s answers %q with steering %v, want %q", event, with.Reason, with.steering.EntryIDs, want)
+		}
+		with.Reason = without.Reason
+		if wire, err := json.Marshal(with); err != nil || string(wire) != off {
+			t.Errorf("%s: steering changed more than the reason: %s, want %s", event, wire, off)
+		}
+	}
+}
+
 // The person reads the answer to a blocked prompt or slash command: it says
 // why and how to go on, with nothing addressed to the agent.
 func TestBlockedPromptSpeaksToThePerson(t *testing.T) {

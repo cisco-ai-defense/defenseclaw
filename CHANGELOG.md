@@ -12,6 +12,7 @@ for current behavior.
 
 ### Added
 - **Preview: Steering tells a blocked agent why and what to do instead (`guardrail.rules.steering_enabled`).** With it on, a blocked Codex or Claude Code tool call tells the agent why and, where there is one, gives an approved alternative. A blocked prompt tells you why. A new Codex or Claude Code session starts with a note of three steps to skip: changing `~/.ssh/authorized_keys`, reading the private SSH keys, and `docker run --privileged`. Steering is off by default and never changes what is blocked. You can add, change or turn off entries under `guardrail.rules.steering` in `config.yaml`, or ship your own in a custom pack's `steering.yaml`. A managed or standalone enterprise computer keeps its answers.
+- **Preview: Steering for more agents.** With `guardrail.rules.steering_enabled` on, a blocked tool call now tells Cursor, GitHub Copilot, Devin, Hermes, Antigravity and Kiro why and what to do instead, as it does for Codex and Claude Code. A blocked Cursor or Devin prompt tells the person why, and a blocked Claude Code task (`TaskCreated`) tells the agent. Steering is off by default and never changes what is blocked.
 
 ### Fixed
 - **A reply or tool result that repeats your custom block message is checked as it was sent.** The rules and the LLM judge now read all of it, the message included. If you set `guardrail.block_message`, such a text can raise an alert or a block it did not raise before. A contact address in the message still raises no alert by itself.

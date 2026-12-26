@@ -1,6 +1,6 @@
 ---
 title: Steering (Preview)
-description: Turn on steering so a blocked Codex or Claude Code agent is told why and given an approved alternative, and write your own entries.
+description: Turn on steering so a blocked agent is told why and given an approved alternative, and write your own entries.
 keywords:
   - steering
   - guardrail.rules.steering_enabled
@@ -26,21 +26,39 @@ The gateway applies it on its next reload, with no restart. `steering_enabled` w
 
 ## What steering adds
 
-| Codex or Claude Code event | Who reads it | What steering adds |
+| Event | Who reads it | What steering adds |
 | --- | --- | --- |
-| A tool call blocked before it runs (`PreToolUse`) or at its permission request (`PermissionRequest`) | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
-| A tool result blocked after the call ran (`PostToolUse`) | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
-| A blocked prompt (`UserPromptSubmit`) or Claude Code slash command (`UserPromptExpansion`) | You | Why, then `You can change your message and send it again.` |
-| The start of a session (`SessionStart`) | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
-| The desktop notification of a blocked tool call or tool result | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
+| A tool call blocked before it runs or at its permission request, or a blocked Claude Code task | The agent | Why, then `Do not retry or test the blocked action. Only this action was blocked. Instead:` and the approved path |
+| A Codex or Claude Code tool result blocked after the call ran | The agent, and you in a notice | Why, then `Do not repeat the call. Instead:` and the approved path |
+| A blocked prompt or Claude Code slash command | You | Why, then `You can change your message and send it again.` |
+| The start of a Codex or Claude Code session | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
+| The desktop notification of a block that the agent reads | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
 
-Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. Blocks of other events, such as a Claude Code task creation, carry no steering. In a sandbox, only a tool call blocked before it runs carries steering.
+Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. In a sandbox, a blocked tool result or prompt carries no steering.
+
+These events carry steering. Blocks of an agent's other events keep their text.
+
+| Agent | The agent reads it | You read it |
+| --- | --- | --- |
+| Codex | `PreToolUse`, `PermissionRequest`, `PostToolUse` | `UserPromptSubmit` |
+| Claude Code | `PreToolUse`, `PermissionRequest`, `PostToolUse`, `TaskCreated` | `UserPromptSubmit`, `UserPromptExpansion` |
+| Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile` | `beforeSubmitPrompt` |
+| GitHub Copilot | `preToolUse`, `permissionRequest` | `UserPromptSubmit`, in the VS Code hook format only |
+| Devin | `PreToolUse`, `PermissionRequest` | `UserPromptSubmit` |
+| Hermes | `pre_tool_call` | None |
+| Antigravity | `PreToolUse` | None |
+| Kiro IDE and Kiro CLI | `PreToolUse` | None |
+
+- **Claude Code tasks.** Claude Code sends `TaskCreated` only with Claude models that have its task tool.
+- **Cursor.** Cursor also shows you the text of a blocked tool call. Cursor Agent CLI drops a blocked prompt [without showing why](/docs/connectors/cursor#troubleshooting).
+- **Copilot prompts.** Copilot CLI replaces a blocked prompt with DefenseClaw's notice, which carries no steering. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
+- **Kiro prompts.** A blocked prompt keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
-A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
+A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+Other connectors, alerts, observe-mode answers and approval prompts keep their text. So does a call that Copilot CLI refuses because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
@@ -78,7 +96,7 @@ To see which entries steered a block, read `steering_ids` in its audit record: `
 
 ### Session note
 
-A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why.
+A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why. Sessions of other agents get no note.
 
 | Built-in entry | The step its line names |
 | --- | --- |
@@ -142,9 +160,9 @@ source_steering:
 | `judge_unavailable` | A model review the policy requires that gave no answer |
 | `cascade_review` | An action the layered review could not confirm is safe |
 
-Both agents use the native hook on Windows. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks, including all of Codex's, are shell scripts. They refuse a malformed event without steering.
+Every steered agent uses the native hook on Windows. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering.
 
-DefenseClaw also leaves the text out when it cannot read which Claude Code event it got. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
+DefenseClaw also leaves the text out when it cannot read which event it got. A Copilot CLI or Antigravity payload does not name its event, so a malformed one never gets the text. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
 
 <Callout type="warn" title="Older releases refuse the pack">
 Releases before 1.0.15 refuse a custom pack that holds `steering.yaml`:

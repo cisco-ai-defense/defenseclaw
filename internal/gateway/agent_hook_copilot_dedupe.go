@@ -413,8 +413,9 @@ func (a *APIServer) copilotDedupeReplayable(ctx context.Context, connectorName s
 	return !a.requireSandboxDecision(ctx, connectorName, req.HookEventName, cwd, surface).refuses()
 }
 
-// copilotDedupedResponse re-renders an earlier delivery's verdict for this
-// delivery's profile (the CLI and Local dialects answer differently).
+// copilotDedupedResponse re-renders an earlier delivery's verdict, with its
+// steering, for this delivery's profile (the CLI and Local dialects answer
+// differently).
 func copilotDedupedResponse(profile connector.HookProfile, req agentHookRequest, earlier agentHookResponse) agentHookResponse {
 	next := agentHookResponseForProfile(
 		profile,
@@ -433,5 +434,5 @@ func copilotDedupedResponse(profile connector.HookProfile, req agentHookRequest,
 	next.RedactionEnabled = earlier.RedactionEnabled
 	next.agentInspectSSPResults = earlier.agentInspectSSPResults
 	next.laneVerdict = earlier.laneVerdict
-	return next
+	return withHookSteering(profile, req, next, earlier.steering)
 }
