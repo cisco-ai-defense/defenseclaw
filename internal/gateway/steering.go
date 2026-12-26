@@ -277,14 +277,14 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 
 // evaluatedHookSteering is the steering of an evaluator's answer on
 // connector's call: an asset decision that rewrote the verdict's reason
-// (ruleReason) made the block its own, which the asset policy steers; a
-// block the verdict made before the asset decisions (ruleRawAction) is
-// steered by what decided it.
+// (ruleReason) made the block its own, which that reason's source steers
+// (assetSteeringSource); a block the verdict made before the asset decisions
+// (ruleRawAction) is steered by what decided it.
 func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
 	outcome := hookBlockSteeringOutcome(ctx, event)
 	switch {
 	case verdict.Reason != ruleReason && steersHookBlock(event, action, rawAction):
-		return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceAssetPolicy, policy)
+		return a.sourceSteeringFor(ctx, connector, outcome, assetSteeringSource(verdict.Reason), policy)
 	case verdict.Reason == ruleReason && steersHookBlock(event, action, ruleRawAction):
 		return a.steeringFor(ctx, connector, outcome, verdict, policy)
 	}
@@ -393,6 +393,23 @@ func mcpBlockSteeringSource(reason string) guardrail.SteeringSource {
 		return guardrail.SourceMCPAdmission
 	}
 	return guardrail.SourceBlockList
+}
+
+// assetSteeringSource is the source of an asset decision's block, told apart
+// by the first fields of its reason (assetPolicyResponseReason): an MCP
+// server the operator blocked, one whose scan failed, one not scanned yet
+// (its answer says when to retry), or the rest of the asset policy.
+func assetSteeringSource(reason string) guardrail.SteeringSource {
+	is := func(fields string) bool { return strings.HasPrefix(reason, "ASSET-POLICY reason_code="+fields+" ") }
+	switch {
+	case is("admin-deny source=admin-deny asset_type=mcp"):
+		return guardrail.SourceBlockList
+	case is("mcp-admission-failed"):
+		return guardrail.SourceMCPAdmission
+	case is("mcp-admission-pending"), is("mcp-admission-unavailable"):
+		return ""
+	}
+	return guardrail.SourceAssetPolicy
 }
 
 // steeringDeployment reports a deployment whose answers may carry steering:

@@ -125,7 +125,7 @@ source_steering:
 | `source` | The block |
 | --- | --- |
 | `block_list` | A tool or MCP server your policy does not allow for the agent |
-| `mcp_admission` | An MCP server whose security scan failed or found problems |
+| `mcp_admission` | An MCP server whose security scan failed or found problems. One still being scanned gets no steering: its answer says when to try again. |
 | `asset_policy` | An MCP server, skill or plugin the asset policy has not approved |
 | `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode. From `halt` on, a stop that ends the agent's turn carries no steering. |
 | `oversize` | A call too large to inspect in full |
