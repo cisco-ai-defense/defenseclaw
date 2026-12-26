@@ -824,9 +824,12 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
        scroll in Textual, so a tall Overview (many connectors + all the
        panels) clipped the CONNECTORS / AI-agents boxes off-screen. Default
        height:auto keeps it a small header for the DataTable panels; the
-       ``overview-scroll`` class makes it fill + scroll only on the Overview. */
+       ``overview-scroll`` class makes it fill + scroll only on the Overview.
+       Elsewhere a scrollbar left over from it took two columns: a line as
+       wide as the body wrapped, and the extra row kept the scrollbar. */
     #body-scroll {
         height: auto;
+        overflow-y: hidden;
     }
 
     #body-scroll.overview-scroll {

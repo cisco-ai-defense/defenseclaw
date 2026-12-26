@@ -488,3 +488,25 @@ async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(
         await pilot.press("space", "right")
         assert app.policy_model.view == "chains"
     assert len(asked) == 1 and runs == []
+
+
+async def test_the_line_under_the_view_switcher_stays_after_help_at_every_width(tmp_path, monkeypatch) -> None:
+    app, _asked, _runs = steering_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P")
+        for width in range(78, 84):
+            await pilot.resize_terminal(width, 24)
+            for view, line in (("Posture", "Global: blocks CRITICAL"), ("Steering", "Scope: global ▾")):
+                await until(pilot, lambda line=line: line in screen_text(app))
+                await pilot.press("question_mark")
+                await until(pilot, lambda: "Keybindings" in screen_text(app))
+                await pilot.press("escape")
+                await until(pilot, lambda: "Keybindings" not in screen_text(app))
+                rows = screen_text(app).splitlines()
+                y = next(y for y, row in enumerate(rows) if f"▸{view}" in row)
+                assert line in rows[y + 1], (width, view)
+                # A click selects the view that is drawn there: the other of the two.
+                other = "Steering" if view == "Posture" else "Posture"
+                await pilot.click(offset=(rows[y].index(other) + 1, y))
+                assert app.policy_model.view == other.lower(), (width, view)
