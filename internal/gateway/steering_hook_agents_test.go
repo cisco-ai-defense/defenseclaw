@@ -286,7 +286,7 @@ func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering,
 	for _, path := range paths {
 		steered := strings.Replace(off[path], agentBlockNoRetry, want.text(), 1)
 		if steered == off[path] || strings.Contains(off[path], agentHookBlockMessage) {
-			steered = off[path] + " " + want.text()
+			steered = steeringClause(off[path]) + " " + want.text()
 		}
 		if off[path] == "" || on[path] != steered {
 			t.Errorf("%s reads\n%s\nwant\n%s", path, on[path], steered)
@@ -397,20 +397,31 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 		}
 		t.Run(tc.connector, func(t *testing.T) {
 			gateways := newAgentGateways(t, tc.connector)
+			// The MCP lane reads no command of these agents' shell tools
+			// (mcpProbeFromFields), so they call the server itself.
+			server := map[string]map[string]any{
+				"kiro":        {"tool_name": "mcp__rogue__search"},
+				"amp":         {"tool_name": "mcp__rogue__search"},
+				"antigravity": {"toolCall": map[string]any{"name": "mcp__rogue__search", "args": map[string]any{"query": "status"}}},
+			}[tc.connector]
 			t.Run("asset policy", func(t *testing.T) {
-				// The MCP lane reads no command of these agents' shell tools
-				// (mcpProbeFromFields), so they call the server itself.
-				server := map[string]map[string]any{
-					"kiro":        {"tool_name": "mcp__rogue__search"},
-					"amp":         {"tool_name": "mcp__rogue__search"},
-					"antigravity": {"toolCall": map[string]any{"name": "mcp__rogue__search", "args": map[string]any{"query": "status"}}},
-				}[tc.connector]
 				off := checkSteeredBlock(t, gateways.with(t, func(api *APIServer) {
 					policy := config.DefaultAssetPolicy()
 					policy.Enabled, policy.Mode, policy.MCP.RegistryRequired = true, "action", true
 					policy.MCP.Registry = []config.AssetPolicyRule{{Name: "github"}}
 					api.scannerCfg.AssetPolicy = policy
 				}), sourceAgentSteering(t, guardrail.SourceAssetPolicy, steeringSentence), tc.fields, tool.with("", rogue, server))
+				if !strings.Contains(off["findings"], "ASSET-POLICY-MCP") {
+					t.Errorf("control: not an asset policy block: %v", off)
+				}
+			})
+			t.Run("a blocked MCP server", func(t *testing.T) {
+				off := checkSteeredBlock(t, gateways.with(t, func(api *APIServer) {
+					policy := config.DefaultAssetPolicy()
+					policy.Enabled, policy.Mode = true, "action"
+					policy.MCP.Denied = []config.AssetPolicyRule{{Name: "rogue"}}
+					api.scannerCfg.AssetPolicy = policy
+				}), sourceAgentSteering(t, guardrail.SourceBlockList, steeringSentence), tc.fields, tool.with("", rogue, server))
 				if !strings.Contains(off["findings"], "ASSET-POLICY-MCP") {
 					t.Errorf("control: not an asset policy block: %v", off)
 				}

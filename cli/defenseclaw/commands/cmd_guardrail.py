@@ -3746,13 +3746,9 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
         raise SystemExit(1)
     from defenseclaw.upgrade_shim import rule_pack_refusal
 
-    refusal = rule_pack_refusal(os.path.expanduser(path), "")
+    refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
     if refusal:
-        click.echo(
-            f"warning: {refusal}. They enforce the built-in pack of the same name, or default, in its place, "
-            "or refuse the config if rule_pack_dir selects the pack.",
-            err=True,
-        )
+        click.echo(f"warning: {refusal}.", err=True)
 
 
 @guardrail.command("list-packs")
@@ -4632,8 +4628,10 @@ def _resolve_profile(app: AppContext, profile: str | None, fail) -> str | None:
     if not profile:
         return None
     name = profile.strip()
-    if name not in (getattr(app.cfg.guardrail, "profiles", None) or {}):
-        fail(1, f"There's no guardrail profile called {name!r}. Nothing was changed.")
+    profiles = getattr(app.cfg.guardrail, "profiles", None) or {}
+    if name not in profiles:
+        defined = ", ".join(profiles) or "none"
+        fail(1, f"There's no guardrail profile called {name!r} (defined: {defined}). Nothing was changed.")
     return name
 
 
@@ -4643,15 +4641,21 @@ _Scope = tuple[str | None, str | None]
 
 def _resolve_scope(app: AppContext, connector: str | None, profile: str | None, fail) -> _Scope:
     """The ``(connector key, profile)`` a writer's --connector and --profile name; *fail* reports an unknown one."""
+    from defenseclaw.connector_paths import is_known
+
     profile_name = _resolve_profile(app, profile, fail)
     if not connector:
         return None, profile_name
-    if profile_name:
-        return _entry_key(app.cfg.guardrail.profiles[profile_name].connectors, connector), profile_name
     connector_key, problem = _resolve_scope_connector(app, connector)
+    if profile_name:
+        # A profile can also name a built-in connector that isn't set up here.
+        own = app.cfg.guardrail.profiles[profile_name].connectors
+        connector_key = _entry_key(own, connector)
+        if connector_key in own or is_known(connector_key):
+            problem = ""
     if problem:
         fail(1, problem)
-    return connector_key, None
+    return connector_key, profile_name
 
 
 def _wider_scopes(cfg, connector_key: str | None, profile: str | None) -> list[_Scope]:
@@ -6297,6 +6301,10 @@ def _plan_entry_add(app: AppContext, scope: _Scope, sid: str, given: dict, refus
             "--instead is empty. Say what the agent should do; to turn the entry off, use: "
             f"defenseclaw guardrail steer disable {sid}{_scope_flags(*scope)}.",
         )
+    for option, field in (("--instead", "instead"), ("--why", "why"), ("--finding", "finding_pattern")):
+        value = given[field] or ""
+        if value.encode("utf-8", "replace").decode() != value:
+            refuse(1, f"{option} isn't UTF-8 text. The value is {value!r}. Change {option} and run the command again.")
     report = _steering_report(app, *scope, refuse)
     _refuse_unsteered(scope[0], report, refuse)
     before = next((e for e in report.entries if e.id == sid), None)

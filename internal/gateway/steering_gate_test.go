@@ -136,7 +136,7 @@ func TestSteeringOffAddsNoWorkToABlock(t *testing.T) {
 		for _, enabled := range []bool{true, false} {
 			api, ctx := steeringAPI(t, steeringTestConfig(&enabled), connector)
 			evaluated := func(action string) steeringResult {
-				return api.evaluatedHookSteering(ctx, connector, "PreToolUse", action, action, action, false, verdict, redaction.SinkPolicyDefault)
+				return api.evaluatedHookSteering(ctx, connector, "PreToolUse", action, action, action, "", "", verdict, redaction.SinkPolicyDefault)
 			}
 			for name, steer := range map[string]func() steeringResult{
 				"evaluator": func() steeringResult { return evaluated("block") },

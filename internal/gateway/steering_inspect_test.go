@@ -107,7 +107,7 @@ func TestSteeredOpenClawCalls(t *testing.T) {
 			}
 			want := strings.Replace(off.Reason, agentBlockNoRetry, tc.want.text(), 1)
 			if want == off.Reason {
-				want += " " + tc.want.text()
+				want = steeringClause(want) + " " + tc.want.text()
 			}
 			if on.Reason != want || onRest != offRest {
 				t.Errorf("answered\n%s\n%s\nwant\n%s\n%s", on.Reason, onRest, want, offRest)

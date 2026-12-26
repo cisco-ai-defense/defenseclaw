@@ -241,7 +241,7 @@ func TestSteeringReportBlockTextIsEveryBlocksSentence(t *testing.T) {
 		}
 	}
 	for _, ruleID := range []string{"CMD-SUDO", "PATH-SSH-KEY", "JUDGE-PII-SSN", "CISCO-CODE"} {
-		block := ruleSteeringFor(ctx, index, steerBlock, []string{ruleID})
+		block := ruleSteeringFor(ctx, index, steerBlock, []RuleFinding{{RuleID: ruleID, Severity: "HIGH"}})
 		if got := reportedEntry(t, report, block.EntryIDs[0]).BlockText; got != block.Sentence || got == "" {
 			t.Errorf("%s: the report says %q, a block says %q", ruleID, got, block.Sentence)
 		}

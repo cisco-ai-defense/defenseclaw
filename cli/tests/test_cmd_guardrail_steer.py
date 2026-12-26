@@ -367,13 +367,42 @@ def test_no_change_when_it_is_already_so(steer) -> None:
         (("list", "STEER-NOPE"), "'STEER-NOPE'"),
         (("disable", ""), "'' isn't a steering entry ID"),
         (("add", "OPS DELETE", "--instead", SUDO_TEXT), "'OPS DELETE' isn't a steering entry ID"),
-        (("enable", "--profile", "nobody"), "'nobody'"),
-        (("enable", "--connector", "nosuch"), "'nosuch' is not an active connector"),
+        (("enable", "--profile", "nobody"), "'nobody' (defined: contractors)"),
     ],
 )
 def test_a_bad_name_is_shown(steer, args, shown) -> None:
+    steer.write(profiles={"contractors": {}})
     before = steer.path.read_bytes()
     assert shown in steer(*args, code=1)
+    assert steer.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("scope", [(), CONTRACTORS])
+@pytest.mark.parametrize("command", ["list", "enable", "disable", "add X-1 --instead TEXT", "remove X-1"])
+def test_an_unknown_connector_is_refused_with_the_known_ones(steer, command, scope) -> None:
+    steer.write(profiles={"contractors": {}})
+    before = steer.path.read_bytes()
+    said = steer(*command.split(), "--connector", "nosuch", *scope, code=1)
+    assert "'nosuch' is not an active connector here (active: claudecode, codex)" in said
+    assert steer.path.read_bytes() == before
+
+
+def test_a_profile_can_name_a_connector_that_is_not_set_up(steer) -> None:
+    # opencode is built in; my-agent is known only from the profile.
+    steer.write(profiles={"contractors": {"connectors": {"my-agent": {"rules": {"steering": [OWN]}}}}})
+    assert "nothing was changed" in steer("remove", "OPS-DELETE", *CONTRACTORS, "--connector", "opencode")
+    steer.gateway.failure = (0, "")  # an older gateway
+    steer("remove", "OPS-DELETE", *CONTRACTORS, "--connector", "my-agent")
+    assert "steering" not in str(steer.guardrail())
+
+
+@pytest.mark.parametrize("option", ["--instead", "--why", "--finding"])
+def test_text_that_is_not_utf_8_is_refused_in_json_too(steer, option) -> None:
+    before = steer.path.read_bytes()
+    args = {"--instead": SUDO_TEXT, "--finding": "CMD-RM-RF", option: "Ask the release \udcff team to do it."}
+    answer = json.loads(steer("add", "OPS-NEW", *(word for pair in args.items() for word in pair), "--json", code=1))
+    assert answer["ok"] is False and "'Ask the release \\udcff team to do it.'" in answer["message"]
+    assert f"Change {option}" in answer["message"] and "Nothing was changed." in answer["message"]
     assert steer.path.read_bytes() == before
 
 

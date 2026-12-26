@@ -371,10 +371,9 @@ def test_validate_pack_names_the_releases_that_refuse_the_pack(tmp_path, files, 
     if json_flag:
         assert json.loads(result.stdout) == valid.to_wire_dict()
     if refusal:
-        # What they do then depends on the setting that selects the pack, which the command does not know.
         assert (
-            f"warning: {refusal}. They enforce the built-in pack of the same name, or default, in its place, "
-            "or refuse the config if rule_pack_dir selects the pack." in result.stderr
+            f"warning: {refusal}: a downgrade to one stops, and a rollback to one can put the built-in pack "
+            "of the same name, or default, in its place." in result.stderr
         )
     else:
         assert "refuse" not in result.output
