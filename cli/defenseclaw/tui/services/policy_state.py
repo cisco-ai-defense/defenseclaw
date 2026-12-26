@@ -1546,16 +1546,14 @@ class PoliciesPanelModel:
         text = self.unsteered_text()
         return f"{text[0].upper()}{text[1:]}." if text else ""
 
-    def steering_switch(self, connector: str | None = None) -> SteeringScope | None:
-        """The scope's own steering switch, or the shown connector's."""
-        report = self.steering_report()
-        name = self.connector_of(self.selected_scope()) if connector is None else connector
-        rows = report.scopes if report is not None else ()
-        return next((row for row in rows if (row.connector, row.profile) == (name, "")), None)
-
-    def steering_is_on(self) -> bool:
-        switch = self.steering_switch()
-        return switch is not None and switch.on
+    def steering_is_on(self, entry: str = "") -> bool:
+        """Whether the scope's steering, or one entry of it, is on in the scope's own answer."""
+        report, name = self.steering_report(), self.connector_of(self.selected_scope())
+        if report is None:
+            return False
+        if entry:
+            return any(view.on for view in report.entries if view.id == entry)
+        return any(row.on for row in report.scopes if (row.connector, row.profile) == (name, ""))
 
     def steering_state(self, row: object) -> str:
         """``on``, ``off``, ``unsteered``, or ``unknown`` while only config.yaml says the scope's steering is on."""
@@ -1808,7 +1806,7 @@ class PoliciesPanelModel:
             if refusal := self.steering_refusal():
                 return PolicyPanelAction("hint", hint=refusal)
             return PolicyPanelAction(
-                "toggle_steering", connector=self.command_connector(row), enable=not _attr(row, "steering", False)
+                "toggle_steering", connector=self.command_connector(row), enable=self.steering_state(row) == "off"
             )
         return PolicyPanelAction("pick_block" if key == "b" else "pick_alert", connector=connector)
 
@@ -1833,9 +1831,9 @@ class PoliciesPanelModel:
     def _toggle_steering(self) -> PolicyPanelAction:
         if refusal := self.steering_refusal():
             return PolicyPanelAction("hint", hint=refusal)
-        connector = self.steering_connector()
-        switch = self.steering_switch(connector)
-        return PolicyPanelAction("toggle_steering", connector=connector, enable=switch is None or not switch.on)
+        return PolicyPanelAction(
+            "toggle_steering", connector=self.steering_connector(), enable=not self.steering_is_on()
+        )
 
     def _toggle_steering_entry(self) -> PolicyPanelAction:
         if refusal := self.steering_refusal():

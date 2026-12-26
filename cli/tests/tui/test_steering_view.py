@@ -177,9 +177,14 @@ def test_a_scope_the_gateway_does_not_steer_says_why_and_offers_no_change(scope,
     assert steering_line(model) == f"Steering: {why}"
 
 
-def test_every_refusal_fits_whole_beside_the_services_at_80_columns() -> None:
+def fits_beside_the_services(text: str) -> bool:
+    """Whether the status line has room for all of *text* at 80 columns."""
     services = [ServiceStatus(name, "running") for name in ("Gateway", "Watchdog", "Guardrail")]
     status = StatusModel(*services, applied_policy="gen 2 · 81c29ce2")
+    return Text.from_markup(render_status_with_hint(status, text, 78)).plain.startswith(text)
+
+
+def test_every_refusal_fits_whole_beside_the_services_at_80_columns() -> None:
     loading, failed = protection_model(), protection_model()
     for model in (loading, failed):
         model.select_view("steering")
@@ -198,7 +203,7 @@ def test_every_refusal_fits_whole_beside_the_services_at_80_columns() -> None:
     ):
         hint = model.handle_key("space").hint
         assert part in hint
-        assert Text.from_markup(render_status_with_hint(status, hint, 78)).plain.startswith(hint), hint
+        assert fits_beside_the_services(hint), hint
 
 
 def test_each_scope_is_read_once_and_a_failed_read_keeps_the_rows() -> None:
@@ -336,9 +341,11 @@ def test_posture_shows_what_the_gateway_applies_until_the_next_change() -> None:
     off = [{**scope, "on": False} for scope in WIRE["scopes"]]
     model.apply_steering_output("", 0, wire(scopes=off))
     assert [row[-1] for row in model.table(72)[1]] == ["○", "○", "○"]
+    assert model.handle_key("t").enable is True
     # After a change config.yaml is newer; which connectors are steered is still known.
     model.steering_current.clear()
     assert [row[-1] for row in model.table(72)[1]] == ["●", "●", "○"]
+    assert model.handle_key("t").enable is False
 
 
 def test_the_steering_mark_cuts_no_other_posture_value_at_80_columns() -> None:
@@ -567,15 +574,67 @@ async def test_a_second_t_or_a_key_from_before_the_dialog_changes_nothing(tmp_pa
         assert "Reading the steering..." in screen_text(app)
         await pilot.press("t")
         gate.set()
-        await until(pilot, lambda: "Turn steering on for codex?" in screen_text(app))
+        await until(pilot, lambda: "Turn steering off for codex?" in screen_text(app))
         app.post_message(early[0])
         app.query_one("#panel-table")._forward_event(early[1])  # typed at once with t, it goes to the panel
         await pilot.press("t", "s", "space")
-        assert "Turn steering on for codex?" in screen_text(app)
+        assert "Turn steering off for codex?" in screen_text(app)
         await pilot.press("escape")
         await until(pilot, lambda: "▸Posture" in screen_text(app))  # with no second dialog under it
         await app.workers.wait_for_complete()
         assert "▸Posture" in screen_text(app) and runs == []
+        await pilot.press("t")
+        await confirm(pilot)
+        await until(pilot, lambda: runs)
+    assert runs == [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))]
+
+
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_confirm_runs_nothing_once_the_config_changed_under_the_dialog(tmp_path, monkeypatch, changed) -> None:
+    app, _asked, runs = steering_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P", "down")  # the codex row
+        await until(pilot, lambda: "t steering" in screen_text(app))
+        await pilot.press("t")
+        await until(pilot, lambda: "Turn steering off for codex?" in screen_text(app))
+        reloaded = copy.deepcopy(app.config)
+        if changed:
+            reloaded.guardrail.connectors["codex"].rules = "another writer's"
+        app._apply_config_snapshot(reloaded, external=True, refresh_disk=False)
+        await confirm(pilot)
+        await app.workers.wait_for_complete()
+        said = app.status_text
+    assert runs == ([] if changed else [("defenseclaw", ("guardrail", "steer", "disable", "--connector", "codex"))])
+    if changed:
+        assert "the config changed" in said and fits_beside_the_services(said)
+
+
+async def test_t_on_posture_asks_for_the_other_state_than_the_one_shown(tmp_path, monkeypatch) -> None:
+    own = {EVERYWHERE: True, CODEX: True}
+
+    async def answer():
+        return 0, wire_for(asked[-1][-1] if "--connector" in asked[-1] else "", own).encode(), b""
+
+    # config.yaml, as the TUI loaded it, has steering off for every scope.
+    app, asked, runs = steering_app(tmp_path, monkeypatch, answer)
+    async with app.run_test(size=(160, 45)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P", "down")  # the codex row
+        await until(pilot, lambda: "Steering: on" in screen_text(app))
+        assert "Steering off" in str(app.query_one("#policies-steering").label)
+        await pilot.press("t")
+        await until(pilot, lambda: "Turn steering off for codex?" in screen_text(app))
+        await pilot.press("escape")
+        # Turned off elsewhere: only the answer read for the dialog says so.
+        app._policy_steering_changed()
+        await until(pilot, lambda: "" in app.policy_model.steering_current)
+        own[CODEX] = False
+        await pilot.press("t")
+        await until(pilot, lambda: app.status_text.startswith("Already off"))
+        assert fits_beside_the_services(app.status_text)
+        await until(pilot, lambda: "Steering: off" in screen_text(app))
+        assert "Steering on" in str(app.query_one("#policies-steering").label)
         await pilot.press("t")
         await confirm(pilot)
         await until(pilot, lambda: runs)
