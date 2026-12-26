@@ -241,8 +241,19 @@ func (rp *RulePack) SteeringIndex() *SteeringIndex {
 	return rp.steeringIndex.index
 }
 
+// Place is the place in the index of the entry that steers ruleID, the first
+// whose finding_pattern matches it, or the number of entries when none does.
+func (x *SteeringIndex) Place(ruleID string) int {
+	for place, matcher := range x.entries {
+		if matcher.pattern != nil && matcher.pattern.MatchString(ruleID) {
+			return place
+		}
+	}
+	return len(x.entries)
+}
+
 // Corrective returns the entries a block by ruleIDs carries: for each rule ID
-// in order, the first entry whose finding_pattern matches it, each entry once.
+// in order, the entry that steers it (Place), each entry once.
 func (x *SteeringIndex) Corrective(ruleIDs []string) []SteeringEntry {
 	if x == nil {
 		return nil
@@ -250,15 +261,9 @@ func (x *SteeringIndex) Corrective(ruleIDs []string) []SteeringEntry {
 	var out []SteeringEntry
 	used := make(map[int]bool)
 	for _, ruleID := range ruleIDs {
-		for position, matcher := range x.entries {
-			if matcher.pattern == nil || !matcher.pattern.MatchString(ruleID) {
-				continue
-			}
-			if !used[position] {
-				used[position] = true
-				out = append(out, matcher.entry)
-			}
-			break
+		if place := x.Place(ruleID); place < len(x.entries) && !used[place] {
+			used[place] = true
+			out = append(out, x.entries[place].entry)
 		}
 	}
 	return out
