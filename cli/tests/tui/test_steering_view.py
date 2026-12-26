@@ -40,7 +40,7 @@ from defenseclaw.tui.widgets.status_strip import (  # noqa: E402
     render_status_with_hint,
 )
 from fixtures import screen_text  # noqa: E402
-from test_policies_panel import policies_app, until  # noqa: E402
+from test_policies_panel import confirm, policies_app, until  # noqa: E402
 from test_protection_center import protection_model  # noqa: E402
 from tests.steering_report import (  # noqa: E402
     CLAUDE,
@@ -401,7 +401,8 @@ async def test_the_keys_run_the_exact_commands_and_the_highlight_follows_its_ent
             await until(pilot, lambda reads=reads: asked.count(read) == reads and "codex" in app.policy_model.steering_current)
             await pilot.pause()
             assert "Ask in the #infra channel" in screen_text(app)
-            await pilot.press(key, "enter")
+            await pilot.press(key)
+            await confirm(pilot)
         await until(pilot, lambda: asked.count(read) == 4)
     switch = ("STEER-SUDO", "--connector", "codex")
     assert runs == [
@@ -427,7 +428,8 @@ async def test_posture_at_80x24_offers_t_only_where_the_gateway_steers(tmp_path,
         await until(pilot, lambda: marks() == {"global": "●", "codex": "●", "claudecode": "○", "opencode": "-"})
         await pilot.press("down")
         assert "t steering" in screen_text(app)
-        await pilot.press("t", "enter")
+        await pilot.press("t")
+        await confirm(pilot)
         await until(pilot, lambda: runs)
         await pilot.press("down", "down")  # opencode
         assert "p pack" in screen_text(app) and "t steering" not in screen_text(app)
@@ -575,8 +577,7 @@ async def test_a_second_t_or_a_key_from_before_the_dialog_changes_nothing(tmp_pa
         await app.workers.wait_for_complete()
         assert "▸Posture" in screen_text(app) and runs == []
         await pilot.press("t")
-        await until(pilot, lambda: "Turn steering on for codex?" in screen_text(app))
-        await pilot.press("enter")
+        await confirm(pilot)
         await until(pilot, lambda: runs)
     assert runs == [("defenseclaw", ("guardrail", "steer", "enable", "--connector", "codex"))]
 
