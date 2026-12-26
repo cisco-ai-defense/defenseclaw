@@ -113,7 +113,8 @@ type SteeringConfig struct {
 }
 
 // SteeringFile is the steering component of a pack. Releases before 1.0.15
-// refuse a custom pack that holds it and load a built-in pack instead.
+// refuse a custom pack that holds it: a downgrade to one stops, and one that a
+// rollback starts loads a built-in pack instead.
 const SteeringFile = "steering.yaml"
 
 // decodeSteeringFile reads a custom pack's steering.yaml. A file that cannot

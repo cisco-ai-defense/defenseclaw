@@ -1366,13 +1366,13 @@ def _set_aside_newer_keys(version: str) -> None:
     )
 
 
-def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
+def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "", *, rollback: bool = False) -> str:
     """Why an older release refuses the custom pack in *pack_dir*, "" when none does.
 
-    DefenseClaw *target* refuses it, or without one every release before the
-    newest file it holds (NEWER_RULE_PACK_FILES), and enforces *fallback* in its place.
-    With no *fallback* (a v8 rule_pack_dir pack) *target* refuses the config that selects it;
-    without both, only the refusal of the pack is named.
+    That is DefenseClaw *target*, or without one every release before the newest file the pack
+    holds (NEWER_RULE_PACK_FILES). A downgrade stops at that release's ``migrate --check``. A
+    *rollback* skips that check: the release starts and enforces *fallback* in the pack's place, or
+    without one (a v8 rule_pack_dir pack) refuses the config that selects the pack.
     """
     held = [
         (name, since)
@@ -1381,14 +1381,18 @@ def rule_pack_refusal(pack_dir: str, fallback: str, target: str = "") -> str:
     ]
     if not held:
         return ""
-    files = " and ".join(name for name, _ in held)
-    if target and not fallback:
-        return f"DefenseClaw {target} refuses a custom rule pack holding {files} and the config that selects it"
-    if target:
-        return f"DefenseClaw {target} refuses a custom rule pack holding {files} and enforces {fallback} in its place"
-    before = ".".join(str(part) for part in max(since for _, since in held))
-    refusal = f"DefenseClaw releases before {before} refuse a custom rule pack holding {files}"
-    return f"{refusal} and enforce {fallback} in its place" if fallback else refusal
+    refuses = f"a custom rule pack holding {' and '.join(name for name, _ in held)}"
+    if not target:
+        before = ".".join(str(part) for part in max(since for _, since in held))
+        return (
+            f"DefenseClaw releases before {before} refuse {refuses}: a downgrade to one stops, "
+            f"and a rollback to one can put {fallback} in its place"
+        )
+    if not rollback:
+        return f"DefenseClaw {target} refuses {refuses}, so the downgrade will stop before it changes a program"
+    return f"DefenseClaw {target} refuses {refuses} and " + (
+        f"enforces {fallback} in its place" if fallback else "the config that selects it"
+    )
 
 
 def _same_path(one: str, other: str) -> bool:
@@ -1492,7 +1496,7 @@ def _warn_refused_rule_packs(target: str, previous: str = "") -> None:
         # A relative path is against the config file's folder and ~ is not expanded, as the gateway loads
         # a custom_packs path and the pin a rule_pack_dir migrates to (policy_catalog.custom_pack_dir).
         pack_dir = os.path.normpath(os.path.join(os.path.dirname(config), where))
-        refusal = rule_pack_refusal(restored(pack_dir), fallback, target)
+        refusal = rule_pack_refusal(restored(pack_dir), fallback, target, rollback=bool(previous))
         if refusal:
             print(f"  ! {label}: {refusal}.")
 

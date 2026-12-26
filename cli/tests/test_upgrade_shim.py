@@ -1270,7 +1270,30 @@ def test_downgrade_names_the_custom_packs_the_older_release_refuses(
 
     assert (
         "  ! Custom rule pack 'team': DefenseClaw 1.0.10 refuses a custom rule pack holding tiers.yaml and "
-        "steering.yaml and enforces the built-in 'default' pack in its place." in capsys.readouterr().out
+        "steering.yaml, so the downgrade will stop before it changes a program." in capsys.readouterr().out
+    )
+
+
+def test_rollback_names_the_rule_pack_dir_pack_the_restored_release_refuses(
+    home: Path, execs: list[list[str]], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved = home / "installer" / "install.sh"
+    saved.parent.mkdir()
+    saved.write_text("#!/bin/bash\n", encoding="utf-8")
+    _record(home, saved)
+    pack = tmp_path / "packs" / "team"
+    pack.mkdir(parents=True)
+    (pack / "steering.yaml").write_text("version: 1\n", encoding="utf-8")
+    (home / "previous" / "data").mkdir(parents=True)
+    (home / "previous" / "VERSION").write_text("1.0.14\n", encoding="utf-8")
+    document = {"config_version": 8, "guardrail": {"rule_pack_dir": str(pack)}}
+    (home / "previous" / "data" / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    assert upgrade_shim.run(["rollback", "--yes"]) == 0
+
+    assert (
+        "  ! Custom rule pack in guardrail.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
+        "holding steering.yaml and the config that selects it." in capsys.readouterr().out
     )
 
 
@@ -1373,7 +1396,7 @@ def test_downgrade_names_the_rule_pack_dir_packs_the_older_release_refuses(
         if rule_pack_at == scope
         else [
             f"  ! Custom rule pack in {'.'.join(scope)}.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
-            "holding steering.yaml and the config that selects it."
+            "holding steering.yaml, so the downgrade will stop before it changes a program."
         ]
     )
 
@@ -1408,7 +1431,7 @@ def test_downgrade_reads_a_rule_pack_dir_where_the_gateway_loads_it(
 
     warning = (
         "  ! Custom rule pack in guardrail.rule_pack_dir: DefenseClaw 1.0.14 refuses a custom rule pack "
-        "holding steering.yaml and the config that selects it."
+        "holding steering.yaml, so the downgrade will stop before it changes a program."
     )
     assert (warning in capsys.readouterr().out) is warns
 
