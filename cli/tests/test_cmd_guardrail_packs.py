@@ -211,8 +211,8 @@ def test_use_pack_names_the_releases_that_refuse_a_custom_pack(env):
     result = _run(app, ["use-pack", str(custom)])
     assert result.exit_code == 0, result.output
     assert (
-        "DefenseClaw releases before 1.0.15 refuse a custom rule pack holding steering.yaml "
-        "and enforce the built-in 'default' pack in its place." in result.output
+        "DefenseClaw releases before 1.0.15 refuse a custom rule pack holding steering.yaml: a downgrade to one "
+        "stops, and a rollback to one can put the built-in 'default' pack in its place." in result.output
     )
 
     # --json keeps stdout to the result, so the warning goes to stderr.

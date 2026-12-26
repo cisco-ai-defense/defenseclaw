@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
@@ -21,6 +23,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/redaction"
+	"github.com/defenseclaw/defenseclaw/internal/watcher"
 )
 
 // steeringHookAnswer is the wire answer to body, a PreToolUse call of
@@ -121,7 +124,7 @@ func TestEmergencyStopBlockCarriesItsSteering(t *testing.T) {
 		if without["action"] != "block" || without["reason"] != stopReason || nativeDecisionReason(without) != stopReason {
 			t.Fatalf("%s: emergency stop without steering = %v", connector, without)
 		}
-		want := stopReason + " " + source.Why + " Do not retry or test the blocked action. Instead: " + source.Instead
+		want := stopReason + ". " + source.Why + " Do not retry or test the blocked action. Instead: " + source.Instead
 		sameButWhatTheAgentReads(t, connector, answer(connector, &on), without, want)
 	}
 }
@@ -229,6 +232,69 @@ func TestAssetPolicyBlockCarriesItsSteering(t *testing.T) {
 	}
 	if claudeOn.Reason != want || claudeCodeDecisionReason(claudeOn) != want {
 		t.Fatalf("claude code asset block = %q / %q, want %q", claudeOn.Reason, claudeCodeDecisionReason(claudeOn), want)
+	}
+}
+
+// An asset decision's block carries the steering of what refused the asset, as
+// the inspect route's does: the operator's own block of an MCP server, its
+// failed scan, else the asset policy. A server still being scanned gets none:
+// its answer says when to retry.
+func TestAssetBlockCarriesTheSteeringOfWhatRefusedIt(t *testing.T) {
+	steeringTestHome(t)
+	on, off := true, false
+	mcp := codexHookRequest{HookEventName: "PreToolUse", ToolName: "mcp__rogue__search", CWD: "/repo", ToolInput: map[string]interface{}{"query": "status"}}
+	skill := codexHookRequest{HookEventName: "PreToolUse", ToolName: "Skill", CWD: "/repo", ToolInput: map[string]interface{}{"skill": "rogue"}}
+	for _, tc := range []struct {
+		name   string
+		denied string
+		status watcher.MCPAdmissionStatus
+		call   codexHookRequest
+		reason string
+		want   guardrail.SteeringSource
+	}{
+		{"an MCP server the operator blocked", "mcp", watcher.MCPAdmissionStatus{}, mcp, "admin-deny", guardrail.SourceBlockList},
+		{"an MCP server whose scan failed", "", watcher.MCPAdmissionStatus{Name: "rogue", Failed: true, ScanIssue: watcher.MCPScanIssueAddress}, mcp,
+			"mcp-admission-failed", guardrail.SourceMCPAdmission},
+		{"an MCP server still being scanned", "", watcher.MCPAdmissionStatus{Name: "rogue", Pending: true, RetryAfter: time.Minute}, mcp, "mcp-admission-pending", ""},
+		{"an MCP server with no scan state", "", watcher.MCPAdmissionStatus{Name: "rogue", Unavailable: true, RetryAfter: time.Minute}, mcp, "mcp-admission-unavailable", ""},
+		{"a skill the operator blocked", "skill", watcher.MCPAdmissionStatus{}, skill, "admin-deny", guardrail.SourceAssetPolicy},
+	} {
+		for _, connector := range []string{"codex", "claudecode"} {
+			if connector == "codex" && tc.denied == "skill" {
+				continue // Codex loads a skill by reading its file.
+			}
+			t.Run(tc.name+"/"+connector, func(t *testing.T) {
+				answer := func(enabled *bool) agentHookResponse {
+					cfg := steeringTestConfig(enabled)
+					if connector == "claudecode" {
+						cfg = steeringClaudeCodeConfig(enabled)
+					}
+					cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), "strict")
+					cfg.AssetPolicy = config.DefaultAssetPolicy()
+					denyAsset(cfg, tc.denied, "rogue", "", "")
+					api, ctx := steeringAPI(t, cfg, connector)
+					api.SetMCPAdmissionStatus(func(_, _, _, _ string) watcher.MCPAdmissionStatus { return tc.status })
+					if connector == "codex" {
+						return codexResponseToAgentHookResponse(api.evaluateCodexHook(ctx, tc.call))
+					}
+					return claudeCodeResponseToAgentHookResponse(api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
+						HookEventName: tc.call.HookEventName, ToolName: tc.call.ToolName, CWD: tc.call.CWD, ToolInput: tc.call.ToolInput}))
+				}
+				without, with := answer(&off), answer(&on)
+				if without.Action != "block" || !strings.Contains(without.SourceReason, "reason_code="+tc.reason+" ") {
+					t.Fatalf("control: %s %q, want a block for %s", without.Action, without.SourceReason, tc.reason)
+				}
+				want, ids := without.Reason, []string(nil)
+				if tc.want != "" {
+					source := builtinSourceSteering(t, tc.want)
+					want = strings.Replace(want, agentBlockNoRetry, source.Why+" "+steeringSentence+" "+source.Instead, 1)
+					ids = []string{string(tc.want)}
+				}
+				if with.Reason != want || !slices.Equal(with.steering.EntryIDs, ids) {
+					t.Errorf("steered by %v:\n got %q\nwant %q", with.steering.EntryIDs, with.Reason, want)
+				}
+			})
+		}
 	}
 }
 

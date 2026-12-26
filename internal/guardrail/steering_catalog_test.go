@@ -4,6 +4,7 @@
 package guardrail
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -609,5 +610,24 @@ func TestBuiltinSteeringLeavesTheBlockedStepUndone(t *testing.T) {
 				t.Errorf("%s does not say %q: %q", id, want, instead)
 			}
 		}
+	}
+}
+
+// Of two rules of one severity the agent reads the entry listed first, so the
+// entries that suggest no command or person come ahead of every softer one.
+func TestBuiltinSteeringListsTheStrictestAdviceFirst(t *testing.T) {
+	softer, strict := "", 0
+	for _, matcher := range builtinSteeringIndex(t).entries {
+		switch {
+		case !strings.Contains(matcher.entry.Instead, "suggest no command or person"):
+			softer = cmp.Or(softer, matcher.entry.ID)
+		case softer != "":
+			t.Errorf("%s is listed after %s, whose advice is softer", matcher.entry.ID, softer)
+		default:
+			strict++
+		}
+	}
+	if strict == 0 || softer == "" {
+		t.Fatalf("%d of the strictest entries come first, then %q, so the test proves nothing", strict, softer)
 	}
 }
