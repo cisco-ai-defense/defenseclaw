@@ -223,7 +223,9 @@ A very wide terminal shows `on`, `on?`, `off` or `-` under `Steering` instead, a
 
 On **Opt-in packs**, `s` changes the scope and `Space` (or `Enter`) turns the pack on or off with `defenseclaw guardrail protection enable|disable NAME [--connector NAME]`. This adds the pack's name to the scope's `guardrail.rules.protections`; a global change applies to every connector.
 
-On **Steering**, `Space` turns the highlighted entry on or off with `defenseclaw guardrail steer enable|disable ID [--connector NAME]`. `t` switches steering for the whole scope, and `s` changes the scope. `Enter` confirms either change. The details (`i` or `Enter`) show the exact text a blocked agent gets, the entry's line in the session note if it has one, and the command that rewords it. They also name the narrower scopes that differ. To edit a text or a profile's steering, use [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries).
+On **Steering**, `Space` turns the highlighted entry on or off with `defenseclaw guardrail steer enable|disable ID [--connector NAME]`. `t` switches steering for the whole scope, and `s` changes the scope. `Enter` confirms either change.
+
+The details (`i` or `Enter`) show the exact text a blocked agent gets, the entry's line in the session note if it has one, and the command that rewords it. They also name the narrower scopes that differ. To edit a text or a profile's steering, use [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries).
 
 ![DefenseClaw TUI Policies panel on the Steering view: the scope line, the session note and the table of entries with what the agent is told to do instead and each state, and the details with the exact text of the highlighted entry](/images/tui/policies-steering.png)
 

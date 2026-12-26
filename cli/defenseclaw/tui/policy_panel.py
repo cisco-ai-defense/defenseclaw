@@ -584,7 +584,7 @@ class PolicyPanelMixin:
         if entry is not None:
             self._set_button_label("#policies-toggle", "Turn off" if entry.on else "Turn on")
         if visible["policies-steering"]:
-            on = model.steering_is_on() if view == "steering" else getattr(scope, "steering", False)
+            on = model.steering_is_on() if view == "steering" else model.steering_state(scope) != "off"
             self._set_button_label("#policies-steering", f"Steering {'off' if on else 'on'}")
 
     def _set_button_label(self, selector: str, label: str) -> None:
@@ -857,11 +857,20 @@ class PolicyPanelMixin:
             self._set_status("Can't read the steering; see above.")  # type: ignore[attr-defined]
             self._render_chrome()  # type: ignore[attr-defined]
             return
+        if model.steering_is_on(entry) is enable:  # The view was older than the scope's own answer.
+            self._set_status(f"Already {'on' if enable else 'off'}; refreshing the view.")  # type: ignore[attr-defined]
+            self._policy_steering_changed()
+            return
+        config = getattr(self, "config", None)
         confirmed = await self.push_screen_wait(  # type: ignore[attr-defined]
             PolicyConsequenceScreen(steering_change_modal(model, connector, entry, enable))
         )
         if confirmed is None:
             self._set_status("Steering unchanged.")  # type: ignore[attr-defined]
+            return
+        # By value: a config.yaml written again with the same settings is loaded again too.
+        if getattr(self, "config", None) != config:
+            self._set_status("Not run: the config changed; try again.")  # type: ignore[attr-defined]
             return
         await self._run_policy_intent(steering_intent(enable=enable, entry=entry, connector=connector))
 
