@@ -121,7 +121,7 @@ from defenseclaw.tui.panels.setup import (
 )
 from defenseclaw.tui.panels.skills import SkillsPanelModel
 from defenseclaw.tui.panels.tools import ToolsPanelModel
-from defenseclaw.tui.policy_panel import PolicyPanelMixin
+from defenseclaw.tui.policy_panel import PolicyConsequenceScreen, PolicyPanelMixin
 from defenseclaw.tui.registry import CmdEntry, build_registry
 from defenseclaw.tui.routing_panel import RoutingPanelMixin
 from defenseclaw.tui.sandbox_panel import SandboxPanelMixin
@@ -2538,6 +2538,8 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             if isinstance(top, FieldEditorScreen) and event.is_printable and event.character:
                 top.type_text(event.character)
                 event.stop()
+            elif isinstance(top, PolicyConsequenceScreen):
+                top.on_key(event)  # an Enter of that burst must not confirm
             return
 
         command = self.query_one("#command-input", Input)

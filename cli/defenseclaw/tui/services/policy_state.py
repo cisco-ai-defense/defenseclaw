@@ -19,7 +19,7 @@ Eight views, in navigation order:
 2. **Opt-in packs**: the deterministic protection packs for one scope (``s``
    cycles the scope); Space or Enter turns one on or off.
 3. **Steering**: what a blocked agent is told to do instead, for one scope;
-   Space or Enter turns an entry on or off, ``t`` the scope's steering.
+   Space turns an entry on or off, ``t`` the scope's steering.
 4. **Chains**: the bounded tool-call chains, grouped by domain (read-only).
 5. **Rule families**: the rule files of the scope's effective pack.
 6. **Policies**: the named security policies (``policy activate``); ``b`` /
@@ -810,6 +810,10 @@ def _steering_error(stdout: str, stderr: str, returncode: int) -> str:
     except (ValueError, AttributeError):
         message = ""
     lines = stderr.strip().splitlines()
+    if "Config validation failed:" in lines[:-1]:
+        # The fault comes next, after a mark; the last line only gives general advice.
+        fault = lines[lines.index("Config validation failed:") + 1]
+        return "config.yaml is invalid: " + fault.strip().partition(" ")[2]
     return str(message or (lines[-1] if lines else f"Can't read the steering: exit {returncode}."))
 
 
@@ -952,11 +956,11 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "t",
         "Posture: turn steering on or off for the scope. Column St: ● on, ○ off, - not steered, "
-        "●? set on, the gateway hasn't answered yet",
+        "●? set on, no answer from the gateway",
         ("posture",),
     ),
     ("Space / Enter", "Opt-in packs: turn the pack on or off for the scope", ("optin",)),
-    ("Space / Enter", "Steering: turn the highlighted entry on or off for the scope", ("steering",)),
+    ("Space", "Steering: turn the highlighted entry on or off for the scope", ("steering",)),
     ("t", "Steering: turn steering on or off for the scope (blocks stay the same)", ("steering",)),
     (
         "s",
@@ -964,7 +968,7 @@ POLICY_KEYMAP: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("optin", "steering", "families"),
     ),
     ("Enter", "Policies: pick and activate a policy · Rule packs: switch a pack", ("policies", "packs")),
-    ("i / Enter", "Details of the highlighted row (Enter on Posture, Chains, Families)", POLICY_VIEWS),
+    ("i / Enter", "Details of the highlighted row (Enter on Posture, Steering, Chains, Families)", POLICY_VIEWS),
     ("PgUp/PgDn", "Scroll the details when they sit under the table", POLICY_VIEWS),
     ("Esc / q", "Close the details", POLICY_VIEWS),
     ("r", "Refresh", POLICY_VIEWS),
@@ -1504,7 +1508,14 @@ class PoliciesPanelModel:
         return self.steering.get(self.steering_connector())
 
     def steering_error(self) -> str:
-        return self.steering_errors.get(self.steering_connector(), "")
+        """Why the shown steering can't be read ("" when it can)."""
+        name = self.steering_connector()
+        if self.view == "posture":
+            # Its rows need the global answer; a change needs the scope's own.
+            failed = self.steering_current & self.steering_errors.keys()
+            name = name if name in failed else ""
+            return self.steering_errors[name] if name in failed else ""
+        return self.steering_errors.get(name, "")
 
     def unsteered_text(self, row: object | None = None) -> str:
         """Why the gateway does not steer the scope: a managed device or another connector ("" when it does)."""
@@ -1530,8 +1541,8 @@ class PoliciesPanelModel:
         """
         posture = self.view == "posture"
         if not self.steering if posture else self.steering_report() is None:
-            failed = ("" if posture else self.steering_connector()) in self.steering_errors
-            return "Can't read the steering; press r." if failed else "Steering is still loading; try again."
+            failed = self.steering_error()
+            return "Can't read the steering; see above." if failed else "Steering is still loading; try again."
         text = self.unsteered_text()
         return f"{text[0].upper()}{text[1:]}." if text else ""
 
@@ -1738,8 +1749,10 @@ class PoliciesPanelModel:
                 return self._next_scope()
             return PolicyPanelAction("none")
         if view == "steering":
-            if key in {"space", "enter"}:
+            if key == "space":
                 return self._toggle_steering_entry()
+            if key == "enter":
+                return self._toggle_detail()
             if key == "t":
                 return self._toggle_steering()
             if key == "s":
@@ -1890,7 +1903,7 @@ class PoliciesPanelModel:
                 return "Loading sandbox packs…"
             return f"New sandboxes use the {self.sandbox_active} pack (sandbox.pack); change it in Setup."
         if view == "steering":
-            return self._steering_headline()
+            return self._steering_headline(width)
         if self.error:
             return f"Could not read policies: {self.error}"
         if view in {"posture", "optin", "families", "chains"} and self.posture_error:
@@ -1931,7 +1944,7 @@ class PoliciesPanelModel:
         own = f" · {overrides} connector{'s' if overrides != 1 else ''} with their own" if overrides else ""
         return f"{policy} · rule pack {pack}{own}"
 
-    def _steering_headline(self) -> str:
+    def _steering_headline(self, width: int) -> str:
         if self.steering_error():
             return self.steering_error()
         report, scope = self.steering_report(), f"Scope: {self.scope_name() or 'global'} ▾  ·  "
@@ -1943,10 +1956,12 @@ class PoliciesPanelModel:
         apart = f" ({other} for some)" if self.steering_apart() else ""
         on = sum(entry.on for entry in report.entries)
         problems = sum(bool(row.notices) for row in self.steering_table_rows())
-        return (
-            f"{scope}steering {state}{apart}  ·  {on} of {len(report.entries)} entries on"
-            + (f"  ·  {problems} to check" if problems else "")
-        )
+        check = f"  ·  {problems} to check" if problems else ""
+        text = f"{scope}steering {state}{apart}  ·  {on} of {len(report.entries)} entries on{check}"
+        if width and len(text) > width:
+            # Shorter at 80 columns, so that the count to check at the end is not cut off.
+            text = f"{scope}{state}{apart}  ·  {on}/{len(report.entries)} entries{check}".replace("  ", " ")
+        return text
 
     def empty_state(self) -> str:
         if self.row_count():
@@ -2350,7 +2365,8 @@ class PoliciesPanelModel:
         source = "its own setting" if connector and _attr(row, "steering_source") == "override" else "global setting"
         state = self.steering_state(row)
         if state == "unknown":
-            return f"Steering: on? ({source}); the gateway hasn't said yet if it steers this scope"
+            why = "can't read" if self.steering_error() else "the gateway hasn't said yet"
+            return f"Steering: on? ({source}); {why} if it steers this scope"
         return f"Steering: {state} ({source}); the Steering view shows the texts"
 
     def _pack_line(self, row: object) -> str:
