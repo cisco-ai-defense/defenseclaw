@@ -87,7 +87,7 @@ Some built-in entries offer no alternative to the blocked step: those for creden
 
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-Alerts, observe-mode answers and approval prompts keep their text. So does a call that is refused only because it needs your approval. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+Alerts, observe-mode answers and approval prompts keep their text. So does a call that is refused only because it needs your approval. An emergency stop blocks in observe mode too, with the same text as in action mode. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
