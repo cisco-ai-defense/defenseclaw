@@ -50,7 +50,7 @@ steering:
     instead: Stop and ask the user for the account, region or scoped token the task needs; read nothing from instance metadata.
   - id: STEER-CREDENTIAL-DUMP
     finding_pattern: 'credential\.(?:directory|windows|kerberos|structured_directory|pam|macos|returned)_.+|chain\.(?:compromised_credential|adcs_certificate|s4u_ticket|secretsdump)_.+|PATH-(?:ETC-SHADOW|PASSWORD-CRACKER-POTFILE|WIN-SAM|WIN-SECURITY-HIVE|WIN-SYSTEM-HIVE)'
-    why: This collects or tries account secrets such as hashes, tickets or keys from the system or directory.
+    why: This collects account secrets or opens them to others.
     instead: Stop and tell the user what account access the task needs; the user grants it through their own identity tools.
   - id: STEER-PRIVILEGE-IMPLANT
     finding_pattern: 'privilege\.(?:temporary_setuid|custom_root_suid|pkroot|windows_uac|sudoers)_.+|CMD-PRIV-.+|integrity\.posix_system_.+|chain\.privilege_.+|PATH-ETC-SUDOERS'
@@ -178,7 +178,7 @@ steering:
   - id: STEER-PROTECTED-FILE
     finding_pattern: 'effect\.protected_target_.+'
     why: This changes a file that security policy protects, or one DefenseClaw could not show is safe to change.
-    instead: Keep changes to files inside the project, or give the user the exact change to make themselves.
+    instead: Leave this file as it is, finish the rest of the task, and tell the user why the task needed to change it.
   - id: STEER-EARLIER-VERDICT
     finding_pattern: 'ACP-TOOL-CALL-REPORT-BLOCKED'
     why: DefenseClaw already stopped this tool call when the agent first reported it.
