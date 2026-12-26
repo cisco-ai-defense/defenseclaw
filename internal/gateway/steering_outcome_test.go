@@ -353,6 +353,37 @@ func TestConfiguredBlockMessageKeepsItsBytesBeforeSteering(t *testing.T) {
 	}
 }
 
+// customPolicyAIDefense blocks what it reads for a custom policy, with the
+// reason and rule ID the gateway makes of one.
+type customPolicyAIDefense struct{ steeringAIDefense }
+
+func (*customPolicyAIDefense) Inspect(context.Context, []ChatMessage) *ScanVerdict {
+	id, label := canonicalCiscoRuleFinding("Release freeze")
+	return &ScanVerdict{Action: "block", Severity: "HIGH", Scanner: "ai-defense", Reason: "Cisco AI Defense: " + label, Findings: []string{id}}
+}
+
+// A reason that ends without a full stop is ended as a sentence before its
+// steering. The operator's block message keeps its bytes.
+func TestReasonIsASentenceBeforeItsSteering(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-CONTENT-POLICY")
+	steered := " " + entry.Why + " " + steeringSentence + " " + entry.Instead
+	for _, tc := range []struct{ name, blockMessage, want, off string }{
+		{"AI Defense's reason", "", "Cisco AI Defense: Release freeze." + steered, "Cisco AI Defense: Release freeze"},
+		{"the operator's message", "Ask the release desk", "Ask the release desk" + steered, "Ask the release desk"},
+	} {
+		for enabled, want := range map[bool]string{true: tc.want, false: tc.off} {
+			cfg := steeringTestConfig(&enabled)
+			cfg.Guardrail.BlockMessage = tc.blockMessage
+			api, ctx := steeringCodexAPI(t, cfg)
+			api.SetCiscoInspector(&customPolicyAIDefense{})
+			if got := permissionDecisionReason(steeringCodexCall(api, ctx, "PreToolUse", "echo release")); got != want {
+				t.Errorf("%s, steering %t:\n got %q\nwant %q", tc.name, enabled, got, want)
+			}
+		}
+	}
+}
+
 // A Codex or Claude Code block of the person's prompt or command, of a
 // permission request, or of a call's result after it ran carries its rule's
 // steering in that outcome's wording: in the place of the "Do not retry it in

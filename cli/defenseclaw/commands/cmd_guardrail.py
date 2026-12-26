@@ -3746,13 +3746,9 @@ def validate_pack_cmd(path: str, json_out: bool) -> None:
         raise SystemExit(1)
     from defenseclaw.upgrade_shim import rule_pack_refusal
 
-    refusal = rule_pack_refusal(os.path.expanduser(path), "")
+    refusal = rule_pack_refusal(os.path.expanduser(path), "the built-in pack of the same name, or default,")
     if refusal:
-        click.echo(
-            f"warning: {refusal}. They enforce the built-in pack of the same name, or default, in its place, "
-            "or refuse the config if rule_pack_dir selects the pack.",
-            err=True,
-        )
+        click.echo(f"warning: {refusal}.", err=True)
 
 
 @guardrail.command("list-packs")

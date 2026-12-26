@@ -11,6 +11,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -87,9 +88,9 @@ type steeringResult struct {
 	// EntryIDs are the entry IDs, or the source, the sentence came from.
 	EntryIDs []string
 	outcome  steeringOutcome
-	// rules are the rule IDs whose entries the sentence was worded from, nil
-	// for a source's steering.
-	rules []string
+	// findings are what the sentence was worded from, nil for a source's
+	// steering.
+	findings []RuleFinding
 	// instead is the approved path of the first entry the sentence carries.
 	instead string
 	// noteSession is the session (sessionStartGateKey) whose session note
@@ -250,31 +251,31 @@ func (a *APIServer) steeringFor(ctx context.Context, connector string, outcome s
 	if source, ok := steeringSourceOf(verdict); ok {
 		return a.sourceSteeringFor(ctx, connector, outcome, source, policy)
 	}
-	return ruleSteeringFor(ctx, index, outcome, steeringRuleIDs(verdict))
+	return ruleSteeringFor(ctx, index, outcome, verdict.DetailedFindings)
 }
 
-// ruleSteeringFor is the steering of an answer that rules decided, most
-// severe first.
-func ruleSteeringFor(ctx context.Context, index *guardrail.SteeringIndex, outcome steeringOutcome, rules []string) steeringResult {
+// ruleSteeringFor is the steering of an answer that the rules of findings
+// decided.
+func ruleSteeringFor(ctx context.Context, index *guardrail.SteeringIndex, outcome steeringOutcome, findings []RuleFinding) steeringResult {
 	if isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
 		return steeringResult{}
 	}
-	result := steeringWordingFor(outcome, index.Corrective(rules), true)
+	result := steeringWordingFor(outcome, index.Corrective(steeringRuleIDs(index, findings)), true)
 	if result.Sentence != "" {
-		result.rules = rules
+		result.findings = findings
 	}
 	return result
 }
 
 // foldedHookSteering is the steering of next, an answer a fold rebuilt
 // from had's answer and the added findings: a block keeps a source's
-// steering as it was, and otherwise is worded from the rules it had and the
-// added rules that enforce.
+// steering as it was, and otherwise is worded from the findings it had and
+// the added ones.
 func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest, had steeringResult, added []RuleFinding, next agentHookResponse) steeringResult {
 	if next.Action != "block" || next.RawAction != "block" {
 		return steeringResult{}
 	}
-	if had.Sentence != "" && had.rules == nil {
+	if had.Sentence != "" && had.findings == nil {
 		return had
 	}
 	index := a.steeringIndexFor(ctx, req.ConnectorName, sinkPolicyFor(ctx, next.RedactionEnabled))
@@ -282,8 +283,7 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 		return steeringResult{}
 	}
 	outcome := a.hookBlockSteeringOutcome(ctx, req.ConnectorName, req.HookEventName)
-	rules := slices.Concat(had.rules, steeringRuleIDs(&ToolInspectVerdict{DetailedFindings: added}))
-	return ruleSteeringFor(ctx, index, outcome, rules)
+	return ruleSteeringFor(ctx, index, outcome, slices.Concat(had.findings, added))
 }
 
 // withHookSteering is resp with steering in its reason and its hook output
@@ -305,18 +305,18 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 
 // evaluatedHookSteering is the steering of an evaluator's answer on
 // connector's call: an asset decision that rewrote the verdict's reason
-// (fromAsset) made the block its own, which the asset policy steers; a
-// block the verdict made before the asset decisions (ruleRawAction) is
-// steered by what decided it.
-func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction string, fromAsset bool, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
+// (reason, not ruleReason) made the block its own, which that reason's source
+// steers (assetSteeringSource); a block the verdict made before the asset
+// decisions (ruleRawAction) is steered by what decided it.
+func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, reason, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
 	if action != "block" {
 		return steeringResult{}
 	}
 	outcome := a.hookBlockSteeringOutcome(ctx, connector, event)
 	switch {
-	case fromAsset && rawAction == "block":
-		return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceAssetPolicy, policy)
-	case !fromAsset && ruleRawAction == "block":
+	case reason != ruleReason && rawAction == "block":
+		return a.sourceSteeringFor(ctx, connector, outcome, assetSteeringSource(reason), policy)
+	case reason == ruleReason && ruleRawAction == "block":
 		return a.steeringFor(ctx, connector, outcome, verdict, policy)
 	}
 	return steeringResult{}
@@ -424,6 +424,23 @@ func mcpBlockSteeringSource(reason string) guardrail.SteeringSource {
 		return guardrail.SourceMCPAdmission
 	}
 	return guardrail.SourceBlockList
+}
+
+// assetSteeringSource is the source of an asset decision's block, told apart
+// by the first fields of its reason (assetPolicyResponseReason): an MCP
+// server the operator blocked, one whose scan failed, one not scanned yet
+// (its answer says when to retry), or the rest of the asset policy.
+func assetSteeringSource(reason string) guardrail.SteeringSource {
+	is := func(fields string) bool { return strings.HasPrefix(reason, "ASSET-POLICY reason_code="+fields+" ") }
+	switch {
+	case is("admin-deny source=admin-deny asset_type=mcp"):
+		return guardrail.SourceBlockList
+	case is("mcp-admission-failed"):
+		return guardrail.SourceMCPAdmission
+	case is("mcp-admission-pending"), is("mcp-admission-unavailable"):
+		return ""
+	}
+	return guardrail.SourceAssetPolicy
 }
 
 // steeringDeployment reports a deployment whose answers may carry steering:
@@ -556,27 +573,23 @@ func steeringIndexOf(pack *guardrail.RulePack) *guardrail.SteeringIndex {
 	return index
 }
 
-// steeringRuleIDs are the rules whose findings decided the verdict, most
-// severe first: those that may enforce. A scan lane's finding (the judge,
-// judge triage, Cisco AI Defense, the task-scope floor) names its rule before
-// a ":".
-func steeringRuleIDs(verdict *ToolInspectVerdict) []string {
-	var deciding []RuleFinding
-	for _, finding := range verdict.DetailedFindings {
-		if finding.RuleID != "" && finding.contributesToEnforcement() {
-			deciding = append(deciding, finding)
+// steeringRuleIDs are the rules of findings that may enforce, most severe
+// first. Rules of one severity follow the order of the entries that steer
+// them, whatever order they were found in: defaults/steering.yaml lists the
+// strictest advice first, and an operator's own entries go ahead of a pack's.
+// A scan lane's finding (the judge, judge triage, Cisco AI Defense, the
+// task-scope floor) names its rule before a ":".
+func steeringRuleIDs(index *guardrail.SteeringIndex, findings []RuleFinding) []string {
+	severity, place := map[string]int{}, map[string]int{}
+	for _, finding := range findings {
+		if id := steeringRuleID(finding.RuleID); id != "" && finding.contributesToEnforcement() {
+			severity[id] = max(severity[id], guardrailSeverityRank(finding.Severity))
+			place[id] = index.Place(id)
 		}
 	}
-	slices.SortStableFunc(deciding, func(x, y RuleFinding) int {
-		return guardrailSeverityRank(y.Severity) - guardrailSeverityRank(x.Severity)
+	return slices.SortedFunc(maps.Keys(severity), func(x, y string) int {
+		return cmp.Or(severity[y]-severity[x], place[x]-place[y], strings.Compare(x, y))
 	})
-	var ids []string
-	for _, finding := range deciding {
-		if id := steeringRuleID(finding.RuleID); !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }
 
 // steeringRuleID is the rule ID of a finding, without the detail a scan lane
@@ -631,10 +644,11 @@ func steeringClause(text string) string {
 // applySteeringSentence is where an answer takes its steering, after its
 // text is shaped for the reader: the sentence takes the place of
 // DefenseClaw's agentBlockNoRetry, which it would contradict, and follows a
-// text without one. A sandbox verdict keeps both. blockMessage is the
-// operator's configured block message ("" when none): it keeps its bytes
-// even where it repeats agentBlockNoRetry, so only DefenseClaw's text before
-// it takes the sentence in place.
+// text without one, which is first ended as a sentence. A sandbox verdict
+// keeps both. blockMessage is the operator's configured block message (""
+// when none): it keeps its bytes even where it repeats agentBlockNoRetry or
+// has no full stop, so only DefenseClaw's text before it takes the sentence
+// in place.
 func applySteeringSentence(display, blockMessage string, steering steeringResult) string {
 	if steering.Sentence == "" {
 		return display
@@ -647,6 +661,9 @@ func applySteeringSentence(display, blockMessage string, steering steeringResult
 		if before, after, ok := strings.Cut(own, agentBlockNoRetry); ok {
 			return before + steering.Sentence + after + display[len(own):]
 		}
+	}
+	if own == display {
+		display = steeringClause(display)
 	}
 	return strings.TrimSpace(display + " " + steering.Sentence)
 }

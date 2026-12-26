@@ -192,6 +192,12 @@ guardrail:
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
 
+A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
+
+If you set your own `guardrail.block_message`, steering follows it and your text stays as written. End it with a full stop so the two read apart.
+
+To see which entries steered a block, read `steering_ids` in its audit record: `defenseclaw audit export --since 1h | grep steering_ids`. A block that no rule decided names its [source](#steering-in-a-custom-pack) there.
+
 ### Session note
 
 A new Codex or Claude Code session is told about three steps in advance. The aim is that the agent skips a step that would be blocked, does the rest, and tells you what stays undone and why. Sessions of other agents get no note.
@@ -216,6 +222,8 @@ An agent told in advance may skip a step and pass it on to you, so keep each lin
 
 A session that already started keeps the note it got. The session note is at most 1600 bytes. Lines go in, in order, while they fit, yours ahead of the built-in ones. A line that does not fit is left out of the note and reported as `steering_invalid`; an entry with a `finding_pattern` still steers blocks.
 
+A session that you resume can get its note again: after a gateway restart, or 24 hours after the last one.
+
 ### Entries the gateway leaves out
 
 An entry that breaks one of these is left out; the rest of the pack's steering still applies, and the pack loads:
@@ -225,7 +233,9 @@ An entry that breaks one of these is left out; the rest of the pack's steering s
 - No two entries with `instead` in a scope have the same `id`; the first one stays. An entry with `instead` and one without it may share an `id`, and the last one wins.
 - An entry without `instead` has the `id` of an entry to turn off.
 
-The gateway names each left-out entry once on its standard error, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. An entry without a usable `id` is named by its place in the list you wrote it in, counted from 0, so `entry 1` is the second. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`.
+The gateway names each left-out entry on its standard error, once for each pack scope that has it, for example `[guardrail] WARNING: steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression`, and in `/health` under `guardrail.details.steering_invalid`, by pack scope. Both cover only scopes with steering on.
+
+An entry with a malformed `id` is named by its place in the list you wrote it in, counted from 0, so `entry 1` is the second. `defenseclaw guardrail validate-pack` warns the same way about a custom pack's `steering.yaml`. In `config.yaml`, an entry with no `id` or with an unknown key makes the whole config invalid instead.
 
 ## Steering in a custom pack
 
@@ -247,13 +257,13 @@ source_steering:
 
 - `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
 - A `steering.yaml` over 1 MiB, or one the gateway cannot open, fails the whole pack, as any other file of the pack does ([Add your own pack](/docs/guardrail/rules#add-your-own-pack)).
-- `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`.
+- `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`, with the same limit of 16 to 200 bytes.
 - `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
 
 | `source` | The block |
 | --- | --- |
 | `block_list` | A tool or MCP server your policy does not allow for the agent |
-| `mcp_admission` | An MCP server whose security scan failed or found problems |
+| `mcp_admission` | An MCP server whose security scan failed or found problems. One still being scanned gets no steering: its answer says when to try again. |
 | `asset_policy` | An MCP server, skill or plugin the asset policy has not approved |
 | `emergency_stop` | An [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode. From `halt` on, a stop that ends the agent's turn carries no steering. |
 | `oversize` | A call too large to inspect in full |
@@ -267,12 +277,12 @@ Every steered agent uses the native hook on Windows. On macOS and Linux, only Cl
 DefenseClaw also leaves the text out when it cannot read which event it got. A Copilot CLI or Antigravity payload does not name its event, so a malformed one never gets the text. A tool call whose input it cannot read before the call runs gets its own message, which says to update DefenseClaw and the agent.
 
 <Callout type="warn" title="Older releases refuse the pack">
-Releases before 1.0.15 refuse a custom pack that holds `steering.yaml`. What they do next depends on the setting that selects the pack:
+Releases before 1.0.15 refuse a custom pack that holds `steering.yaml`:
 
-- `guardrail.custom_packs`: they enforce the built-in pack of the same name, or `default`, in its place.
-- The older `rule_pack_dir`: they refuse the config.
+- **A downgrade stops** before it changes a program. It has already set the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)), so steering stays off until you run `defenseclaw migrate`.
+- **A rollback goes ahead.** The older release enforces the built-in pack of the same name, or `default`, in place of a `guardrail.custom_packs` pack. It refuses a config that selects the pack with the older `rule_pack_dir`.
 
-`validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`) before you move. A downgrade sets the steering keys in `config.yaml` aside ([Upgrade](/docs/get-started/upgrade)).
+`validate-pack` and `use-pack` warn about it, and a downgrade or rollback names each such pack before the installer runs. To keep the pack, first remove `steering.yaml` and re-pin it (`defenseclaw guardrail use-pack NAME --repin`).
 </Callout>
 
 ## See also

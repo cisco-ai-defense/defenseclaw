@@ -4256,7 +4256,7 @@ func (a *APIServer) evaluateAgentHook(ctx context.Context, req agentHookRequest)
 		resp.SourceReason = reason
 	}
 	resp = withHookSteering(profile, req, resp, a.evaluatedHookSteering(ctx, req.ConnectorName, req.HookEventName, action, rawAction,
-		rawActionBeforeAssets, reason != verdict.Reason, verdict, sinkPolicy))
+		rawActionBeforeAssets, reason, verdict.Reason, verdict, sinkPolicy))
 	// Stamp the unified-pipeline correlation keys so the HTTP
 	// response, the audit envelope (HookAuditEnvelope.EvaluationID
 	// / RuleIDs), and the scan_finding events all join on the same

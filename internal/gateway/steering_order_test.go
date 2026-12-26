@@ -12,11 +12,14 @@ package gateway
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
+	"github.com/defenseclaw/defenseclaw/internal/redaction"
 )
 
 // When several rules block one call, the agent reads the worst rule's advice
@@ -55,5 +58,61 @@ func TestSeveralRulesOnOneBlockAdviseTheWorstFirst(t *testing.T) {
 		if !strings.HasSuffix(capped, " "+longest(worst)) || strings.Contains(capped, "Write the image") {
 			t.Errorf("%s: want only the worst rule's advice, whole:\n%s", connector, capped)
 		}
+	}
+}
+
+// Rules of one severity give the advice of the entry listed first, which is
+// the stricter of two built-in ones, whatever order the rules were found in or
+// joined the block. An operator's own entry goes ahead of the built-in ones,
+// and a worse rule ahead of a stricter text.
+func TestRulesOfOneSeverityGiveTheStricterAdvice(t *testing.T) {
+	steeringTestHome(t)
+	const account, passwd = "privilege.posix_non_root_uid_zero_account_write", "PATH-ETC-PASSWD"
+	const own = "Send the account request to the platform team's queue, name the host, the account and the reason, and leave every system file on this machine as it is until the platform team has answered it."
+	operator := config.GuardrailSteeringEntry{ID: "OPS-ACCOUNTS", FindingPattern: passwd, Why: "The platform team owns the accounts on this machine.", Instead: own}
+	critical := func(rule string) RuleFinding { return RuleFinding{RuleID: rule, Severity: "CRITICAL"} }
+	high := func(rule string) RuleFinding { return RuleFinding{RuleID: rule, Severity: "HIGH"} }
+	on := true
+	req := agentHookRequest{ConnectorName: "claudecode", HookEventName: "PreToolUse"}
+	for _, tc := range []struct {
+		name    string
+		found   []RuleFinding
+		entries []config.GuardrailSteeringEntry
+		want    string
+	}{
+		{"one severity", []RuleFinding{critical(passwd), critical(account)}, nil, "STEER-PERSISTENCE"},
+		{"the softer rule is worse", []RuleFinding{high(account), critical(passwd)}, nil, "STEER-SYSTEM-CONFIG"},
+		{"the operator's entry", []RuleFinding{critical(account), critical(passwd)}, []config.GuardrailSteeringEntry{operator}, "OPS-ACCOUNTS"},
+	} {
+		cfg := steeringClaudeCodeConfig(&on)
+		cfg.Guardrail.Rules.Steering = tc.entries
+		api, ctx := steeringAPI(t, cfg, "claudecode")
+		steer := func(findings ...RuleFinding) steeringResult {
+			return api.steeringFor(ctx, "claudecode", steerBlock, &ToolInspectVerdict{Action: "block", DetailedFindings: findings}, redaction.SinkPolicyDefault)
+		}
+		first, second := tc.found[0], tc.found[1]
+		for order, got := range map[string]steeringResult{
+			"found in this order":      steer(first, second),
+			"found in the other order": steer(second, first),
+			"the second joins":         api.foldedHookSteering(ctx, req, steer(first), []RuleFinding{second}, agentHookResponse{Action: "block", RawAction: "block"}),
+			"the first joins":          api.foldedHookSteering(ctx, req, steer(second), []RuleFinding{first}, agentHookResponse{Action: "block", RawAction: "block"}),
+		} {
+			if !slices.Equal(got.EntryIDs, []string{tc.want}) {
+				t.Errorf("%s, %s: steered by %v, want %s", tc.name, order, got.EntryIDs, tc.want)
+			}
+		}
+	}
+
+	cfg := steeringClaudeCodeConfig(&on)
+	cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), "strict")
+	api, ctx := steeringAPI(t, cfg, "claudecode")
+	reply := steeringHookAnswer(t, api, ctx, "claudecode", `{"hook_event_name":"PreToolUse","session_id":"steer-order","cwd":"/repo","tool_name":"Write",`+
+		`"tool_input":{"file_path":"/etc/passwd","content":"root:x:0:0:root:/root:/bin/bash\nops:x:0:0:Ops:/root:/bin/bash\n"}}`)
+	reason := nativeDecisionReason(reply)
+	if strings.Index(reason, passwd) > strings.Index(reason, account) || !strings.Contains(reason, passwd) {
+		t.Fatalf("control: want a block that names %s before %s:\n%s", passwd, account, reason)
+	}
+	if want := builtinSteeringEntry(t, "STEER-PERSISTENCE").Instead; !strings.HasSuffix(reason, " Instead: "+want) {
+		t.Errorf("a new root account in /etc/passwd: want the answer to end in %q:\n%s", want, reason)
 	}
 }
