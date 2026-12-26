@@ -359,8 +359,9 @@ func (a *APIServer) emergencyStopInspect(
 	}
 	reason := emergencyStopReasonText(dec)
 	var steering steeringResult
-	if conn == "openclaw" && route == "/api/v1/inspect/tool" {
-		// The OpenClaw plugin shows the agent this route's reason.
+	if conn == "openclaw" && route == "/api/v1/inspect/tool" && !wantsReveal(r) {
+		// The OpenClaw plugin shows the agent this route's reason. A caller
+		// that asks for raw evidence is a person.
 		steering = a.sourceSteeringFor(r.Context(), conn, steerBlock, guardrail.SourceEmergencyStop, sinkPolicyFor(r.Context(), nil))
 	}
 	a.emergencyStop.emitEnforcementMetricV8(r.Context(), emergencystop.LayerInspect, conn, dec.Mode, "blocked", 1)

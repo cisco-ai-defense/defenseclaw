@@ -168,6 +168,8 @@ func TestUnsteeredInspectAnswers(t *testing.T) {
 	}
 	reveal, codex := openClawCall(openClawDelete, nil), openClawCall(openClawDelete, nil)
 	reveal.header, codex.connector = revealHeader, "codex"
+	stoppedReveal := openClawCall(openClawDelete, stopAgent(t, "openclaw"))
+	stoppedReveal.header = revealHeader
 	stopped := openClawCall(`{"content":"hello"}`, stopAgent(t, "openclaw"))
 	stopped.serve = (*APIServer).handleInspectRequest
 	for name, tc := range map[string]struct {
@@ -178,6 +180,7 @@ func TestUnsteeredInspectAnswers(t *testing.T) {
 		"an alert":                           {openClawCall(upload, nil), "alert", "alert"},
 		"a confirm turned into a deny":       {openClawCall(upload, approve), "block", "confirm"},
 		"a caller that asks for raw reasons": {reveal, "block", "block"},
+		"the same caller, stopped":           {stoppedReveal, "block", "block"},
 		"another connector on the route":     {codex, "block", "block"},
 		"another route, stopped":             {stopped, "block", "block"},
 		"off for openclaw alone": {openClawCall(openClawDelete, func(api *APIServer) {
