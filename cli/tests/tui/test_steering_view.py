@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from rich.text import Text
+from textual import events
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -53,6 +54,13 @@ from tests.steering_report import (  # noqa: E402
 )
 
 OLD_GATEWAY = "Can't read the steering: this defenseclaw-gateway is too old to show it; run defenseclaw upgrade."
+BAD_CONFIG = """Config validation failed:
+  ✗ line 35: guardrail.rules.steering_enabled: configuration violates the type constraint; \
+expected a value of type boolean; inspect the config_version 9 settings reference and correct this field. \
+All fields: defenseclaw config reference --format json-schema
+  Run 'defenseclaw config validate' for details, repair or upgrade the configuration, then rerun the command.
+"""
+BAD_KEY = "config.yaml is invalid: line 35: guardrail.rules.steering_enabled: configuration violates"
 
 
 def wire(**changes) -> str:
@@ -123,6 +131,8 @@ def test_space_and_t_switch_the_highlighted_entry_and_the_scope() -> None:
     assert (scope.kind, scope.entry, scope.enable, scope.connector) == ("toggle_steering", "", False, "codex")
     model.handle_key("down")
     assert model.handle_key("space").kind == "hint"  # turned off for every connector, so not from here
+    # Enter confirms a change, so it starts none.
+    assert model.handle_key("enter").kind == "render" and model.detail_open
     assert steering_model("claudecode").handle_key("t").enable is True
     assert steering_model("global").handle_key("t").connector == ""
     # One connector: its changes go to the global setting.
@@ -178,7 +188,7 @@ def test_every_refusal_fits_whole_beside_the_services_at_80_columns() -> None:
     off_in_global.cursors["steering"], unusable.cursors["steering"] = 1, 2
     for model, part in (
         (loading, "still loading"),
-        (failed, "press r"),
+        (failed, "see above"),
         (off_in_global, "Off in global"),
         (unusable, "steer add or steer remove"),
         (steering_model(text=wire(session_note="Ask first.")), "Turn its entries"),
@@ -204,6 +214,8 @@ def test_each_scope_is_read_once_and_a_failed_read_keeps_the_rows() -> None:
     model.steering_current.clear()
     model.apply_steering_output("", 1, "", "Traceback\nboom")
     assert model.headline() == "boom" and model.row_count() == 4
+    model.apply_steering_output("", 1, "", BAD_CONFIG)
+    assert model.headline().startswith(BAD_KEY)
     for broken in ("", "[]", wire(wire_version=99), wire(entries=None)):
         model.apply_steering_output("", 0, broken)
         assert model.headline().startswith("Can't read the steering")
@@ -216,9 +228,32 @@ def test_turning_steering_off_is_never_a_red_confirm() -> None:
             modal = steering_change_modal(model, "", entry, enable)
             assert modal.title == f"Turn {entry or 'steering'} {state} for every connector?"
             assert modal.actions[0].danger is False and not modal.consequence
+    # A block names its rule and ends with "Do not retry it in another form." without steering too.
+    assert "only told the rule, and not to retry" in steering_change_modal(model, "", "", False).details[0]
     # Claude Code sets its own switch, so turning it on everywhere doesn't reach it.
     assert any("claudecode" in line for line in steering_change_modal(model, "", "", True).details)
     assert not any("claudecode" in line for line in steering_change_modal(model, "", "", False).details)
+
+
+def test_turning_steering_on_everywhere_names_an_agent_that_is_not_steered() -> None:
+    model = steering_model("global", wire(steered_connectors=["codex"]))
+    line = "DefenseClaw doesn't steer claudecode."
+    assert line in steering_change_modal(model, "", "", True).details
+    assert line not in steering_change_modal(model, "", "", False).details
+    assert line not in steering_change_modal(model, "", "STEER-SUDO", True).details
+
+
+def test_the_count_to_check_shows_at_80_columns_when_a_profile_differs() -> None:
+    model = protection_model()
+    model.postures = (model.postures[0], replace(model.postures[1], scope="antigravity"))
+    model.select_view("steering")
+    model.handle_key("s")
+    entries = [{**WIRE["entries"][0], "id": f"STEER-{number}"} for number in range(40)]
+    codex = wire_for("codex", {EVERYWHERE: True, PROFILE: False}, entries=entries)
+    model.apply_steering_output("antigravity", 0, codex.replace('"codex"', '"antigravity"'))
+    assert model.headline().endswith("steering on (off for some)  ·  40 of 40 entries on  ·  2 to check")
+    assert model.headline(72) == "Scope: antigravity ▾ · on (off for some) · 40/40 entries · 2 to check"
+    assert len(model.headline(72)) <= 72
 
 
 @pytest.mark.parametrize(
@@ -463,15 +498,15 @@ async def test_t_on_posture_changes_nothing_when_the_scopes_answer_cannot_be_rea
     panel.policy_model = posture_model()
     panel.policy_model.apply_steering_output("", 0, wire_for(""))
     panel.policy_model.handle_key("down")  # codex
-    panel._policy_steering_changes = 0
-    panel._set_status = said.append
+    panel._policy_steering_changes = panel._policy_steering_asked = 0
+    panel._set_status, panel._render_chrome, panel.screen_stack = said.append, lambda: None, [None]
     # With no push_screen_wait on this panel, opening the modal would fail the test.
     await panel._steering_flow("codex", "", False)
     # The rows of an earlier answer don't stand in for it.
     panel.policy_model.apply_steering_output("codex", 0, wire_for("codex"))
     panel.policy_model.set_steering_error("codex", "boom")
     await panel._steering_flow("codex", "", False)
-    assert said == ["Can't read the steering; press r."] * 2
+    assert said == ["Reading the steering...", "Can't read the steering; see above."] * 2
 
 
 async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(tmp_path, monkeypatch) -> None:
@@ -488,3 +523,92 @@ async def test_a_gateway_that_does_not_answer_leaves_a_line_and_a_working_panel(
         await pilot.press("space", "right")
         assert app.policy_model.view == "chains"
     assert len(asked) == 1 and runs == []
+
+
+async def test_the_line_under_the_view_switcher_stays_after_help_at_every_width(tmp_path, monkeypatch) -> None:
+    app, _asked, _runs = steering_app(tmp_path, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P")
+        for width in range(78, 84):
+            await pilot.resize_terminal(width, 24)
+            for view, line in (("Posture", "Global: blocks CRITICAL"), ("Steering", "Scope: global ▾")):
+                await until(pilot, lambda line=line: line in screen_text(app))
+                await pilot.press("question_mark")
+                await until(pilot, lambda: "Keybindings" in screen_text(app))
+                await pilot.press("escape")
+                await until(pilot, lambda: "Keybindings" not in screen_text(app))
+                rows = screen_text(app).splitlines()
+                y = next(y for y, row in enumerate(rows) if f"▸{view}" in row)
+                assert line in rows[y + 1], (width, view)
+                # A click selects the view that is drawn there: the other of the two.
+                other = "Steering" if view == "Posture" else "Posture"
+                await pilot.click(offset=(rows[y].index(other) + 1, y))
+                assert app.policy_model.view == other.lower(), (width, view)
+
+
+async def test_a_second_t_or_a_key_from_before_the_dialog_changes_nothing(tmp_path, monkeypatch) -> None:
+    gate = asyncio.Event()
+
+    async def answer():
+        if len(asked) > 1:  # the scope's own answer, read for the dialog
+            await gate.wait()
+        return 0, wire_for(asked[-1][-1] if "--connector" in asked[-1] else "").encode(), b""
+
+    app, asked, runs = steering_app(tmp_path, monkeypatch, answer)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P", "down")  # the codex row
+        await until(pilot, lambda: "t steering" in screen_text(app))
+        early = [events.Key("enter", None) for _ in range(2)]
+        await pilot.press("t")
+        assert "Reading the steering..." in screen_text(app)
+        await pilot.press("t")
+        gate.set()
+        await until(pilot, lambda: "Turn steering on for codex?" in screen_text(app))
+        app.post_message(early[0])
+        app.query_one("#panel-table")._forward_event(early[1])  # typed at once with t, it goes to the panel
+        await pilot.press("t", "s", "space")
+        assert "Turn steering on for codex?" in screen_text(app)
+        await pilot.press("escape")
+        await until(pilot, lambda: "▸Posture" in screen_text(app))  # with no second dialog under it
+        await app.workers.wait_for_complete()
+        assert "▸Posture" in screen_text(app) and runs == []
+        await pilot.press("t")
+        await until(pilot, lambda: "Turn steering on for codex?" in screen_text(app))
+        await pilot.press("enter")
+        await until(pilot, lambda: runs)
+    assert runs == [("defenseclaw", ("guardrail", "steer", "enable", "--connector", "codex"))]
+
+
+async def test_the_panel_names_a_fault_in_config_yaml_and_the_scope_of_an_empty_list(tmp_path, monkeypatch) -> None:
+    on = [replace(row, steering=True) for row in test_policies_panel.POSTURES]
+    monkeypatch.setattr(test_policies_panel, "POSTURES", on)
+    answers = [(1, b"", BAD_CONFIG.encode())]
+
+    async def answer():
+        return answers[-1]
+
+    def said() -> str:
+        return " ".join(screen_text(app).split())
+
+    app, _asked, _runs = steering_app(tmp_path, monkeypatch, answer)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.policy_model.loaded)
+        await pilot.press("P")
+        await until(pilot, lambda: BAD_KEY in said())
+        assert "Global: blocks CRITICAL" in said() and "reference --format json-schema" in said()
+        await pilot.press("down")
+        assert BAD_KEY in said()  # every row needs the global answer
+        await pilot.press("up")
+        assert "yet" not in steering_line(app.policy_model)
+        await pilot.press("t")
+        assert "Can't read the steering; see above." in said()
+        await pilot.press("right", "right")
+        assert "▸Steering" in said() and BAD_KEY in said()
+        answers.append((0, wire(entries=[], invalid=[], warnings=[]).encode(), b""))
+        await pilot.press("r")
+        await until(pilot, lambda: "No steering entries." in said())
+        assert "Scope: global ▾ · steering on" in said()
+        await pilot.press("left", "left")
+        assert "▸Posture" in said() and BAD_KEY not in said()

@@ -121,7 +121,7 @@ from defenseclaw.tui.panels.setup import (
 )
 from defenseclaw.tui.panels.skills import SkillsPanelModel
 from defenseclaw.tui.panels.tools import ToolsPanelModel
-from defenseclaw.tui.policy_panel import PolicyPanelMixin
+from defenseclaw.tui.policy_panel import PolicyConsequenceScreen, PolicyPanelMixin
 from defenseclaw.tui.registry import CmdEntry, build_registry
 from defenseclaw.tui.routing_panel import RoutingPanelMixin
 from defenseclaw.tui.sandbox_panel import SandboxPanelMixin
@@ -824,9 +824,12 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
        scroll in Textual, so a tall Overview (many connectors + all the
        panels) clipped the CONNECTORS / AI-agents boxes off-screen. Default
        height:auto keeps it a small header for the DataTable panels; the
-       ``overview-scroll`` class makes it fill + scroll only on the Overview. */
+       ``overview-scroll`` class makes it fill + scroll only on the Overview.
+       Elsewhere a scrollbar left over from it took two columns: a line as
+       wide as the body wrapped, and the extra row kept the scrollbar. */
     #body-scroll {
         height: auto;
+        overflow-y: hidden;
     }
 
     #body-scroll.overview-scroll {
@@ -2535,6 +2538,8 @@ class DefenseClawTUI(SandboxPanelMixin, PolicyPanelMixin, RoutingPanelMixin, Vau
             if isinstance(top, FieldEditorScreen) and event.is_printable and event.character:
                 top.type_text(event.character)
                 event.stop()
+            elif isinstance(top, PolicyConsequenceScreen):
+                top.on_key(event)  # an Enter of that burst must not confirm
             return
 
         command = self.query_one("#command-input", Input)

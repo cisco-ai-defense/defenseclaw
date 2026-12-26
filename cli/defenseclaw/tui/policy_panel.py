@@ -39,12 +39,15 @@ The pure state lives in :mod:`defenseclaw.tui.services.policy_state`.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import textwrap
 from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import RenderableType
+from textual import events
+from textual.message import Message
 
 from defenseclaw.connector_contracts import has_native_approval_prompt, normalize_connector
 from defenseclaw.platform_support import openshell_sandboxes_supported
@@ -129,6 +132,11 @@ POLICY_BUTTON_KEYS: dict[str, str] = {
     "policies-details": "i",
     "policies-refresh": "r",
 }
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """*text* in lines, with no option such as --format or json-schema split."""
+    return textwrap.wrap(text, width, break_on_hyphens=False)
 
 
 @dataclass
@@ -245,6 +253,7 @@ class PolicyPanelMixin:
         self._policy_secret_flow_running = False
         self._policy_steering_running: set[str] = set()
         self._policy_steering_changes = 0
+        self._policy_steering_asked = 0
 
     def _policy_mount(self) -> None:
         """Read the catalog once so Overview and the status strip name the active policy."""
@@ -521,15 +530,18 @@ class PolicyPanelMixin:
             or (model.view in {"posture", "optin", "chains", "families"} and model.posture_error)
         )
         empty = model.empty_state()
-        if empty:
-            lines.append(f"[{TOKENS.text_secondary}]{rich_escape(fit(empty, width))}[/]")
-        else:
+        if not empty or model.view == "steering":  # an empty Steering view still names its scope
             color = TOKENS.accent_amber if failed else TOKENS.text_secondary
             headline = model.headline(width)
             # A failed steering read ends with what to do next, so it is wrapped, not cut.
             whole = model.view == "steering" and failed
-            for text in textwrap.wrap(headline, width) if whole else [fit(headline, width)]:
+            for text in _wrap(headline, width) if whole else [fit(headline, width)]:
                 lines.append(f"[{color}]{rich_escape(text)}[/]")
+        if empty:
+            lines.append(f"[{TOKENS.text_secondary}]{rich_escape(fit(empty, width))}[/]")
+        if model.view == "posture":
+            for text in _wrap(model.steering_error(), width):
+                lines.append(f"[{TOKENS.accent_amber}]{rich_escape(text)}[/]")
         return "\n".join(lines)
 
     def _sync_policy_controls(self) -> None:
@@ -830,14 +842,21 @@ class PolicyPanelMixin:
 
     async def _steering_flow(self, connector: str, entry: str, enable: bool) -> None:
         model = self.policy_model
+        self._policy_steering_asked += 1
+        asked = self._policy_steering_asked
         if connector not in model.steering_current or connector in model.steering_errors:
             # Posture reads one scope for all its rows; the modal names what the change doesn't reach.
+            self._set_status("Reading the steering...")  # type: ignore[attr-defined]
             await self._read_steering(connector)
-            if model.steering_connector() != connector:
-                return
-            if connector not in model.steering_current or connector in model.steering_errors:
-                self._set_status("Can't read the steering; press r.")  # type: ignore[attr-defined]
-                return
+        if asked != self._policy_steering_asked or len(self.screen_stack) > 1:  # type: ignore[attr-defined]
+            return  # The key came again, or another dialog opened: one dialog at a time.
+        if model.steering_connector() != connector:
+            self._set_status("Steering unchanged.")  # type: ignore[attr-defined]
+            return
+        if connector not in model.steering_current or connector in model.steering_errors:
+            self._set_status("Can't read the steering; see above.")  # type: ignore[attr-defined]
+            self._render_chrome()  # type: ignore[attr-defined]
+            return
         confirmed = await self.push_screen_wait(  # type: ignore[attr-defined]
             PolicyConsequenceScreen(steering_change_modal(model, connector, entry, enable))
         )
@@ -870,6 +889,20 @@ class PolicyConsequenceScreen(ConsequenceModalScreen):
     }
     """
     )
+
+    _drawn_at = math.inf
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._drawn)
+
+    def _drawn(self) -> None:
+        self._drawn_at = Message().time  # by the clock of the keys
+
+    def on_key(self, event: events.Key) -> None:
+        """A key pressed before the dialog was on screen was meant for the panel: it confirms nothing."""
+        if event.time < self._drawn_at and event.key != "escape":
+            event.stop()
+            event.prevent_default()
 
 
 # ---- consequence modals (pure) --------------------------------------------
@@ -1336,12 +1369,14 @@ def steering_change_modal(
         details.append(
             "A blocked agent is also told why, and what to do instead."
             if enable
-            else "A blocked agent is only told that the call was blocked. The entries are kept."
+            else "A blocked agent is only told the rule, and not to retry. The entries are kept."
         )
         if report and report.session_note:
             details[0] += f" A new {report.new_session} gets the session note only where steering is on."
     if separate := model.steering_set_separately(connector, enable, entry):
         details.append(f"Not changed where it is set separately: {separate}.")
+    if enable and not entry and not connector:
+        details.extend(f"{text}." for text in map(model.unsteered_text, model.postures) if text)
     if model.connector_of(model.selected_scope()) and not connector:
         details.append("This install has one connector, so this changes the global setting.")
     details.append("A running gateway applies it on its next reload.")
@@ -1351,7 +1386,8 @@ def steering_change_modal(
         "Blocks stay the same.",
         details,
         "",
-        _confirm("steering", "t", f"Turn {state}", False),
+        # No key of its own: t opened the dialog and s changes the scope, so neither may confirm it.
+        _confirm("steering", "", f"Turn {state}", False),
     )
 
 
