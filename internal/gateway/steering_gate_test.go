@@ -82,7 +82,7 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		"prompt repeats steering": event("UserPromptSubmit", map[string]any{"prompt": identityEcho}),
 		"prompt after steering":   event("UserPromptSubmit", map[string]any{"prompt": afterSteering}),
 		"prompt joined to it":     event("UserPromptSubmit", map[string]any{"prompt": joinedToSteering}),
-		"result joined to it":     event("PostToolUse", map[string]any{"tool_name": "bash", "tool_input": map[string]any{"command": "ls"}, "tool_output": joinedToSteering}),
+		"result joined to it":     event("PostToolUse", map[string]any{"tool_name": "bash", "tool_input": map[string]any{"command": "ls"}, "tool_response": joinedToSteering}),
 		"session start":           event("SessionStart", nil),
 	}
 	on, off := true, false
@@ -98,7 +98,7 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 		}
 		return without, offJudged
 	}
-	blocked, judgedEcho := 0, false
+	blocked, judgedEcho, judgedJoined := 0, false, 0
 	for name, body := range unsteered {
 		t.Run(name, func(t *testing.T) {
 			reply, judged := same(t, gatewayconnector.AgentGatewayConnectorName, body)
@@ -106,10 +106,13 @@ func TestUnsteeredConnectorKeepsItsAnswersWithSteeringOn(t *testing.T) {
 				blocked++
 			}
 			judgedEcho = judgedEcho || strings.Contains(judged, identityEcho)
+			if strings.Contains(judged, joinedToSteering) {
+				judgedJoined++
+			}
 		})
 	}
-	if blocked < 3 || !judgedEcho {
-		t.Errorf("control: %d of the calls block and the judge read the steering text: %t; the cases prove too little", blocked, judgedEcho)
+	if blocked < 3 || !judgedEcho || judgedJoined < 2 {
+		t.Errorf("control: %d of the calls block, the judge read the steering text: %t, and it read the text joined to steering in %d of 2 cases; the cases prove too little", blocked, judgedEcho, judgedJoined)
 	}
 	for _, connector := range gatewayconnector.NewDefaultRegistry().Names() {
 		if len(steeredHookBlocks[connector]) > 0 && connector != "amp" && connector != "opencode" {
