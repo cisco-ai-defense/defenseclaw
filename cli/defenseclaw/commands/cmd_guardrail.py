@@ -865,27 +865,88 @@ def _render_connector_blocks(rows: list[dict[str, tuple[str, str]]]) -> None:
             )
 
 
-def _steering_states(app: AppContext, connectors: list[str]) -> tuple[dict[str, str], str]:
-    """``on`` or ``off`` per connector, ``unknown`` when the gateway can't say, and a warning ("" for none).
+def _steering_states(app: AppContext, connectors: list[str]) -> tuple[dict[str, str], object | None, str]:
+    """``on`` or ``off`` per connector, the gateway's steering report, and why there is none ("" for not needed).
 
     The gateway decides which connectors it steers. It is asked only when a
-    guardrail or automatic-protection block turns steering on.
+    guardrail or automatic-protection block turns steering on. When it can't
+    say, each connector is ``unknown``.
     """
-    from defenseclaw import config_inspect
+    from defenseclaw.config_inspect import ConfigInspectError
 
     ap = getattr(app.cfg, "application_protection", None)
     blocks = [app.cfg.guardrail, *(getattr(app.cfg.guardrail, "connectors", None) or {}).values()]
     blocks += [getattr(entry, "guardrail", None) for entry in (ap, *(getattr(ap, "connectors", None) or {}).values())]
     if not any(getattr(getattr(block, "rules", None), "steering_enabled", None) is True for block in blocks):
-        return dict.fromkeys(connectors, "off"), ""
+        return dict.fromkeys(connectors, "off"), None, ""
+    problems: list[str] = []
     try:
-        report = config_inspect.steering_report(config_path=str(config_path_for_data_dir(app.cfg.data_dir)))
-    except config_inspect.ConfigInspectError:
-        return dict.fromkeys(connectors, "unknown"), ""
+        # One connector has its own entries and note; several share the global ones.
+        report = _steering_report(
+            app, connectors[0] if len(connectors) == 1 else None, None, lambda _code, problem: problems.append(problem)
+        )
+    except ConfigInspectError:
+        return dict.fromkeys(connectors, "unknown"), None, problems[0]
     on = {row.connector for row in report.scopes if row.on and not row.profile} & set(report.steered_connectors)
-    states = {name: "on" if normalize_connector(name) in on else "off" for name in connectors}
-    ignored = f"config.yaml turns steering on, but it has no effect here. {_UNSTEERED_DEVICE}"
-    return states, ignored if report.unsteered_device else ""
+    return {name: "on" if normalize_connector(name) in on else "off" for name in connectors}, report, ""
+
+
+def _echo_steering_line(app: AppContext, states: dict[str, str], report, problem: str, *, scoped: bool = False) -> None:
+    """The ``steering:`` line of ``guardrail status``, from ``_steering_states``; *scoped* is with --connector."""
+    label = ux._style("steering:", fg="bright_black", bold=True)
+    ux.echo(f"  • {label}   {_steering_line(app, states, report, problem, scoped)}")
+
+
+def _steering_line(app: AppContext, states: dict[str, str], report, problem: str, scoped: bool) -> str:
+    from defenseclaw.config_inspect import SESSION_NOTE_CONNECTORS, STEERED_CONNECTORS
+    from defenseclaw.enforce.asset_lists import is_managed_standalone
+
+    if states and report and report.unsteered_device:
+        return "off"  # a warning above the line says why
+    if is_managed_standalone(app.cfg) or report and report.unsteered_device:
+        return f"off. {_UNSTEERED_DEVICE}"
+    if problem:
+        return f"unknown. {problem}"
+
+    def switch(connector: str | None, profile: str | None = None) -> bool | None:
+        return getattr(_scope_rules(app.cfg, connector, profile), "steering_enabled", None)
+
+    steered = report.steered_connectors if report else STEERED_CONNECTORS
+    on = [name for name in states if states[name] == "on"]
+    off = [name for name in states if states[name] == "off" and normalize_connector(name) in steered]
+    # With no connector set up, the line is about every connector.
+    all_on = not states and bool(report and report.inside[0].on)
+    parts = []
+    if on or all_on:
+        count = sum(entry.on for entry in report.entries)
+        noted = report.session_note and (all_on or SESSION_NOTE_CONNECTORS.intersection(map(normalize_connector, on)))
+        parts.append(
+            f"on{_for_connectors(on) if off else ''}, {count} {'entry' if count == 1 else 'entries'}, "
+            f"session note {'on' if noted else 'off'}"
+        )
+        if any(not notice.note_only for notice in report.invalid):
+            listed = f"defenseclaw guardrail steer list{_scope_flags(report.connector or None, None)}"
+            parts.append(f"some entries are left out, see '{listed}'")
+    if off or not states and not all_on:
+        # The global switch doesn't reach a connector that is turned off itself.
+        own = scoped or any(switch(name) is False for name in off)
+        flags = _scope_flags((off[0] if len(off) == 1 else "NAME") if own else None, None)
+        parts.append(
+            f"off{_for_connectors(off) if on else ''} - turn on with 'defenseclaw guardrail steer enable{flags}'"
+        )
+    profiles = [
+        _scope_words(None, profile)
+        for profile in getattr(app.cfg.guardrail, "profiles", None) or {}
+        if any(switch(connector, profile) is not None for connector in (None, *states))
+    ]
+    if parts and profiles:
+        parts.append(f"set separately for {', '.join(profiles)}")
+    unsteered = _unsteered(list(states), steered)
+    return ("; ".join(parts) or "off") + (f". {unsteered}" if unsteered else "")
+
+
+def _for_connectors(names: list[str]) -> str:
+    return f" for {', '.join(map(_connector_label, names))}"
 
 
 def _echo_status_json(
@@ -981,8 +1042,9 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     One block per active connector: enabled state, mode (observe or action),
     fail mode, rule pack, block/alert levels, human approval (HILT), hook scan
-    strategy, judge and steering. --connector NAME shows just that connector. With no
-    connector set up, status says so and names the setup command.
+    strategy, judge and steering. A line says whether steering is on and how to
+    turn it on. --connector NAME shows just that connector. With no connector set
+    up, status says so and names the setup command.
     """
     from defenseclaw import policy_catalog
     from defenseclaw.commands.cmd_status import _enterprise_profile
@@ -1039,6 +1101,8 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
             "enable enforcement.",
             indent="    ",
         )
+        if not secure_client:
+            _echo_steering_line(app, *_steering_states(app, []))
         click.echo()
         return
     if not actives:
@@ -1079,10 +1143,12 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
 
     rows: list[dict[str, tuple[str, str]]] = []
     any_disabled = False
-    steering, steering_ignored = _steering_states(app, actives)
+    steering, steering_report, steering_problem = _steering_states(app, actives)
     runtime_drift_rows: list[str] = []
     runtime_limit_rows: list[str] = []
-    posture_rows: list[str] = [steering_ignored] if steering_ignored else []
+    posture_rows: list[str] = []
+    if steering_report and steering_report.unsteered_device:
+        posture_rows.append(f"config.yaml turns steering on, but it has no effect here. {_UNSTEERED_DEVICE}")
     for name in actives:
         if not secure_client and normalize_connector(name) == "cursor":
             from defenseclaw.cursor_contract import cursor_prompt_hook_limitation
@@ -1264,6 +1330,9 @@ def status_cmd(app: AppContext, connector_flag: str | None, as_json: bool = Fals
         ux.warn("runtime fail-mode drift: " + drift_row, indent="  ")
     for limit_row in runtime_limit_rows:
         ux.warn("connector limitation: " + limit_row, indent="  ")
+    if not secure_client:
+        # Secure Client keeps its output without this line.
+        _echo_steering_line(app, steering, steering_report, steering_problem, scoped=bool(connector_flag))
     if profile is not None:
         ux.echo(f"  • {ux._style('profile:', fg='bright_black', bold=True)}    {profile_status_text(app.cfg, profile)}")
         for note in profile.get("warnings") or []:
@@ -6180,9 +6249,9 @@ def _except(report, rows) -> str:
     return f", except where it is set separately: {', '.join(names)}" if names else ""
 
 
-def _unsteered(connectors: list[str], report) -> str:
-    """The sentence that names those of *connectors* the gateway doesn't steer ("" for none)."""
-    names = [_connector_label(c) for c in connectors if normalize_connector(c) not in report.steered_connectors]
+def _unsteered(connectors: list[str], steered) -> str:
+    """The sentence that names those of *connectors* that aren't in *steered* ("" for none)."""
+    names = [_connector_label(c) for c in connectors if normalize_connector(c) not in steered]
     return f"DefenseClaw doesn't steer {' or '.join(names)}." if names else ""
 
 
@@ -6192,7 +6261,7 @@ _UNSTEERED_DEVICE = "This device is managed, so DefenseClaw doesn't steer its ag
 def _refuse_unsteered(connector_key: str | None, report, refuse) -> None:
     if report.unsteered_device:
         refuse(1, _UNSTEERED_DEVICE)
-    if connector_key and (unsteered := _unsteered([connector_key], report)):
+    if connector_key and (unsteered := _unsteered([connector_key], report.steered_connectors)):
         refuse(1, unsteered)
 
 
@@ -6214,7 +6283,7 @@ def _plan_steering_switch(app: AppContext, scope: _Scope, enable: bool, refuse) 
     if report.session_note:
         starts = f"A new {report.new_session} gets the session note only where steering is on."
         message += f" {starts if enable else _NOTE_KEPT}"
-    if enable and not any(scope) and (unsteered := _unsteered(app.cfg.active_connectors(), report)):
+    if enable and not any(scope) and (unsteered := _unsteered(app.cfg.active_connectors(), report.steered_connectors)):
         message += f" {unsteered}"
     return _SteeringPlan(
         message,
