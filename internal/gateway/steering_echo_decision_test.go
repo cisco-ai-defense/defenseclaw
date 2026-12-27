@@ -83,7 +83,9 @@ func newEchoDecider(t testing.TB, pack *guardrail.RulePack, blockAt string, enab
 	scopes := map[string]scope{}
 	for connector, cfg := range map[string]*config.Config{"codex": steeringTestConfig(&enabled), "claudecode": steeringClaudeCodeConfig(&enabled)} {
 		cfg.Guardrail.BlockAt = blockAt
-		g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack}, activeRules: snapshot}
+		// Its own registered rules, or the ones another test left for the connector win.
+		g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack}, activeRules: snapshot,
+			registeredRules: map[string]*compiledRulePackCategories{}}
 		scopes[connector] = scope{cfg, withPinnedGeneration(base, g)}
 	}
 	return func(connector, event, content string) echoDecision {
