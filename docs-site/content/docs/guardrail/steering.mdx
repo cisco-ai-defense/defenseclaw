@@ -94,7 +94,9 @@ Some built-in entries offer no alternative to the blocked step: those for creden
 
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-With [human approval](/docs/guardrail/human-approval) on, DefenseClaw blocks a call that needs your approval when the agent cannot ask you: in Claude Code outside Manual mode, and in Copilot CLI. Steering then gives one text, whatever the rule. It tells the agent not to do the step another way and to do only the steps that do not depend on it. The agent is then to tell you what the step would do, what risk to check and, in Claude Code, how to approve it, and to wait for your decision. A yes in chat does not lift the block. In Claude Code, switch to Manual mode (Shift+Tab) and ask again. With Copilot CLI, run the step yourself.
+With [human approval](/docs/guardrail/human-approval) on, DefenseClaw blocks a call that needs your approval in Claude Code outside Manual mode and in Copilot CLI, because it cannot ask you there. Steering then gives one text, whatever the rule. It tells the agent not to do the step another way and to do only the steps that do not depend on it. The agent is then to tell you what the step would do, what risk to check and, in Claude Code, how to approve it, and to wait for your decision. A yes in chat does not lift the block. In Claude Code, switch to Manual mode (Shift+Tab) and ask again. With Copilot CLI, run the step yourself. When an [asset policy](/docs/scanning/admission) in observe mode also matches the call, Copilot CLI's block carries no steering.
+
+No other agent gets that text. Those that can ask, such as OpenClaw and Amp, ask you, and the rest let the call run with an alert. The ACP guard blocks the call without that text. When Amp cannot ask, in a background thread or without its plugin UI, it refuses the call with a reason that says so and carries no steering. On an OpenClaw install, a direct call to `/api/v1/inspect/tool` that needs your approval is blocked with the text, because the caller cannot ask you.
 
 Alerts, observe-mode answers and approval prompts keep their text. An emergency stop blocks in observe mode too, with the same text as in action mode. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
@@ -288,7 +290,7 @@ source_steering:
 | `malformed` | A prompt, call or tool result in a format DefenseClaw cannot read. Only the native hook shows this text (see below). |
 | `evaluation_fault` | A check that failed with an internal error |
 | `judge_unavailable` | A model review the policy requires that gave no answer |
-| `approval_unavailable` | A call that needs your approval, in Claude Code outside Manual mode or in Copilot CLI |
+| `approval_unavailable` | A call that needs your approval, in Claude Code outside Manual mode or in Copilot CLI, or sent directly to `/api/v1/inspect/tool` on an OpenClaw install |
 | `cascade_review` | An action the layered review could not confirm is safe |
 
 On Windows, every steered agent uses the native hook except Amp, OpenCode and OpenClaw. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering, and so do the Amp, OpenCode and OpenClaw plugins on every system.
