@@ -32,6 +32,12 @@ defenseclaw guardrail steer enable --connector codex   # one agent
 
 `defenseclaw guardrail steer disable` turns it off again and keeps your entries. The [Policies panel](/docs/tui#policies-panel-protection-center) of the TUI has the same switch.
 
+`defenseclaw guardrail status` says whether steering is on, and while it is off names the command that turns it on:
+
+```text
+  • steering:   on for Codex, 39 entries, session note on; off for Claude Code - turn on with 'defenseclaw guardrail steer enable'
+```
+
 The command writes `steering_enabled`, which you can also set by hand:
 
 ```yaml title="~/.defenseclaw/config.yaml"

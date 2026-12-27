@@ -13,7 +13,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -34,6 +36,7 @@ SUDO_TEXT = "Ask in the #infra channel for the change."
 SUDO_WHY = "Raising privileges is a decision for a person, not the agent."
 OWN = {"id": "OPS-DELETE", "finding_pattern": "CMD-RM-RF", "instead": "Move the folder to the project trash directory."}
 CONTRACTORS = ("--profile", "contractors")
+TURN_ON = "turn on with 'defenseclaw guardrail steer enable"
 STARTED = "A session that already started keeps the note it got."
 
 
@@ -616,7 +619,13 @@ def status(steer, monkeypatch):
     def run(*args) -> str:
         return steer.command("status", *args)
 
+    def line(*args) -> str:
+        found = [row.split("steering:", 1)[1] for row in run(*args).splitlines() if row.lstrip(" •*").startswith("steering:  ")]
+        assert len(found) == 1, found
+        return found[0].strip()
+
     run.steering = lambda: {row["connector"]: row["steering"] for row in json.loads(run("--json"))["connectors"]}
+    run.line = line
     return run
 
 
@@ -628,14 +637,86 @@ def test_status_shows_steering_per_connector(steer, status, monkeypatch) -> None
     header, _rule, *rows = [line.split() for line in status().splitlines() if line.startswith("      ")]
     assert header[-1] == "Steer" and [row[-1] for row in rows if row[0] == "Codex"] == ["on"]
     monkeypatch.setattr(cmd_guardrail, "_terminal_width", lambda: 80)
-    assert status().count("steering:") == 3
+    assert status().count("steering: ") == 3 + 1  # each connector, and the line below them
 
 
 @pytest.mark.parametrize("rules", [None, {"steering_enabled": False, "steering": [OWN]}])
 def test_status_asks_no_gateway_while_nothing_is_steered(steer, status, rules) -> None:
     steer.write(rules)
     assert status.steering() == {"codex": "off", "claudecode": "off"}
+    assert status.line() == f"off - {TURN_ON}'"
+    assert status.line("--connector", "codex") == f"off - {TURN_ON} --connector codex'"
     assert not steer.gateway.calls
+
+
+def test_status_counts_the_entries_that_are_on(steer, status) -> None:
+    steer.write({"steering_enabled": True})
+    steer.gateway.switches = {EVERYWHERE: True}
+    assert [entry["on"] for entry in WIRE["entries"]].count(True) == 1 < len(WIRE["entries"])
+    assert status.line() == "on, 1 entry, session note off"
+    assert len(steer.gateway.calls) == 1
+    steer.gateway.entry("OPS-DELETE")
+    steer.gateway.wire["session_note"] = "DefenseClaw policy for this session:"
+    assert status.line() == "on, 2 entries, session note on"
+    # One connector is asked for by name: it can have entries of its own.
+    status("--connector", "codex")
+    assert steer.gateway.calls[-1][-2:] == ["--connector", "codex"]
+    # Cursor starts no session with the note.
+    steer.write({"steering_enabled": True}, connectors={"cursor": {}, "copilot": {}})
+    assert status.line() == "on, 2 entries, session note off"
+    # A broken steering.yaml leaves its entries out.
+    steer.gateway.wire.update(entries=[], invalid=[{"id": "", "reason": "steering.yaml is invalid", "note_only": False}])
+    left_out = "some entries are left out, see 'defenseclaw guardrail steer list'"
+    assert status.line() == f"on, 0 entries, session note off; {left_out}"
+
+
+def test_status_names_the_connectors_that_differ(steer, status) -> None:
+    steer.gateway.wire["session_note"] = "DefenseClaw policy for this session:"
+    on = "on for Codex, 1 entry, session note on; off for Claude Code"
+    # Turned on for Codex alone: the global switch reaches Claude Code.
+    steer.write(connectors={"codex": {"rules": {"steering_enabled": True}}, "claudecode": {}})
+    steer.gateway.switches = {CODEX: True}
+    assert status.line() == f"{on} - {TURN_ON}'"
+    # Claude Code turned off itself: only its own switch does.
+    off = {"rules": {"steering_enabled": False}}
+    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": off})
+    steer.gateway.switches = {EVERYWHERE: True, CLAUDE: False}
+    assert status.line() == f"{on} - {TURN_ON} --connector claudecode'"
+    steer.write(connectors={"codex": off, "claudecode": off})
+    assert status.line() == f"off - {TURN_ON} --connector NAME'"
+
+
+def test_status_names_a_profile_with_its_own_switch(steer, status) -> None:
+    steer.write(profiles={"contractors": {"rules": {"steering_enabled": True}}, "staff": {"mode": "action"}})
+    assert status.line() == f"off - {TURN_ON}'; set separately for profile contractors"
+
+
+def test_status_never_offers_steering_for_an_agent_that_has_none(steer, status) -> None:
+    steer.write(connectors={"opencode": {}})
+    assert status.line() == status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
+    steer.write(connectors={"codex": {}, "opencode": {}})
+    assert status.line() == f"off - {TURN_ON}'. DefenseClaw doesn't steer OpenCode."
+    assert status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
+
+
+def test_status_with_no_connector_says_what_the_config_sets(steer, status, monkeypatch) -> None:
+    monkeypatch.setattr(config_module.Config, "active_connectors", lambda _cfg: [])
+    monkeypatch.setattr(config_module.Config, "has_connector_configured", lambda _cfg: False)
+    assert status.line() == f"off - {TURN_ON}'"
+    steer.write({"steering_enabled": True})
+    steer.gateway.wire["session_note"] = "DefenseClaw policy for this session:"
+    assert status.line() == "on, 1 entry, session note on"
+    monkeypatch.setattr("defenseclaw.commands.cmd_status._enterprise_profile", lambda _cfg: "secure_client")
+    assert "steering" not in status()
+
+
+def test_the_connectors_status_knows_are_the_gateways() -> None:
+    assert config_inspect.STEERED_CONNECTORS == set(WIRE["steered_connectors"])
+    # Go checks the rows of the shared example against its own answer.
+    assert config_inspect.STEERED_CONNECTORS == {row["connector"] for row in WIRE["scopes"]} - {""}
+    source = Path(__file__).parents[2] / "internal" / "gateway" / "steering_report.go"
+    noted = re.search(r"var sessionNoteConnectors = map\[string\]bool\{(.*)\}", source.read_text(encoding="utf-8"))
+    assert config_inspect.SESSION_NOTE_CONNECTORS == set(re.findall(r'"(\w+)": true', noted[1]))
 
 
 def test_status_says_that_a_managed_device_is_never_steered(steer, status, monkeypatch) -> None:
@@ -643,15 +724,27 @@ def test_status_says_that_a_managed_device_is_never_steered(steer, status, monke
     steer.gateway.wire["steered_connectors"] = []
     assert status.steering() == {"codex": "off", "claudecode": "off"}
     never = "This device is managed, so DefenseClaw doesn't steer its agents."
-    assert never in " ".join(status().split())
+    assert " ".join(status().split()).count(never) == 1 and status.line() == "off"
     assert any(never in warning for warning in json.loads(status("--json"))["warnings"])
     # Secure Client keeps its table, and says the same.
     monkeypatch.setattr("defenseclaw.commands.cmd_status._enterprise_profile", lambda _cfg: "secure_client")
     answer = json.loads(status("--json"))
     assert "steering" not in answer["connectors"][0] and never in answer["warnings"][0]
+    assert "steering: " not in status()
+
+
+@pytest.mark.parametrize("rules", [None, {"steering_enabled": True}])
+def test_status_of_a_managed_standalone_device_names_no_command_it_refuses(steer, status, monkeypatch, rules) -> None:
+    monkeypatch.setattr(asset_lists, "is_managed_standalone", lambda _cfg: True)
+    steer.write(rules)
+    assert status.line() == "off. This device is managed, so DefenseClaw doesn't steer its agents."
+    assert "steer enable" not in status()
 
 
 def test_status_still_answers_when_the_gateway_cannot_say(steer, status) -> None:
     steer.write(connectors={"codex": {"rules": {"steering_enabled": True}}, "claudecode": {}})
     steer.gateway.failure = (1, "Error: unknown flag: --json")
     assert status.steering() == {"codex": "unknown", "claudecode": "unknown"}
+    assert status.line().startswith("unknown. Can't read the steering: this defenseclaw-gateway is older")
+    steer.gateway.failure = (2, "Error: rulepack steering: rule-pack directory does not exist")
+    assert status.line() == "unknown. Can't read the steering: rule-pack directory does not exist."
