@@ -692,11 +692,11 @@ def test_status_names_a_profile_with_its_own_switch(steer, status) -> None:
 
 
 def test_status_never_offers_steering_for_an_agent_that_has_none(steer, status) -> None:
-    steer.write(connectors={"opencode": {}})
-    assert status.line() == status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
-    steer.write(connectors={"codex": {}, "opencode": {}})
-    assert status.line() == f"off - {TURN_ON}'. DefenseClaw doesn't steer OpenCode."
-    assert status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
+    steer.write(connectors={"zeptoclaw": {}})
+    assert status.line() == status.line("--connector", "zeptoclaw") == "off. DefenseClaw doesn't steer ZeptoClaw."
+    steer.write(connectors={"codex": {}, "zeptoclaw": {}})
+    assert status.line() == f"off - {TURN_ON}'. DefenseClaw doesn't steer ZeptoClaw."
+    assert status.line("--connector", "zeptoclaw") == "off. DefenseClaw doesn't steer ZeptoClaw."
 
 
 def test_status_with_no_connector_says_what_the_config_sets(steer, status, monkeypatch) -> None:

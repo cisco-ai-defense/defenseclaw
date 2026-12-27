@@ -128,9 +128,9 @@ class PolicyCatalogBridgeTests(unittest.TestCase):
         self.assertFalse([a for a in posture["rows"][1]["actions"] if a["group"] == "Steering"])
 
     def test_a_scope_that_is_not_steered_says_so(self):
-        self.cfg.guardrail.connectors["openclaw"] = PerConnectorGuardrailConfig(mode="action")
-        view = self.steering("openclaw")
-        self.assertEqual((view["empty"], view["rows"], view["actions"]), ("DefenseClaw doesn't steer openclaw.", [], []))
+        self.cfg.guardrail.connectors["zeptoclaw"] = PerConnectorGuardrailConfig(mode="action")
+        view = self.steering("zeptoclaw")
+        self.assertEqual((view["empty"], view["rows"], view["actions"]), ("DefenseClaw doesn't steer zeptoclaw.", [], []))
         self.steer(steered_connectors=[])
         managed = self.steering("global")
         self.assertEqual((managed["empty"], managed["actions"]), ("Not available on a managed device.", []))
