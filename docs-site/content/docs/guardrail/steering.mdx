@@ -43,7 +43,7 @@ These events carry steering. Blocks of an agent's other events keep their text.
 | Codex | `PreToolUse`, `PermissionRequest`, `PostToolUse` | `UserPromptSubmit` |
 | Claude Code | `PreToolUse`, `PermissionRequest`, `PostToolUse`, `TaskCreated` | `UserPromptSubmit`, `UserPromptExpansion` |
 | Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile` | `beforeSubmitPrompt` |
-| GitHub Copilot | `preToolUse`, `permissionRequest` | `UserPromptSubmit`, in the VS Code hook format only |
+| GitHub Copilot | `preToolUse`, `permissionRequest` | `userPromptTransformed`, or `UserPromptSubmit` in the VS Code hook format |
 | Devin | `PreToolUse`, `PermissionRequest` | `UserPromptSubmit` |
 | Hermes | `pre_tool_call` | None |
 | Antigravity | `PreToolUse` | None |
@@ -52,7 +52,7 @@ These events carry steering. Blocks of an agent's other events keep their text.
 - **Claude Code tasks.** Claude Code sends `TaskCreated` only with Claude models that have its task tool.
 - **Claude Cowork (Preview).** [Cowork](/docs/connectors/cowork) uses the Claude Code connection, so its blocks carry the same text, but steering is not confirmed to work there yet. Its [approval card](/docs/connectors/cowork#approval-prompts) does not show DefenseClaw's reason.
 - **Cursor.** Cursor also shows you the text of a blocked tool call. Cursor Agent CLI drops a blocked prompt [without showing why](/docs/connectors/cursor#troubleshooting).
-- **Copilot prompts.** Copilot CLI replaces a blocked prompt with DefenseClaw's notice, which carries no steering. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
+- **Copilot prompts.** In Copilot CLI, DefenseClaw replaces a blocked prompt with a notice and tells the model to reply only with that notice. Steering is the last part of the notice. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
 - **Kiro prompts.** A blocked prompt keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
