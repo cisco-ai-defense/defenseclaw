@@ -24,6 +24,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	gatewayconnector "github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 )
 
@@ -69,6 +70,7 @@ var steeredAgentHooks = []steeredAgentHook{
 	{"copilot", "permissionRequest", "STEER-RECURSIVE-DELETE", []string{"message"}},
 	{"copilot", "VS Code PreToolUse", "STEER-RECURSIVE-DELETE", []string{"permissionDecisionReason", "hookSpecificOutput.permissionDecisionReason"}},
 	{"copilot", "VS Code UserPromptSubmit", steeredPromptEntry, []string{"stopReason"}},
+	{"copilot", "userPromptTransformed", steeredPromptEntry, []string{"modifiedTransformedPrompt"}},
 	{"devin", "PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 	{"devin", "PermissionRequest", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 	{"devin", "UserPromptSubmit", steeredPromptEntry, []string{"reason"}},
@@ -437,6 +439,38 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 	}
 }
 
+// An emergency stop answers a Copilot CLI prompt without a notice, and the
+// hook command then writes the generic one. With steering the gateway writes
+// that notice and says that a stop is in force. An observed prompt is not
+// replaced, so it carries no steering.
+func TestSteeredCopilotPromptWithoutARulesBlock(t *testing.T) {
+	steeringTestHome(t)
+	prompt := agentHook(t, "copilot", "userPromptTransformed")
+	const notice = "hook_output.modifiedTransformedPrompt"
+	t.Run("emergency stop", func(t *testing.T) {
+		gateways := newAgentGateways(t, "copilot").with(t, stopAgent(t, "copilot"))
+		onBody, rows := gateways.on.answer(t, []identityCase{prompt.with("", "list the files", nil)})
+		offBody, _ := gateways.off.answer(t, []identityCase{prompt.with("", "list the files", nil)})
+		on, off := answerValues(t, onBody), answerValues(t, offBody)
+		if off["action"] != "block" || off[notice] != "" {
+			t.Fatalf("control: a stopped prompt with steering off: %s", offBody)
+		}
+		if want := hookexec.CopilotBlockedPromptText + " " + builtinSourceSteering(t, guardrail.SourceEmergencyStop).Why; on["action"] != "block" || on[notice] != want {
+			t.Errorf("stopped prompt\n%s\nwant the notice\n%s", onBody, want)
+		}
+		if source := string(guardrail.SourceEmergencyStop); rowSteering(rows) != [2]string{source, source} {
+			t.Errorf("the rows name steering %q", rowSteering(rows))
+		}
+	})
+	t.Run("observe mode", func(t *testing.T) {
+		gateways := newAgentGateways(t, "copilot").with(t, func(api *APIServer) { api.scannerCfg.Guardrail.Mode = "observe" })
+		answer := checkUnsteered(t, gateways, prompt.with("", identityInjection, nil))
+		if answer["raw_action"] != "block" || answer["action"] != "allow" || answer[notice] != "" {
+			t.Errorf("control: observe mode answers %v", answer)
+		}
+	})
+}
+
 // VS Code runs both of DefenseClaw's Copilot hooks for one call, and Kiro CLI
 // 3.x both of its Kiro hooks. The second delivery takes the first one's block
 // and shows its steering in its own fields.
@@ -513,7 +547,7 @@ func TestUnsteeredHookAgentEvents(t *testing.T) {
 		blocks []string
 	}{
 		{"cursor", "preToolUse", events("cursor"), []string{"subagentStart", "beforeTabFileRead"}},
-		{"copilot", "preToolUse", events("copilot"), []string{"userPromptTransformed"}},
+		{"copilot", "preToolUse", events("copilot"), nil},
 		{"copilot", "VS Code PreToolUse", gatewayconnector.CopilotVSCodeLocalProfile(gatewayconnector.HookProfile{}).SupportedEvents, nil},
 		{"devin", "PreToolUse", events("devin"), nil},
 		{"hermes", "pre_tool_call", events("hermes"), nil},

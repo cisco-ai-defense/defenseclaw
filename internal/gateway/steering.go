@@ -114,10 +114,8 @@ func (s steeringResult) Person() string {
 // by canonicalEvent name, the events whose blocks carry it and the outcome
 // whose wording each takes: who reads a block's reason, the model or the
 // person, differs by agent. An event left out keeps its answer. A block of a
-// Stop-type event keeps the agent working, a blocked Kiro prompt is read by
-// the model in the CLI and the person in the IDE, and a new render would lose
-// the text that replaces a blocked Copilot CLI prompt
-// (copilotBlockedPromptOutput).
+// Stop-type event keeps the agent working, and a blocked Kiro prompt is read
+// by the model in the CLI and the person in the IDE.
 var steeredHookBlocks = map[string]map[string]steeringOutcome{
 	"codex": {
 		"pretooluse":        steerBlock,
@@ -146,6 +144,8 @@ var steeredHookBlocks = map[string]map[string]steeringOutcome{
 		"pretooluse":        steerBlock,
 		"permissionrequest": steerBlock,
 		"userpromptsubmit":  steerPromptBlock,
+		// Copilot CLI repeats the notice that replaces a blocked prompt.
+		"userprompttransformed": steerPromptBlock,
 	},
 	"devin": {
 		"pretooluse":        steerBlock,
@@ -323,6 +323,9 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 		resp.AdditionalContext = strings.Replace(resp.AdditionalContext, " "+agentBlockNoRetry, "", 1)
 	}
 	resp.steering = steering
+	if copilotBlockedPromptRewrite(req, "action", "block") {
+		return withCopilotPromptSteering(resp)
+	}
 	resp.HookOutput = agentHookOutput(profile, req, resp, profile.Capabilities)
 	return resp
 }

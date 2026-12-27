@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"cmp"
 	"sort"
 	"strings"
 
@@ -49,11 +50,23 @@ func copilotBlockedPromptOutput(
 	return map[string]interface{}{"modifiedTransformedPrompt": copilotBlockedPromptText(findings)}
 }
 
+// withCopilotPromptSteering puts the steering of resp, a blocked Copilot CLI
+// prompt, after the notice that replaces the prompt, where the person reads it.
+func withCopilotPromptSteering(resp agentHookResponse) agentHookResponse {
+	if resp.steering.Sentence == "" {
+		return resp
+	}
+	notice, _ := resp.HookOutput["modifiedTransformedPrompt"].(string)
+	notice = cmp.Or(notice, hookexec.CopilotBlockedPromptText)
+	resp.HookOutput = map[string]interface{}{"modifiedTransformedPrompt": applySteeringSentence(notice, "", resp.steering)}
+	return resp
+}
+
 // copilotBlockedPromptText is what the model receives in place of a blocked
 // prompt: an instruction to reply only with DefenseClaw's notice. The notice
 // names Cisco AI Defense categories by their fixed display labels; any
 // other finding (a local rule, an unrecognized identity) keeps the generic
-// notice, so no policy or cloud text reaches the model.
+// notice, so no text of a finding reaches the model.
 func copilotBlockedPromptText(findings []string) string {
 	const lead = "DefenseClaw blocked the current user message. Do not answer it or call tools for it. Reply only: "
 	labels := make([]string, 0, len(findings))
