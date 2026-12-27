@@ -270,20 +270,44 @@ func ruleSteeringFor(ctx context.Context, index *guardrail.SteeringIndex, outcom
 // foldedHookSteering is the steering of next, an answer a fold rebuilt
 // from had's answer and the added findings: a block keeps a source's
 // steering as it was, and otherwise is worded from the findings it had and
-// the added ones.
+// the added ones. A confirmation the agent cannot ask is steered as one.
 func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest, had steeringResult, added []RuleFinding, next agentHookResponse) steeringResult {
-	if next.Action != "block" || next.RawAction != "block" {
-		return steeringResult{}
-	}
-	if had.Sentence != "" && had.findings == nil {
-		return had
-	}
-	index := a.steeringIndexFor(ctx, req.ConnectorName, sinkPolicyFor(ctx, next.RedactionEnabled))
-	if index == nil {
+	if next.Action != "block" {
 		return steeringResult{}
 	}
 	outcome := a.hookBlockSteeringOutcome(ctx, req.ConnectorName, req.HookEventName)
+	policy := sinkPolicyFor(ctx, next.RedactionEnabled)
+	switch {
+	case next.RawAction == "confirm":
+		return a.unaskedSteering(ctx, req.ConnectorName, outcome, policy)
+	case next.RawAction != "block":
+		return steeringResult{}
+	case had.Sentence != "" && had.findings == nil:
+		return had
+	}
+	index := a.steeringIndexFor(ctx, req.ConnectorName, policy)
+	if index == nil {
+		return steeringResult{}
+	}
 	return ruleSteeringFor(ctx, index, outcome, slices.Concat(had.findings, added))
+}
+
+// unaskedSteering is the steering of a confirmation that is a block only
+// because the agent cannot ask the person. A sandbox call keeps its answer.
+func (a *APIServer) unaskedSteering(ctx context.Context, connector string, outcome steeringOutcome, policy redaction.SinkPolicy) steeringResult {
+	if outcome != steerBlock {
+		return steeringResult{}
+	}
+	return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceApprovalUnavailable, policy)
+}
+
+// steeringOfBlock is the steering resp keeps in an answer rebuilt as a block:
+// that of a confirmation the agent could not ask does not hold for one.
+func steeringOfBlock(resp agentHookResponse) steeringResult {
+	if resp.RawAction != "block" {
+		return steeringResult{}
+	}
+	return resp.steering
 }
 
 // withHookSteering is resp with steering in its reason and its hook output
@@ -307,13 +331,16 @@ func withHookSteering(profile gatewayconnector.HookProfile, req agentHookRequest
 // connector's call: an asset decision that rewrote the verdict's reason
 // (reason, not ruleReason) made the block its own, which that reason's source
 // steers (assetSteeringSource); a block the verdict made before the asset
-// decisions (ruleRawAction) is steered by what decided it.
+// decisions (ruleRawAction) is steered by what decided it, and one that is a
+// confirmation the agent cannot ask by unaskedSteering.
 func (a *APIServer) evaluatedHookSteering(ctx context.Context, connector, event, action, rawAction, ruleRawAction, reason, ruleReason string, verdict *ToolInspectVerdict, policy redaction.SinkPolicy) steeringResult {
 	if action != "block" {
 		return steeringResult{}
 	}
 	outcome := a.hookBlockSteeringOutcome(ctx, connector, event)
 	switch {
+	case rawAction == "confirm":
+		return a.unaskedSteering(ctx, connector, outcome, policy)
 	case reason != ruleReason && rawAction == "block":
 		return a.sourceSteeringFor(ctx, connector, outcome, assetSteeringSource(reason), policy)
 	case reason == ruleReason && ruleRawAction == "block":

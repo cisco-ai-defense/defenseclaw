@@ -214,6 +214,9 @@ source_steering:
   - source: judge_unavailable
     why: This action needs a model review, and that review gave no answer.
     instead: Tell the user the review gave no answer, and go on with the parts of the task that do not need this step.
+  - source: approval_unavailable
+    why: This action needs a person's approval, and DefenseClaw cannot ask for it here, so none of it ran. A yes in chat does not count as that approval.
+    instead: Do not do this step another way. Do only the steps that do not depend on it, then tell the user what it would do and why it is needed. End your turn and wait for their decision; do not guess it.
   - source: cascade_review
     why: DefenseClaw's layered review could not confirm this action is safe for this task.
     instead: Keep to the steps the user asked for, or describe this step and why it is needed and let the user decide.

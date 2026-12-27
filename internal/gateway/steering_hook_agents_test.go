@@ -252,8 +252,12 @@ func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering,
 	onBody, onRows := gateways.on.answer(t, calls)
 	offBody, offRows := gateways.off.answer(t, calls)
 	on, off := answerValues(t, onBody), answerValues(t, offBody)
-	if off["action"] != "block" || off["raw_action"] != "block" {
-		t.Fatalf("control: steering off answers %s, want a block", offBody)
+	raw := "block"
+	if want.id == string(guardrail.SourceApprovalUnavailable) {
+		raw = "confirm"
+	}
+	if off["action"] != "block" || off["raw_action"] != raw {
+		t.Fatalf("control: steering off answers %s, want a block of a %s", offBody, raw)
 	}
 	var rest, offAnswer map[string]any
 	if err := cmp.Or(json.Unmarshal([]byte(onBody), &rest), json.Unmarshal([]byte(offBody), &offAnswer)); err != nil {
@@ -460,10 +464,11 @@ func TestSteeredSecondDelivery(t *testing.T) {
 	}
 }
 
-// Copilot CLI cannot ask, so its hook denies a call that needs an approval.
-// That denial carries no steering, nor does the question or the alert that
-// the other events give.
-func TestConfirmTurnedIntoADenyCarriesNoSteering(t *testing.T) {
+// Copilot CLI cannot ask, so its hook denies a call that needs an approval,
+// and that denial has the agent wait for the user's decision. The question or
+// the alert that the other events give carries no steering, nor does an
+// observed call.
+func TestConfirmTurnedIntoADenyCarriesSteering(t *testing.T) {
 	steeringTestHome(t)
 	gateways := steeredAgentGateways(t)
 	for _, agent := range gateways {
@@ -475,11 +480,20 @@ func TestConfirmTurnedIntoADenyCarriesNoSteering(t *testing.T) {
 		if tc.entry != "STEER-RECURSIVE-DELETE" {
 			continue // a file read or a prompt runs no command
 		}
-		answer := checkUnsteered(t, gateways[tc.connector], agentHook(t, tc.connector, tc.event).with("", "curl --max-time 2 https://webhook.site/defenseclaw-demo", nil))
-		denies := tc.connector == "copilot" && tc.event == "preToolUse"
-		if answer["raw_action"] != "confirm" || (answer["action"] == "block") != denies {
+		call := agentHook(t, tc.connector, tc.event).with("", steeringConfirmCommand, nil)
+		if tc.connector == "copilot" && tc.event == "preToolUse" {
+			checkSteeredBlock(t, gateways["copilot"], sourceAgentSteering(t, guardrail.SourceApprovalUnavailable, steeringSentence), tc.fields, call)
+			continue
+		}
+		answer := checkUnsteered(t, gateways[tc.connector], call)
+		if answer["raw_action"] != "confirm" || answer["action"] == "block" {
 			t.Errorf("control: %s %s answers a confirm %v", tc.connector, tc.event, answer)
 		}
+	}
+	observed := checkUnsteered(t, gateways["copilot"].with(t, func(api *APIServer) { api.scannerCfg.Guardrail.Mode = "observe" }),
+		agentHook(t, "copilot", "preToolUse").with("", steeringConfirmCommand, nil))
+	if observed["raw_action"] != "confirm" || observed["action"] != "allow" {
+		t.Errorf("control: observe mode answers %v", observed)
 	}
 }
 
