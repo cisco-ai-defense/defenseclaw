@@ -417,7 +417,9 @@ func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack}, activeRules: snapshot}
+		// Its own registered rules, or the ones another test left for the connector win.
+		g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack}, activeRules: snapshot,
+			registeredRules: map[string]*compiledRulePackCategories{}}
 		return &APIServer{scannerCfg: cfg}, withPinnedGeneration(t.Context(), g)
 	}
 	type answer struct {
