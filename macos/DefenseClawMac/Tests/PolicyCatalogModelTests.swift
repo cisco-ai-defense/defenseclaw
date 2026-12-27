@@ -33,13 +33,19 @@ struct PolicyCatalogModelTests {
         func payload(_ ids: [String], cells: [String]? = nil) throws -> String {
             var entry = row
             if let cells { entry["cells"] = cells }
-            let views = ids.map { ["id": $0, "scope": "", "title": $0, "columns": ["Name"],
-                                   "rows": [entry], "empty": "", "error": ""] as [String: Any] }
+            let turnOn: [String: Any] = ["title": "Turn steering on", "group": "Steering", "weaker": false,
+                                         "arguments": ["guardrail", "steer", "enable"], "mutation": true,
+                                         "consequence": "Blocks stay the same."]
+            let views = ids.map { ["id": $0, "scope": "", "title": $0, "columns": ["Name"], "status": "Steering off",
+                                   "rows": [entry], "actions": [turnOn], "empty": "", "error": ""] as [String: Any] }
             let data = try JSONSerialization.data(withJSONObject: ["scopes": ["global"], "views": views])
             return "runtime diagnostic\nDCPOLICY:" + String(decoding: data, as: UTF8.self)
         }
         let snapshot = try PolicyCatalogSnapshot.decode(payload(PolicyCatalogView.identifiers))
         precondition(snapshot.view("posture", scope: "global")?.rows.first?.matches("POSTURE") == true)
+        let steering = snapshot.view("steering", scope: "codex")
+        precondition(steering?.status == "Steering off" && steering?.actions.first?.allowed == true)
+        precondition(PolicyCatalogView.identifiers.count == PolicyCatalogView.titles.count)
         for invalid in ["{}", try payload(["posture"]), try payload(PolicyCatalogView.identifiers, cells: [])] {
             do { _ = try PolicyCatalogSnapshot.decode(invalid); fatalError("Malformed catalog accepted") }
             catch { }
@@ -52,6 +58,10 @@ struct PolicyCatalogModelTests {
         precondition(action.allowed)
         action.arguments = ["setup", "reset", "--yes"]
         precondition(!action.allowed, "catalog cannot introduce unrelated commands")
+        for (verb, allowed) in [("enable", true), ("disable", true), ("add", false), ("remove", false)] {
+            action.arguments = ["guardrail", "steer", verb, "STEER-SUDO", "--connector", "codex"]
+            precondition(action.allowed == allowed, "the Steering view turns entries on and off, nothing else")
+        }
         action.arguments = ["guardrail", "mode", "action\0"]
         precondition(!action.allowed)
         action.arguments = ["guardrail", "validate-pack", "/fixture/strict.yaml", "--json"]

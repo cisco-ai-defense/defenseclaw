@@ -52,7 +52,7 @@ struct PoliciesView: View {
                         Text(title).tag(id)
                     }
                 }.frame(maxWidth: 300)
-                if ["optin", "families"].contains(viewID) {
+                if ["optin", "steering", "families"].contains(viewID) {
                     Picker("Scope", selection: $scope) {
                         ForEach(snapshot?.scopes ?? ["global"], id: \.self) { Text($0).tag($0) }
                     }.frame(maxWidth: 240)
@@ -61,13 +61,20 @@ struct PoliciesView: View {
                 if loading { ProgressView().controlSize(.small) }
                 Button("Refresh") { Task { await load() } }.disabled(loading || running)
             }
-            Text(viewID == "policies"
-                 ? "The active policy uses global guardrail levels; inactive policy changes take effect on activation."
-                 : "Levels apply to tool calls, prompts, completions and LLM traffic, including inherited values.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(caption).font(.caption).foregroundStyle(.secondary)
             if let message = error ?? catalog?.error, !message.isEmpty {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(Cisco.orange).textSelection(.enabled)
+            }
+            if let catalog, !catalog.status.isEmpty {
+                HStack {
+                    Text(catalog.status).font(.callout)
+                    Spacer()
+                    ForEach(catalog.actions.filter(\.allowed)) { action in
+                        Button(action.title + "…") { review(action) }
+                            .disabled(running || loading || !current || !appState.installationMutationsAllowed)
+                    }
+                }
             }
             if rows.isEmpty {
                 DCEmptyState(title: loading ? "Loading policies" : (search.isEmpty ? "No rows" : "No matching rows"),
@@ -79,6 +86,7 @@ struct PoliciesView: View {
                 Table(rows, selection: $selection) {
                     TableColumn("Name / scope") { row in
                         Text(row.cells.prefix(2).joined(separator: " ")).font(.callout.weight(.medium))
+                            .truncationMode(.middle)  // a long name still shows its state
                     }.width(min: 160, ideal: 220)
                     TableColumn("Effective settings") { row in
                         Text(summary(row)).font(.dcCell).lineLimit(1)
@@ -144,11 +152,8 @@ struct PoliciesView: View {
                         ForEach(groups, id: \.self) { group in
                             Menu(group) {
                                 ForEach(row.actions.filter { $0.group == group && $0.allowed }) { action in
-                                    Button(action.title) {
-                                        acknowledgeWeaker = false
-                                        pending = action
-                                    }
-                                    .disabled(action.mutation && !appState.installationMutationsAllowed)
+                                    Button(action.title) { review(action) }
+                                        .disabled(action.mutation && !appState.installationMutationsAllowed)
                                 }
                             }
                             .fixedSize()
@@ -170,8 +175,23 @@ struct PoliciesView: View {
         }
     }
 
+    private var caption: String {
+        switch viewID {
+        case "policies": "The active policy uses global guardrail levels; inactive policy changes take effect on activation."
+        case "steering": "Steering tells a blocked agent why, and what to do instead. It never changes what is blocked."
+        default: "Levels apply to tool calls, prompts, completions and LLM traffic, including inherited values."
+        }
+    }
+
+    private func review(_ action: PolicyCatalogAction) {
+        acknowledgeWeaker = false
+        pending = action
+    }
+
     private func summary(_ row: PolicyCatalogRow) -> String {
-        zip(catalog?.columns ?? [], row.cells).map { "\($0): \($1)" }.joined(separator: " · ")
+        // A steering row leads with the text an agent is told; its ID and state are in the first column.
+        zip(catalog?.columns ?? [], row.cells).dropFirst(viewID == "steering" ? 2 : 0)
+            .map { "\($0): \($1)" }.joined(separator: " · ")
     }
 
     private func actionGroups(_ row: PolicyCatalogRow) -> [String] {
