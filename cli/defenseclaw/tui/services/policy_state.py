@@ -1018,8 +1018,6 @@ class PoliciesPanelModel:
 
     def __init__(self, *, sandbox_supported: bool = True) -> None:
         self.sandbox_supported = sandbox_supported
-        # False for a reader without a Steering view (the macOS app).
-        self.steering_supported = True
         self.view = "posture"
         self.cursors = {view: 0 for view in POLICY_VIEWS}
         # The posture row and the opt-in/families scope chip are one choice.
@@ -1235,11 +1233,9 @@ class PoliciesPanelModel:
     # ---- queries ----------------------------------------------------------
 
     def views(self) -> tuple[str, ...]:
-        missing = {
-            *(() if self.sandbox_supported else ("sandbox_packs",)),
-            *(() if self.steering_supported else ("steering",)),
-        }
-        return tuple(view for view in POLICY_VIEWS if view not in missing)
+        if self.sandbox_supported:
+            return POLICY_VIEWS
+        return tuple(view for view in POLICY_VIEWS if view != "sandbox_packs")
 
     @property
     def cursor(self) -> int:
@@ -2077,7 +2073,7 @@ class PoliciesPanelModel:
             columns = ("Scope", "Mode", "Blocks", "Approval", "Opt-in")
         else:
             columns = ("Scope", "Mode", "Blocks")
-        if self.steering_supported and width >= 55:
+        if width >= 55:
             columns, rows = self._add_steering_column(columns, rows, width)
         return columns, tuple(rows)
 
@@ -2347,8 +2343,7 @@ class PoliciesPanelModel:
 
         if note := inert_hilt_warning(hilt, block):
             lines.insert(len(lines) - 3 if compact else 1, "Warning: " + note)
-        if self.steering_supported:
-            lines.append(self._steering_line(row))
+        lines.append(self._steering_line(row))
         protection = self.scope_protection(row)
         if protection:
             titles = [str(_attr(self.protection_pack(name), "title")) or name for name in protection]

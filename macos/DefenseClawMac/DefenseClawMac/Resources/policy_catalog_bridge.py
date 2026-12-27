@@ -25,13 +25,37 @@ import json
 import sys
 
 
+def read_steering(model, config):
+    """Read every scope's steering into *model*, as ``guardrail steer list`` does."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from defenseclaw import config_inspect
+    from defenseclaw.config import config_path_for_data_dir
+
+    path = str(config_path_for_data_dir(config.data_dir))
+
+    def read(connector):
+        try:
+            return config_inspect.steering_report(config_path=path, connector=connector).payload
+        except config_inspect.ConfigInspectError as error:
+            return error
+
+    connectors = list({"", *map(model.command_connector, model.postures)})
+    # Each read starts one gateway process, so they run side by side.
+    with ThreadPoolExecutor(4) as pool:
+        for connector, answer in zip(connectors, pool.map(read, connectors)):
+            if isinstance(answer, Exception):
+                model.set_steering_error(connector, f"Can't read the steering: {str(answer).rstrip('.')}.")
+            else:
+                model.apply_steering_output(connector, 0, json.dumps(answer))
+
+
 def snapshot(config, sandbox_json="", sandbox_error=""):
     from defenseclaw.tui.policy_panel import read_policy_catalog
     from defenseclaw.tui.services import policy_state as p
 
     read = read_policy_catalog(config)
     model = p.PoliciesPanelModel()
-    model.steering_supported = False  # the app has no Steering view
     model.set_config(config)
     model.apply_policies(read.policies)
     model.apply_packs(read.global_pack, read.connectors, read.packs)
@@ -41,10 +65,31 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
         model.apply_sandbox_json(sandbox_json)
     else:
         model.set_sandbox_error(sandbox_error or "Sandbox pack catalog unavailable")
+    steerable = "steering" in model.views()  # a runtime before 1.0.15 has no steering
+    if steerable:
+        read_steering(model, config)
 
     def action(intent, group, consequence="", weaker=False):
         return dict(title=intent.label, group=group, arguments=list(intent.args),
                     consequence=consequence or intent.hint, weaker=weaker, mutation=True)
+
+    def steering_actions(key):
+        """The change a key of the TUI asks for: ``t`` the scope's steering, ``space`` the selected entry."""
+        asked = model.handle_key(key)
+        if asked.kind != "toggle_steering" or asked.connector in model.steering_errors:
+            return []
+        from defenseclaw.tui.policy_panel import steering_change_modal
+        preview = steering_change_modal(model, asked.connector, asked.entry, asked.enable)
+        lines = [preview.summary, *(line for line in preview.details if not line.startswith("Runs: "))]
+        intent = p.steering_intent(enable=asked.enable, entry=asked.entry, connector=asked.connector)
+        return [dict(action(intent, "Steering", "\n".join(lines)), title=preview.title.rstrip("?"))]
+
+    def steering_table():
+        """The TUI's columns with whole IDs and texts, and the state beside the ID."""
+        return ("Entry", "State", "Told to do instead", "From"), [
+            (row.title, row.state, row.text, model.steering_source(row.entry) if row.entry else "-")
+            for row in model.steering_table_rows()
+        ]
 
     def pack_actions(connector):
         result = []
@@ -103,6 +148,8 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
                 detail = "\n".join(part for part in
                                    (preview.summary, *preview.details, preview.consequence) if part)
                 out.append(action(p.hilt_intent(level, connector), "Human approval", detail, weakened))
+            if steerable:
+                out += steering_actions("t")
             return out + pack_actions(model.connector_of(row))
         if model.view == "optin":
             pack = model.selected_protection()
@@ -113,6 +160,8 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
             return [action(p.protection_intent(pack.name, enable=enable, connector=connector),
                            "Protection", f"{'Enable' if enable else 'Disable'} {pack.title} for {connector or 'global'}. "
                            + pack.summary + " Existing custom rules are preserved by the runtime.", not enable)]
+        if model.view == "steering":
+            return steering_actions("space")
         if model.view == "policies":
             row = model.selected_policy()
             if row is None:
@@ -140,12 +189,12 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
     scopes = [row.scope for row in model.postures] or ["global"]
     for scope_index, scope in enumerate(scopes):
         for view in model.views():
-            if scope_index and view not in ("optin", "families"):
+            if scope_index and view not in ("optin", "steering", "families"):
                 continue
             model.set_view(view)
             model.detail_open = True
             model.scope_index = scope_index
-            columns, values = model.table(width=180)
+            columns, values = steering_table() if view == "steering" else model.table(width=180)
             rows = []
             for index, cells in enumerate(values):
                 # Chain domain headings are informational and have no actions.
@@ -153,14 +202,31 @@ def snapshot(config, sandbox_json="", sandbox_error=""):
                     model.scope_index = index
                 else:
                     model.cursors[view] = index
-                rows.append(dict(id=str(index), cells=list(cells), detail=model.detail_text() or " · ".join(cells), actions=actions()))
+                row = dict(id=str(index), cells=list(cells), detail=model.detail_text() or " · ".join(cells), actions=actions())
+                if view == "steering":
+                    row["id"] = cells[0]  # a change moves its entry, and the selection stays on it
+                    if not row["actions"]:
+                        why = model.handle_key("space").hint.replace(" (s)", "")  # the TUI's scope key
+                        row["detail"] += "\n\nCan't be turned on or off here. " + why
+                rows.append(row)
             errors = [read.error if view == "policies" else "",
                       read.pack_error if view == "packs" else "",
                       read.posture_error if view in ("posture", "optin", "families", "chains") else "",
-                      model.sandbox_error if view == "sandbox_packs" else ""]
-            views.append(dict(id=view, scope=scope if view in ("optin", "families") else "",
-                              title=p.VIEW_TITLES[view], columns=list(columns), rows=rows,
-                              empty=model.empty_state(), error="; ".join(x for x in errors if x)))
+                      model.sandbox_error if view == "sandbox_packs" else "",
+                      model.steering_error() if view == "steering" else ""]
+            shown = dict(id=view, scope=scope if view in ("optin", "steering", "families") else "",
+                         title=p.VIEW_TITLES[view], columns=list(columns), rows=rows, status="", actions=[],
+                         empty=model.empty_state(), error="; ".join(x for x in errors if x))
+            if view == "steering":
+                refusal = model.steering_refusal()  # not steered here, or not readable: no switch to offer
+                status = "" if refusal else model.headline().removeprefix(f"Scope: {scope} ▾  ·  ")
+                shown.update(status=status[:1].upper() + status[1:], actions=steering_actions("t"),
+                             empty=shown["empty"] or refusal)
+            views.append(shown)
+    if not steerable:
+        views.append(dict(id="steering", scope="", title="Steering", columns=[], rows=[], status="", actions=[], error="",
+                          empty="This DefenseClaw runtime has no steering. Update it to see and change "
+                                "what a blocked agent is told."))
     return dict(scopes=scopes, views=views)
 
 

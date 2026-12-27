@@ -275,6 +275,9 @@ func (a *APIServer) emergencyStopHook(
 	resp.Action, resp.WouldBlock = failedCheckNativeAction(ctx, profile, connectorName, req, true)
 	resp.steering = a.sourceHookSteering(ctx, connectorName, req, resp, guardrail.SourceEmergencyStop)
 	resp = a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, applySteeringSentence(reason, "", resp.steering))
+	if copilotBlockedPromptRewrite(req, "action", "block") {
+		resp = withCopilotPromptSteering(resp)
+	}
 	return resp, true
 }
 

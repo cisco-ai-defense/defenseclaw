@@ -195,7 +195,8 @@ func TestFoldedAfterToolBlockDoesNotContradictItsSteering(t *testing.T) {
 // A fold words a block's steering from the rules the answer had and the
 // added rules that enforce, and renders it on the wire; a source's steering,
 // an advisory finding and a committed chain block keep what the answer had;
-// steering off and an unsteered connector get none.
+// steering off and an unsteered connector get none. A confirmation the agent
+// cannot ask is steered as one until a rule makes it a block of its own.
 func TestFoldedHookAnswerSteering(t *testing.T) {
 	steeringTestHome(t)
 	on, off := true, false
@@ -216,8 +217,16 @@ func TestFoldedHookAnswerSteering(t *testing.T) {
 	if len(ruleBlock.steering.EntryIDs) != 1 || sourceBlock.steering.Sentence == "" {
 		t.Fatalf("answers before the fold: %+v; %+v", ruleBlock.steering, sourceBlock.steering)
 	}
-	source, _ := guardrail.LoadRulePack("")
-	blockList, _ := source.SteeringIndex().Source(guardrail.SourceBlockList)
+	blockList := builtinSourceSteering(t, guardrail.SourceBlockList)
+
+	claude, claudeCtx := steeringAPI(t, steeringClaudeCodeConfig(&on), "claudecode")
+	claudeProfile := claude.hookProfileForConnector("claudecode")
+	claudeReq := agentHookRequest{ConnectorName: "claudecode", HookEventName: "PreToolUse", Payload: map[string]any{"permission_mode": "bypassPermissions"}}
+	unasked := claude.mergeAgentHookFindings(claudeCtx, claudeProfile, claudeReq, allow, advisory, "confirm")
+	approval := builtinSourceSteering(t, guardrail.SourceApprovalUnavailable)
+	if unasked.RawAction != "confirm" {
+		t.Fatalf("control: the unasked confirmation is %s/%s", unasked.Action, unasked.RawAction)
+	}
 
 	for _, tc := range []struct {
 		name     string
@@ -238,6 +247,15 @@ func TestFoldedHookAnswerSteering(t *testing.T) {
 		{"a committed chain block", committedAgentHookChainBlock(profile, req,
 			api.mergeAgentHookFindings(ctx, profile, req, ruleBlock, enforcing, guardrailActionBlock)),
 			[]string{remove.ID, upload.ID}, []string{remove.Instead, upload.Instead}},
+		{"a chain needs an approval the agent cannot ask", unasked,
+			[]string{string(guardrail.SourceApprovalUnavailable)}, []string{approval.Instead}},
+		{"an advisory finding joins that confirmation", claude.mergeAgentHookFindings(claudeCtx, claudeProfile, claudeReq, unasked, advisory, guardrailActionAllow),
+			[]string{string(guardrail.SourceApprovalUnavailable)}, []string{approval.Instead}},
+		{"a chain raises that confirmation", claude.mergeAgentHookFindings(claudeCtx, claudeProfile, claudeReq, unasked, enforcing, guardrailActionBlock),
+			[]string{upload.ID}, []string{upload.Instead}},
+		{"a committed chain block of that confirmation", committedAgentHookChainBlock(claudeProfile, claudeReq, unasked), nil, nil},
+		{"that confirmation in a sandbox", claude.mergeAgentHookFindings(sandboxauth.WithRequest(claudeCtx, sandboxauth.Binding{ID: "steer-binding", Connector: "claudecode"}, nil),
+			claudeProfile, claudeReq, allow, advisory, "confirm"), nil, nil},
 		{"steering off", offAPI.mergeAgentHookFindings(offCtx, profile, req, allow, enforcing, guardrailActionBlock), nil, nil},
 		{"an unsteered connector", api.mergeAgentHookFindings(ctx, api.hookProfileForConnector(gatewayconnector.AgentGatewayConnectorName),
 			agentHookRequest{ConnectorName: gatewayconnector.AgentGatewayConnectorName, HookEventName: "PreToolUse"}, allow, enforcing, guardrailActionBlock), nil, nil},
@@ -256,6 +274,9 @@ func TestFoldedHookAnswerSteering(t *testing.T) {
 		}
 		if tc.entries == nil && strings.Contains(tc.got.Reason, "Instead:") {
 			t.Errorf("%s: unsteered answer %q", tc.name, tc.got.Reason)
+		}
+		if tc.got.RawAction != "confirm" && strings.Contains(tc.got.Reason+string(wire), approval.Why) {
+			t.Errorf("%s: a rule's block asks for an approval: %q", tc.name, tc.got.Reason)
 		}
 	}
 }

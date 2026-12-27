@@ -32,6 +32,12 @@ defenseclaw guardrail steer enable --connector codex   # one agent
 
 `defenseclaw guardrail steer disable` turns it off again and keeps your entries. The [Policies panel](/docs/tui#policies-panel-protection-center) of the TUI has the same switch.
 
+`defenseclaw guardrail status` says whether steering is on, and while it is off names the command that turns it on:
+
+```text
+  • steering:   on for Codex, 39 entries, session note on; off for Claude Code - turn on with 'defenseclaw guardrail steer enable'
+```
+
 The command writes `steering_enabled`, which you can also set by hand:
 
 ```yaml title="~/.defenseclaw/config.yaml"
@@ -52,7 +58,7 @@ The gateway applies it on its next reload, with no restart. The narrowest [scope
 | The start of a Codex or Claude Code session | The agent | A [session note](#session-note) with one line for each step to skip, once per session. |
 | The desktop notification of a block that the agent reads | You | `The agent was told:` and the first approved path, after the reason. Nothing when only the asset policy made the block: its notification gives the reason alone. |
 
-Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. In a sandbox, a blocked tool result or prompt carries no steering.
+Outside a sandbox, this text takes the place of `Do not retry it in another form.` where a block has it. In a sandbox, a blocked tool result or prompt carries no steering, nor does a call blocked because it needs your approval.
 
 These events carry steering. Blocks of an agent's other events keep their text.
 
@@ -61,7 +67,7 @@ These events carry steering. Blocks of an agent's other events keep their text.
 | Codex | `PreToolUse`, `PermissionRequest`, `PostToolUse` | `UserPromptSubmit` |
 | Claude Code | `PreToolUse`, `PermissionRequest`, `PostToolUse`, `TaskCreated` | `UserPromptSubmit`, `UserPromptExpansion` |
 | Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile` | `beforeSubmitPrompt` |
-| GitHub Copilot | `preToolUse`, `permissionRequest` | `UserPromptSubmit`, in the VS Code hook format only |
+| GitHub Copilot | `preToolUse`, `permissionRequest` | `userPromptTransformed`, or `UserPromptSubmit` in the VS Code hook format |
 | Devin | `PreToolUse`, `PermissionRequest` | `UserPromptSubmit` |
 | Hermes | `pre_tool_call` | None |
 | Antigravity | `PreToolUse` | None |
@@ -72,9 +78,10 @@ These events carry steering. Blocks of an agent's other events keep their text.
 | [Agents behind the ACP guard](/docs/acp-guard#supported-agents) | None | `session/prompt` |
 
 - **Claude Code tasks.** Claude Code sends `TaskCreated` only with Claude models that have its task tool.
+- **Claude Cowork (Preview).** [Cowork](/docs/connectors/cowork) uses the Claude Code connection, so its blocks carry the same text, but steering is not confirmed to work there yet. Its [approval card](/docs/connectors/cowork#approval-prompts) does not show DefenseClaw's reason.
 - **Blocked tool calls.** Cursor and OpenCode also show you the text. Amp does when you expand the call.
 - **Cursor prompts.** Cursor Agent CLI drops a blocked prompt [without showing why](/docs/connectors/cursor#troubleshooting).
-- **Copilot prompts.** Copilot CLI replaces a blocked prompt with DefenseClaw's notice, which carries no steering. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
+- **Copilot prompts.** In Copilot CLI, DefenseClaw replaces a blocked prompt with a notice and tells the model to reply only with that notice. Steering is the last part of the notice. The hooks that `defenseclaw setup copilot` installs do not use the [VS Code format](/docs/connectors/copilot#github-copilot-in-vs-code) for prompts.
 - **Kiro prompts.** A prompt that Kiro's hook blocks keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
 - **Amp results.** A rule or judge finding in a result is `HIGH` at most, so these findings withhold it only when [`block_at`](/docs/guardrail/thresholds) is `HIGH` or lower. A Cisco AI Defense block or an [emergency stop](/docs/guardrail/emergency-stop) withholds it at any level.
 - **Audit records.** Amp, Claude Code and Cursor report a refused call back to DefenseClaw with the text the agent got. DefenseClaw records it like any other tool result, so the record holds the steering text.
@@ -87,7 +94,9 @@ Some built-in entries offer no alternative to the blocked step: those for creden
 
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
-Alerts, observe-mode answers and approval prompts keep their text. So does a call that is refused only because it needs your approval. An emergency stop blocks in observe mode too, with the same text as in action mode. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
+With [human approval](/docs/guardrail/human-approval) on, DefenseClaw blocks a call that needs your approval when the agent cannot ask you: in Claude Code outside Manual mode, and in Copilot CLI. Steering then gives one text, whatever the rule. It tells the agent not to do the step another way and to do only the steps that do not depend on it. The agent is then to tell you what the step would do, what risk to check and, in Claude Code, how to approve it, and to wait for your decision. A yes in chat does not lift the block. In Claude Code, switch to Manual mode (Shift+Tab) and ask again. With Copilot CLI, run the step yourself.
+
+Alerts, observe-mode answers and approval prompts keep their text. An emergency stop blocks in observe mode too, with the same text as in action mode. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
 
 ## Add or change entries
 
@@ -205,7 +214,7 @@ A block by several rules can match several entries. The text for the most severe
 
 If you set your own `guardrail.block_message`, steering follows it and your text stays as written. End it with a full stop so the two read apart.
 
-To see which entries steered a block, read `steering_ids` in its audit record: `defenseclaw audit export --since 1h | grep steering_ids`. A block that no rule decided names its [source](#steering-in-a-custom-pack) there.
+To see which entries steered a block, read `steering_ids` in its audit record: `defenseclaw audit export --since 1h | grep steering_ids`. A block that no rule decided, or that needed your approval, names its [source](#steering-in-a-custom-pack) there.
 
 ### Session note
 
@@ -267,7 +276,7 @@ source_steering:
 - `version` is `1`. A file with another version, or one that does not match this shape, leaves the pack with no steering of its own and is reported as `steering_invalid`. The pack still loads, and your `guardrail.rules.steering` entries still apply.
 - A `steering.yaml` over 1 MiB, or one the gateway cannot open, fails the whole pack, as any other file of the pack does ([Add your own pack](/docs/guardrail/rules#add-your-own-pack)).
 - `steering` entries take the keys above, plus `note`: the session-note line, in place of `instead`, with the same limit of 16 to 200 bytes.
-- `source_steering` steers a block that no rule decided. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
+- `source_steering` steers a block that no rule decided, and one that needed your approval. Each entry needs `source`, `why` and `instead`; `task_continues: false` leaves out `Only this action was blocked`, and on a blocked prompt the line about sending the message again. A source you leave out gets no steering.
 
 | `source` | The block |
 | --- | --- |
@@ -279,6 +288,7 @@ source_steering:
 | `malformed` | A prompt, call or tool result in a format DefenseClaw cannot read. Only the native hook shows this text (see below). |
 | `evaluation_fault` | A check that failed with an internal error |
 | `judge_unavailable` | A model review the policy requires that gave no answer |
+| `approval_unavailable` | A call that needs your approval, in Claude Code outside Manual mode or in Copilot CLI |
 | `cascade_review` | An action the layered review could not confirm is safe |
 
 On Windows, every steered agent uses the native hook except Amp, OpenCode and OpenClaw. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering, and so do the Amp, OpenCode and OpenClaw plugins on every system.
