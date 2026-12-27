@@ -3749,7 +3749,7 @@ func (a *APIServer) mergeAgentHookFindings(
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
 	next.blockMessage = resp.blockMessage
-	return withHookSteering(profile, req, next, a.foldedHookSteering(ctx, req, resp.steering, findings, next))
+	return withHookSteering(profile, req, next, a.foldedHookSteering(ctx, req, steeringOfBlock(resp), findings, next))
 }
 
 func committedAgentHookChainBlock(
@@ -3776,7 +3776,7 @@ func committedAgentHookChainBlock(
 	next.SuppressNotification = resp.SuppressNotification
 	next.aiDefenseEnforced = resp.aiDefenseEnforced && next.Action == "block"
 	next.blockMessage = resp.blockMessage
-	return withHookSteering(profile, req, next, resp.steering)
+	return withHookSteering(profile, req, next, steeringOfBlock(resp))
 }
 
 func committedAgentHookChainPanicBlock(

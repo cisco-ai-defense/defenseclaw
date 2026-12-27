@@ -81,6 +81,7 @@ const (
 	SourceMalformed           SteeringSource = "malformed"
 	SourceEvaluationFault     SteeringSource = "evaluation_fault"
 	SourceJudgeUnavailable    SteeringSource = "judge_unavailable"
+	SourceApprovalUnavailable SteeringSource = "approval_unavailable"
 	SourceCascadeReview       SteeringSource = "cascade_review"
 	SourceProxyUninspectable  SteeringSource = "proxy_uninspectable"
 	SourceProxyRefusedHistory SteeringSource = "proxy_refused_history"
@@ -88,7 +89,8 @@ const (
 
 var steeringSources = []SteeringSource{
 	SourceBlockList, SourceMCPAdmission, SourceAssetPolicy, SourceEmergencyStop, SourceOversize, SourceMalformed,
-	SourceEvaluationFault, SourceJudgeUnavailable, SourceCascadeReview, SourceProxyUninspectable, SourceProxyRefusedHistory,
+	SourceEvaluationFault, SourceJudgeUnavailable, SourceApprovalUnavailable, SourceCascadeReview, SourceProxyUninspectable,
+	SourceProxyRefusedHistory,
 }
 
 // SourceSteering is the steering of a block that carries no rule ID.
