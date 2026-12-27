@@ -28,6 +28,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/inventory"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -70,6 +71,9 @@ func TestSidecarLateAIDefense2EnvConfigRefreshesAgentInstalls(t *testing.T) {
 	if managed.IsStandaloneProfile(managed.DefaultEnterpriseProfile(runtime.GOOS)) {
 		t.Skip("Secure Client is unavailable on this OS")
 	}
+	// Loading a Secure Client profile turns on strict hook contract
+	// resolution for the whole process; later tests expect it off.
+	t.Cleanup(func() { connector.SetStrictHookContractResolution(false) })
 	withAvcAgentGate(t, false)
 	t.Setenv("DEFENSECLAW_ENV_CONFIG_SKIP_TRUST", "1")
 	fixture := newSidecarV8BootstrapFixture(t, 8, "")
