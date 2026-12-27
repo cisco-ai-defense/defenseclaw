@@ -3650,24 +3650,15 @@ func (a *APIServer) handleInspectTool(w http.ResponseWriter, r *http.Request) {
 }
 
 // openClawInspectSteering is the steering of verdict when it blocks a call of
-// the OpenClaw plugin, which shows the agent the answer's reason. A
-// confirmation is a block only for a caller that cannot ask the person
-// (resolveOpenClawInspectConfirm); the plugin has OpenClaw ask. The
+// the OpenClaw plugin, which shows the agent the answer's reason. The
 // install-window block names its own next step, and a caller that asks for raw
 // evidence is a person who reads the reason as recorded.
 func (a *APIServer) openClawInspectSteering(r *http.Request, connector string, verdict *ToolInspectVerdict) steeringResult {
-	if connector != "openclaw" || verdict.Action != guardrailActionBlock ||
+	if connector != "openclaw" || verdict.Action != guardrailActionBlock || verdict.RawAction != guardrailActionBlock ||
 		slices.Contains(verdict.Findings, hookInstallWindowStrictRuleID) || wantsReveal(r) {
 		return steeringResult{}
 	}
-	policy := sinkPolicyFor(r.Context(), verdict.RedactionEnabled)
-	switch verdict.RawAction {
-	case guardrailActionBlock:
-		return a.steeringFor(r.Context(), connector, steerBlock, verdict, policy)
-	case guardrailActionConfirm:
-		return a.unaskedSteering(r.Context(), connector, steerBlock, policy)
-	}
-	return steeringResult{}
+	return a.steeringFor(r.Context(), connector, steerBlock, verdict, sinkPolicyFor(r.Context(), verdict.RedactionEnabled))
 }
 
 // inspectSteeringDetail names steering in the audit row of a direct inspect
