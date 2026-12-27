@@ -301,8 +301,11 @@ func (a *APIServer) foldedHookSteering(ctx context.Context, req agentHookRequest
 
 // unaskedSteering is the steering of a confirmation that is a block only
 // because the agent cannot ask the person. A sandbox call keeps its answer.
+// OpenCode runs a call it cannot ask about, so its block is of a call whose
+// MCP server it cannot tell (openCodeProfileMapVerdict), and no approval
+// would lift that.
 func (a *APIServer) unaskedSteering(ctx context.Context, connector string, outcome steeringOutcome, policy redaction.SinkPolicy) steeringResult {
-	if outcome != steerBlock {
+	if outcome != steerBlock || connector == "opencode" {
 		return steeringResult{}
 	}
 	return a.sourceSteeringFor(ctx, connector, outcome, guardrail.SourceApprovalUnavailable, policy)

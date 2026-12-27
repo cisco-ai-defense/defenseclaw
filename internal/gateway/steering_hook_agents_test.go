@@ -528,7 +528,8 @@ func TestSteeredSecondDelivery(t *testing.T) {
 // Copilot CLI cannot ask, so its hook denies a call that needs an approval,
 // and that denial has the agent wait for the user's decision. The question or
 // the alert that the other events give carries no steering, nor does an
-// observed call.
+// observed call. OpenCode's block of a call whose MCP server it cannot tell
+// is not for want of an approval, so it does not have the agent ask for one.
 func TestConfirmTurnedIntoADenyCarriesSteering(t *testing.T) {
 	steeringTestHome(t)
 	gateways := steeredAgentGateways(t)
@@ -555,6 +556,11 @@ func TestConfirmTurnedIntoADenyCarriesSteering(t *testing.T) {
 		agentHook(t, "copilot", "preToolUse").with("", steeringConfirmCommand, nil))
 	if observed["raw_action"] != "confirm" || observed["action"] != "allow" {
 		t.Errorf("control: observe mode answers %v", observed)
+	}
+	ambiguous := checkUnsteered(t, gateways["opencode"], agentHook(t, "opencode", "tool.execute.before").with("", steeringConfirmCommand,
+		map[string]any{"mcp_identity_status": "ambiguous"}))
+	if ambiguous["raw_action"] != "confirm" || ambiguous["action"] != "block" {
+		t.Errorf("control: an ambiguous MCP server answers %v", ambiguous)
 	}
 }
 
