@@ -44,13 +44,16 @@ struct PolicyCatalogSnapshot: Decodable, Sendable {
 }
 
 struct PolicyCatalogView: Decodable, Sendable {
-    static let identifiers = ["posture", "optin", "chains", "families", "policies", "packs", "sandbox_packs"]
-    static let titles = ["Posture", "Opt-in packs", "Chains", "Rule families", "Policies", "Rule packs", "Sandbox packs"]
+    static let identifiers = ["posture", "optin", "steering", "chains", "families", "policies", "packs", "sandbox_packs"]
+    static let titles = ["Posture", "Opt-in packs", "Steering", "Chains", "Rule families", "Policies", "Rule packs", "Sandbox packs"]
     var id: String
     var scope: String
     var title: String
     var columns: [String]
     var rows: [PolicyCatalogRow]
+    /// What applies to the whole scope, and the changes to it.
+    var status: String
+    var actions: [PolicyCatalogAction]
     var empty: String
     var error: String
 }
@@ -86,6 +89,7 @@ struct PolicyCatalogAction: Decodable, Sendable, Identifiable {
                   validationArguments.last == "--json" else { return false }
         }
         if !mutation { return arguments.prefix(2) == ["guardrail", "validate-pack"] && arguments.last == "--json" }
+        if arguments.prefix(2) == ["guardrail", "steer"] { return ["enable", "disable"].contains(arguments[2]) }
         if arguments[0] == "guardrail" {
             return ["mode", "block-at", "alert-at", "hilt", "use-pack", "protection"].contains(arguments[1])
         }

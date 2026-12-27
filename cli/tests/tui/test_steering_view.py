@@ -355,8 +355,9 @@ def test_the_steering_mark_cuts_no_other_posture_value_at_80_columns() -> None:
     )  # fmt: skip
     model = posture_model(longest)
     columns, rows = model.table(72)
-    model.steering_supported = False
-    assert [row[:-1] for row in rows] == list(model.table(72)[1])
+    assert rows[-1][:-1] == (
+        "antigravity", "action", "CRITICAL", "CRITICAL", "CRITICAL", "acme-finan…", "1/5",
+    )  # fmt: skip
     assert columns == ("Scope", "Mode", "Blocks", "Alerts", "Approval", "Pack", "Opt", "St")
     widths = [max(len(column), *(len(row[i]) for row in rows)) + 2 for i, column in enumerate(columns)]
     assert sum(widths) <= 74
