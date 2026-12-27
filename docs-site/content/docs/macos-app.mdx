@@ -45,6 +45,23 @@ Quit the app and drag **DefenseClawMac** from **Applications** to the Trash. Tha
 - The menu-bar popover shows the gateway state, each connector's mode with its call and block counts, and recent events, with **Open DefenseClaw**, **Ack All**, **Pause** and **Quit**.
 - Closing the main window keeps DefenseClaw running in the menu bar.
 
+### Steering view (Preview)
+
+[Steering](/docs/guardrail/steering) tells a blocked agent why, and what to do instead. It is off by default and never changes what is blocked.
+
+Open **Policies**, set **View** to **Steering**, then pick a **Scope**: the global setting or one connector.
+
+| Where | What you see and do |
+| --- | --- |
+| Line above the list | Whether steering is on for the scope, and how many entries are on. The button beside it turns steering on or off for the scope |
+| First row | The [session note](/docs/guardrail/steering#session-note), where a new session gets one |
+| Other rows | One entry each: its state, where it comes from and what the agent is told to do instead |
+| Details of a selected entry | The exact text a blocked agent gets. **Actions → Steering** turns the entry on or off |
+
+- Each change shows its `defenseclaw guardrail steer` command and waits for **Apply change**.
+- **Posture** also shows each scope's steering, and its **Actions → Steering** has the same switch.
+- To add, reword or remove an entry, use the [`defenseclaw guardrail steer`](/docs/guardrail/steering#add-or-change-entries) commands.
+
 ## Root-owned files
 
 The app never starts the gateway as root. If it finds files in `~/.defenseclaw`, or agent config files in your home, owned by root, it asks for administrator approval once and hands them back to your account.
