@@ -87,7 +87,8 @@ func (g *blockMessageGateway) answer(t *testing.T, surface, blockMessage, text s
 		g.lanes(api, cfg)
 	}
 	ctx := withPinnedGeneration(t.Context(), &Generation{Config: cfg, activeRules: g.rules,
-		RulePacks: map[string]*guardrail.RulePack{"global": g.pack}})
+		RulePacks:       map[string]*guardrail.RulePack{"global": g.pack},
+		registeredRules: map[string]*compiledRulePackCategories{}}) // not the ones another test left for the connector
 	input := map[string]interface{}{"command": "cat notes.md"}
 	if at.connector == "codex" {
 		r := api.evaluateCodexHook(ctx, codexHookRequest{HookEventName: at.event, SessionID: "s", CWD: g.cwd,
