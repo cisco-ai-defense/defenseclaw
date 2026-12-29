@@ -1089,40 +1089,41 @@ func TestHookConfigGuard_DoesNotReportRepairWhenClaudePolicyStillDisablesHooks(t
 	guard.Start(ctx, conn, opts)
 	t.Cleanup(guard.Stop)
 
-	// Queue a target-file removal and then replace its watched directory
-	// before the debounce fires. The effective-policy resolver must diagnose
-	// the explicit disabling source without trying to fight administrator/user
-	// policy by rewriting hooks underneath it.
-	if err := os.Remove(settingsPath); err != nil {
-		t.Fatalf("remove Claude settings: %v", err)
-	}
-	if err := os.RemoveAll(settingsDir); err != nil {
-		t.Fatalf("remove watched Claude directory: %v", err)
-	}
-	if err := os.MkdirAll(settingsDir, 0o700); err != nil {
-		t.Fatalf("recreate Claude directory: %v", err)
-	}
-	if err := os.WriteFile(settingsPath, []byte("{\"disableAllHooks\":true}\n"), 0o600); err != nil {
-		t.Fatalf("restore disabled Claude settings: %v", err)
-	}
+	// Keep watcher processing behind the directory replacement. The guard
+	// must evaluate the completed policy even if the filesystem operations
+	// take longer than a debounce window on a loaded runner.
+	disabledSettings := []byte(`{"disableAllHooks":true}` + "\n")
+	func() {
+		guard.mu.Lock()
+		defer guard.mu.Unlock()
+		if err := os.Remove(settingsPath); err != nil {
+			t.Fatalf("remove Claude settings: %v", err)
+		}
+		if err := os.RemoveAll(settingsDir); err != nil {
+			t.Fatalf("remove watched Claude directory: %v", err)
+		}
+		if err := os.MkdirAll(settingsDir, 0o700); err != nil {
+			t.Fatalf("recreate Claude directory: %v", err)
+		}
+		if err := os.WriteFile(settingsPath, disabledSettings, 0o600); err != nil {
+			t.Fatalf("restore disabled Claude settings: %v", err)
+		}
+	}()
 
-	// An inactive effective policy can fail before Setup or during its
-	// post-Setup verification. In either case the diagnostic callback is the
-	// guard's completed evaluation, independent of runner scheduling.
-	failure := <-diagnostics
-	if !strings.Contains(failure, "disableAllHooks=true") || !strings.Contains(failure, settingsPath) {
-		t.Fatalf("guard did not report the exact policy-blocked source (failure=%q)", failure)
+	select {
+	case failure := <-diagnostics:
+		if !strings.Contains(failure, "disableAllHooks=true") || !strings.Contains(failure, settingsPath) {
+			t.Fatalf("guard did not report the exact policy-blocked source (failure=%q)", failure)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("guard did not report the effective policy blocking Claude hooks")
 	}
 	data, err = os.ReadFile(settingsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var blocked map[string]interface{}
-	if err := json.Unmarshal(data, &blocked); err != nil {
-		t.Fatal(err)
-	}
-	if _, hooksRestored := blocked["hooks"]; hooksRestored {
-		t.Fatal("guard rewrote hooks even though the effective source explicitly disabled them")
+	if !bytes.Equal(data, disabledSettings) {
+		t.Fatalf("guard rewrote disabled Claude settings: %s", data)
 	}
 
 	select {

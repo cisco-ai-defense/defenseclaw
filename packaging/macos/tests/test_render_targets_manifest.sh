@@ -10,6 +10,9 @@
 
 . "${PKG_DIR}/lib/installer_lib.sh"
 
+# Make absent-app cases independent of software installed on the test host.
+_claude_desktop_is_machine_installed() { return 1; }
+
 # Test uses fixed support dir so paths stay comparable across runs.
 TEST_SUPPORT="/opt/cisco/secureclient/defenseclaw"
 TEST_RUNTIME="${TEST_SUPPORT}/runtime"
@@ -173,6 +176,40 @@ t_unversioned_but_present_emits_row_with_empty_version() {
   local count
   count="$(printf '%s\n' "${out}" | grep -c "^  - user:" || true)"
   assert_eq "${count}" "1" "exactly one target row emitted via presence fallback"
+}
+
+t_cowork_machine_app_enrolls_before_engine() {
+  discover_agent_version() { printf ''; }
+  local test_home users out
+  test_home="$(mktest_tmp)"
+  users="alice:501:20:${test_home}"
+  out="$(render_targets_manifest "${TEST_SUPPORT}" "claudecode" "${users}")"
+  assert_not_contains "${out}" 'connector: "claudecode"' "missing Desktop and CLI leave no Claude target"
+
+  out="$(
+    _claude_desktop_is_machine_installed() { return 0; }
+    render_targets_manifest "${TEST_SUPPORT}" "claudecode,codex" "${users}"
+  )"
+  assert_contains "${out}" 'connector: "claudecode"' "Desktop-only Claude target exists before engine download"
+  assert_contains "${out}" 'agent_version: ""' "Desktop app version is not reported as the engine version"
+  assert_not_contains "${out}" 'connector: "codex"' "Desktop does not create unrelated targets"
+}
+
+t_cowork_desktop_engine_takes_precedence() {
+  local test_home users engine out
+  test_home="$(mktest_tmp)"
+  users="alice:501:20:${test_home}"
+  engine="${test_home}/Library/Application Support/Claude/claude-code/2.1.317/claude.app/Contents/MacOS/claude"
+  mkdir -p "$(dirname "${engine}")"
+  touch "${engine}"
+  chmod +x "${engine}"
+  out="$(
+    . "${PKG_DIR}/lib/installer_lib.sh"
+    _claude_desktop_is_machine_installed() { return 0; }
+    render_targets_manifest "${TEST_SUPPORT}" "claudecode" "${users}"
+  )"
+  assert_contains "${out}" 'connector: "claudecode"' "Desktop engine alone is discovered"
+  assert_contains "${out}" 'agent_version: "2.1.317"' "installed engine version takes precedence"
 }
 
 t_presence_fallback_covers_codex_history() {
@@ -541,6 +578,8 @@ run_case "empty connector list still emits valid manifest"      t_empty_connecto
 run_case "absent connectors are skipped (partial-box render)"   t_absent_connector_skipped_partial_box
 run_case "all connectors absent yields zero rows"               t_all_connectors_absent_yields_zero_rows
 run_case "unversioned but present emits row with empty version" t_unversioned_but_present_emits_row_with_empty_version
+run_case "signed Claude Desktop enrolls before the engine"      t_cowork_machine_app_enrolls_before_engine
+run_case "Claude Desktop engine version takes precedence"      t_cowork_desktop_engine_takes_precedence
 run_case "presence fallback covers ~/.codex/history.jsonl"      t_presence_fallback_covers_codex_history
 run_case "DefenseClaw-prepared state alone doesn't trigger fallback" t_defenseclaw_prepared_state_does_not_trigger_fallback
 run_case "legacy prepared dir + CLI use → fallback fires"       t_legacy_prepared_dir_then_cli_use_triggers_fallback

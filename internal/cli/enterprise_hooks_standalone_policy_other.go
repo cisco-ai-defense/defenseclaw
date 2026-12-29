@@ -17,7 +17,12 @@ import (
 // reconcile on other platforms (the standalone Unix guardian has its own),
 // except the watch loop's tamper check.
 
-func enterpriseHookStandalonePlatformPrepare(io.Writer) error { return nil }
+// macOS Secure Client uses the shared reconcile to repair its Cowork policy.
+var enterpriseHookUnixPlatformPrepare = func() error { return nil }
+
+func enterpriseHookStandalonePlatformPrepare(io.Writer) error {
+	return enterpriseHookUnixPlatformPrepare()
+}
 
 // enterpriseHookStandalonePlatformClearStaleOffRoster has no equivalent
 // outside the Windows standalone guardian.

@@ -909,10 +909,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		ctx = withToolChainHookCapture(ctx, req.toolChain)
 		ctx = withSandboxCoverage(ctx)
 		ctx = withAgentHost(ctx, r.Header)
-		// Secure Client hook audit keeps the shape of main.
-		if coworkInspected(a.decisionConfig(ctx)) {
-			ctx = withCowork(ctx, r.Header, connectorName)
-		}
+		ctx = withCowork(ctx, r.Header, connectorName)
 		ctx = enrichAgentHookContext(ctx, req)
 		ctx = withHookToolCallCapture(ctx, &hookToolCallCapture{})
 		ctx = withHookPanicCapture(ctx)
