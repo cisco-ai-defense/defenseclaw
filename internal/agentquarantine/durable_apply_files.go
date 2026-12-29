@@ -31,7 +31,16 @@ type ProvisionedDirectiveFiles struct {
 	ValidatePrivateState  func(string) error
 	ProtectProjection     func(string) error
 	ValidateProjection    func(string) error
+	PrivateProtection     *DirectivePrivateProtection
 	WriteDurablePublished func(path string, data []byte, mode os.FileMode, publish func(tmp string) error) error
+}
+
+// DirectivePrivateProtection binds private state to a platform's installed
+// service permissions. The default uses the platform's safefile permissions.
+type DirectivePrivateProtection struct {
+	ValidateDirectory func(string) error
+	ValidateFile      func(string) error
+	ProtectFile       func(string) error
 }
 
 // NewProvisionedDirectiveStore binds fixed state and projection filenames in
@@ -48,10 +57,22 @@ func NewProvisionedDirectiveStore(binding ProvisionedDirectiveFiles) (VerifiedDi
 	if binding.WriteDurablePublished == nil {
 		return nil, errors.New("installed durable quarantine writer is required")
 	}
+	privateProtection := DirectivePrivateProtection{
+		ValidateDirectory: safefile.ValidatePrivateDirectory,
+		ValidateFile:      safefile.ValidatePrivateFile,
+		ProtectFile:       safefile.ProtectFile,
+	}
+	if binding.PrivateProtection != nil {
+		privateProtection = *binding.PrivateProtection
+		if privateProtection.ValidateDirectory == nil || privateProtection.ValidateFile == nil || privateProtection.ProtectFile == nil {
+			return nil, errors.New("complete installed private quarantine permissions are required")
+		}
+	}
 	files := protectedApplyFiles{
 		privateDir: binding.PrivateDirectory, projectionDir: binding.ProjectionDirectory,
 		validateDirectory: binding.ValidateDirectory, validatePrivateState: binding.ValidatePrivateState,
 		protectProjection: binding.ProtectProjection, validateProjection: binding.ValidateProjection,
+		privateProtection:     privateProtection,
 		writeDurablePublished: binding.WriteDurablePublished,
 	}
 	if err := files.checkPrivateDirectory(); err != nil {
@@ -70,6 +91,7 @@ type protectedApplyFiles struct {
 	validatePrivateState  func(string) error
 	protectProjection     func(string) error
 	validateProjection    func(string) error
+	privateProtection     DirectivePrivateProtection
 	writeDurablePublished func(path string, data []byte, mode os.FileMode, publish func(tmp string) error) error
 }
 
@@ -77,11 +99,11 @@ func (files protectedApplyFiles) checkPrivateDirectory() error {
 	if err := files.validateDirectory(files.privateDir); err != nil {
 		return err
 	}
-	return safefile.ValidatePrivateDirectory(files.privateDir)
+	return files.privateProtection.ValidateDirectory(files.privateDir)
 }
 
 func (files protectedApplyFiles) checkPrivateState(path string) error {
-	if err := safefile.ValidatePrivateFile(path); err != nil {
+	if err := files.privateProtection.ValidateFile(path); err != nil {
 		return err
 	}
 	return files.validatePrivateState(path)
@@ -107,7 +129,7 @@ func (files protectedApplyFiles) WriteState(data []byte) error {
 	}
 	path := filepath.Join(files.privateDir, persistedStateName)
 	return files.writeDurablePublished(path, data, 0o600, func(candidate string) error {
-		if err := safefile.ProtectFile(candidate); err != nil {
+		if err := files.privateProtection.ProtectFile(candidate); err != nil {
 			return err
 		}
 		return files.checkPrivateState(candidate)

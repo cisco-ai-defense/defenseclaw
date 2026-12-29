@@ -13,7 +13,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
-const darwinQuarantineProjectionPath = managed.DarwinManagedInstallRoot + "/quarantine/" + LegacyHookProjectionName
+// DarwinHookProjectionDirectory is the machine-owned directory shared with the installed hook.
+const DarwinHookProjectionDirectory = managed.DarwinManagedInstallRoot + "/quarantine"
+
+const darwinQuarantineProjectionPath = DarwinHookProjectionDirectory + "/" + LegacyHookProjectionName
 
 // ReadDarwinHookProjection reads the protected projection at the fixed macOS
 // Secure Client install. The projection contains only product flags.
@@ -25,13 +28,13 @@ func ReadDarwinHookProjection() (HookProjection, bool) {
 // before it uses the host's quarantine projection.
 func DarwinSecureClientGatewayTrusted(executable string) bool {
 	return executable == managed.DarwinManagedInstallRoot+"/bin/defenseclaw-gateway" &&
-		trustedDarwinQuarantinePath(executable)
+		DarwinQuarantinePathTrusted(executable, false)
 }
 
 func readDarwinHookProjectionFile(path string) (HookProjection, bool) {
 	// Missing state is the ordinary case before the feature is enabled. Skip
 	// the ancestor ACL checks until there is a projection to read.
-	if _, err := os.Lstat(path); err != nil || !trustedDarwinQuarantinePath(path) {
+	if _, err := os.Lstat(path); err != nil || !DarwinQuarantinePathTrusted(path, false) {
 		return HookProjection{}, false
 	}
 	raw, err := safefile.ReadRegularFileBounded(path, maxHookProjectionSize)
@@ -41,19 +44,25 @@ func readDarwinHookProjectionFile(path string) (HookProjection, bool) {
 	return decodeHookProjection(raw)
 }
 
-// The paths are fixed install paths. Walk from the root to prevent an
+// DarwinQuarantinePathTrusted walks a fixed installed path from the root to prevent an
 // untrusted ancestor from replacing a directory after we check it. Unlike
 // the shared installer trust walks, every ancestor's owner, mode and ACL
 // are enforced here. ValidatePathACL caches clean inode metadata verdicts.
-func trustedDarwinQuarantinePath(path string) bool {
+func DarwinQuarantinePathTrusted(path string, directory bool) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
 	current := "/"
 	if !trustedDarwinQuarantineElement(current, true) {
 		return false
 	}
+	if path == current {
+		return directory
+	}
 	parts := strings.Split(strings.TrimPrefix(path, current), "/")
 	for i, part := range parts {
 		current = filepath.Join(current, part)
-		if !trustedDarwinQuarantineElement(current, i < len(parts)-1) {
+		if !trustedDarwinQuarantineElement(current, directory || i < len(parts)-1) {
 			return false
 		}
 	}
