@@ -35,8 +35,8 @@
     "/usr/local/lib/defenseclaw/hooks/_hardening.sh": {
       "mode": "-rw-r--r--",
       "owner": "root",
-      "size": 203588,
-      "sha256": "8cbaa6cb3fb9979db29562fbb6c10ec90a3395998ed4bd2b1719220a232a4bfe"
+      "size": 205185,
+      "sha256": "29697544b556ee563c6f5a60b7374cde2b6b964b417fbdb67b9d143aaf878d0e"
     },
     "/usr/local/lib/defenseclaw/hooks/_sandbox.sh": {
       "mode": "-rw-r--r--",

@@ -436,6 +436,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 		// What a standalone hook read in its user's home for asset_policy
 		// (skill names, the MCP server definition): claims, never authority.
 		r = r.WithContext(withClaimedAssetFacts(r.Context(), r.Header))
+		if a.scannerCfg != nil && a.scannerCfg.SecureClientIntegration() && agentInspectRouteActive() {
+			r = r.WithContext(withAgentInspectMCPDestination(r.Context(), r.Header.Get(hookexec.MCPDestinationHeader)))
+		}
 		// A standalone hook reporting a call it refused itself (too large to
 		// inspect): recorded, never evaluated. Secure Client hooks send none.
 		r = r.WithContext(withHookSideRefusal(r.Context(), r.Header))
