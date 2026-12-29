@@ -4,6 +4,8 @@
 
 package agentquarantine
 
+import "github.com/defenseclaw/defenseclaw/internal/avcagentid"
+
 type quarantineProduct int
 
 const (
@@ -35,6 +37,17 @@ func connectorProduct(connector string) (quarantineProduct, bool) {
 func SupportsConnectorOn(goos, connector string) bool {
 	_, ok := connectorProduct(connector)
 	return ok && (goos == "darwin" || goos == "windows")
+}
+
+// SupportsProductKey reports whether a discovered product has Secure Client
+// quarantine enforcement. AID may also send directives for other products.
+func SupportsProductKey(productKey string) bool {
+	for _, connector := range productConnectors {
+		if avcagentid.ProductKey(connector) == productKey {
+			return true
+		}
+	}
+	return false
 }
 
 // CanBlockHook covers the native hooks that can prevent a new action. Callers

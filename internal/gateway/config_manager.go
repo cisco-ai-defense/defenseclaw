@@ -232,9 +232,11 @@ type ConfigManager struct {
 	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
 	aidEndpointConfigWake chan struct{}
 	// Guarded by mu; invalidates requests spanning an origin or interval change.
-	aidEndpointConfigEpoch    uint64
-	aidEndpointGenerationPath string
-	aidEndpointGeneration     *aidEndpointGenerationState
+	aidEndpointConfigEpoch uint64
+	// Guarded by mu and installed only while an authenticated quarantine poll is active.
+	aidEndpointQuarantineCancel context.CancelFunc
+	aidEndpointGenerationPath   string
+	aidEndpointGeneration       *aidEndpointGenerationState
 	// Guarded by mu; retains trusted AVC values before the API overlay.
 	lastAcceptedAIDEnvConfig config.EnvConfig
 	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
@@ -1771,6 +1773,9 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 			}
 		}
 	}
+	if envOverlayErr != nil && m.aidEndpointQuarantineCancel != nil {
+		m.aidEndpointQuarantineCancel()
+	}
 	if envOverlayErr != nil && reason == endpointConfigReloadReason {
 		// The retained AVC snapshot cannot adopt this response. Reject the
 		// poll so its candidate is rolled back before it can be persisted.
@@ -2117,6 +2122,12 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 		version.BumpGeneration()
 	}
 	m.current.Store(cloneConfig(next))
+	if oldCfg != nil && m.aidEndpointQuarantineCancel != nil &&
+		(oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
+			oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval() ||
+			!next.SecureClientIntegration() || !next.AIDefense2()) {
+		m.aidEndpointQuarantineCancel()
+	}
 	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
 		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
 		m.aidEndpointConfigEpoch++
