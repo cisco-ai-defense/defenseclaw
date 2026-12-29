@@ -771,7 +771,7 @@ func TestAgentInspect_ToolStepWithoutToolGoesToV1(t *testing.T) {
 	t.Run("route of a tool call", func(t *testing.T) {
 		useAgentInspect(t, true, testSurfaceID, agentIDResolved)
 		ctx := withAgentInspectStep(t.Context(), agentToolCallStep(" ", "", json.RawMessage(`{"command":"ls"}`), false))
-		if got := agentInspectToolCallRoute(ctx); got != agentStepToV1 {
+		if got := agentInspectToolStepRoute(ctx, agentStepToolCall); got != agentStepToV1 {
 			t.Fatalf("route = %v, want agentStepToV1", got)
 		}
 	})
@@ -848,7 +848,7 @@ func TestAgentInspect_ToolCallPastBodyLimitIsNotSent(t *testing.T) {
 	correlated, _ := ciscoCorrelatedContext(t)
 	ctx, skip := withAgentInspectSkip(withAgentInspectStep(correlated, step))
 
-	if got := agentInspectToolCallRoute(ctx); got != agentStepTooLarge {
+	if got := agentInspectToolStepRoute(ctx, agentStepToolCall); got != agentStepTooLarge {
 		t.Fatalf("route = %v, want agentStepTooLarge", got)
 	}
 	if v := c.Inspect(ctx, []ChatMessage{{Role: "user", Content: "x"}}); v != nil {

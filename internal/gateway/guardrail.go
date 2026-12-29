@@ -959,13 +959,15 @@ func inspectCisco(ctx context.Context, client Inspector, messages []ChatMessage)
 	return v
 }
 
-// withoutAIDToolCalls copies messages with ToolCalls cleared, leaving the
-// caller's slice untouched.
+// withoutAIDToolCalls copies messages with ToolCalls and ToolCallID cleared,
+// leaving the caller's slice untouched: both clients send a tool message's id
+// when it is set, and an id must never travel without its call.
 func withoutAIDToolCalls(messages []ChatMessage) []ChatMessage {
 	out := make([]ChatMessage, len(messages))
 	copy(out, messages)
 	for i := range out {
 		out[i].ToolCalls = nil
+		out[i].ToolCallID = ""
 	}
 	return out
 }
