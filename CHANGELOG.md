@@ -15,6 +15,7 @@ for current behavior.
 - **Managed AI Defense Agent Inspect (v2) routing, product surface IDs, and Splunk AO trace export (`#1550`, `#1571`, `#1575`, `#1579`, `#1581`, `#1582`).** Managed inspection supports routing to AI Defense Agent Inspect (v2) with `ACTION_*` verdict parsing, blank-message filtering, nameless tool fallback, product surface ID reporting, and Splunk AO trace export.
 
 ### Changed
+- **Secure Client AO export can use the endpoint Config API.** If AVC omits the AO proxy setting, the gateway can start exporting traces to the HTTPS proxy returned by AI Defense 2.0. Set `cisco_ai_defense_otel_proxy_endpoint` to an empty string in `env_config.json` to keep AO export off.
 - **`guardrail disable` is described as turning off inspection.** The CLI reference, the `guardrail disable` help and the TUI Setup hint called it a kill switch, the opposite of what it does; Emergency Stop is the command that blocks.
 - **Downgrading:** releases before 1.0.14 refuse `emergency_stop`. A bundle that sets it must be signed with `--min-product-version 1.0.14`; `defenseclaw rollback` sets it aside when downgrading to an earlier 1.0.x release.
 
