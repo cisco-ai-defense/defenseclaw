@@ -112,6 +112,12 @@ A matching action-mode confirmation policy can hold a Computer Use call. **Authe
 
 An authenticated action review waits for DefenseClaw capture and upload work to finish before opening. If that work has not cleared within two seconds, the held action is denied. Automatic monitoring pauses during review. Start a new manual monitoring session after review if you still need it.
 
+## End a Skydive task
+
+In the per-user app, open **Protect** → **Computer Use** and grant Accessibility when prompted. Select **End Skydive task** when the task status is active. The app checks the signed Skydive process and its native Stop controls immediately before dispatch. **Stop requested in Skydive** means macOS accepted the request. The task status refreshes separately. Actions already sent to the target app can still complete.
+
+The control runs independently of Screen Monitoring and TypeSafe. It depends on Skydive's native Accessibility controls. Use the provider's Stop if DefenseClaw cannot confirm that Stop is available.
+
 ## Screen Monitoring (Preview)
 
 Screen Monitoring is available in the unmanaged macOS app and starts off. To enable it, enter a TypeSafe API key and one condition per line under **Screen Monitoring**, then select **Enable Skydive Monitoring and Send to TypeSafe** and grant macOS screen recording access. DefenseClaw saves the rules locally and stores the key in macOS Keychain.

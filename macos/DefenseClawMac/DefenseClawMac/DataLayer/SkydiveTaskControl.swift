@@ -1,0 +1,182 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import AppKit
+import ApplicationServices
+import Security
+
+enum SkydiveTaskControl {
+    enum Status: Equatable, Sendable {
+        case skydiveClosed, permissionRequired, idle, active, unavailable
+    }
+
+    enum StopResult: Equatable, Sendable {
+        case requested, noActiveTask, unavailable
+    }
+
+    private static let bundleID = "com.openai.sky.dive"
+    private static let teamID = "2DC432GLL2"
+    private static let stopLabel = "Stop Skydive"
+
+    nonisolated static func status() -> Status {
+        inspect().status
+    }
+
+    nonisolated static func requestAccessibility() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+    }
+
+    /// Requests the vendor's Stop action for the currently active task.
+    /// AX acceptance does not confirm that Skydive ended the task.
+    nonisolated static func requestStop() -> StopResult {
+        let observation = inspect()
+        guard let stop = observation.stop else {
+            return observation.status == .idle || observation.status == .skydiveClosed ? .noActiveTask : .unavailable
+        }
+        let current = runningApplications()
+        guard current.count == 1, current[0].processIdentifier == stop.pid,
+              current[0].launchDate == stop.launchedAt, verifySignature(pid: stop.pid) else {
+            return .unavailable
+        }
+        do {
+            guard try stop.access.enabled(stop.menuItem) else { return .noActiveTask }
+            guard try stop.access.enabled(stop.button), !current[0].isTerminated else { return .unavailable }
+            try stop.access.prepare(stop.button)
+            return AXUIElementPerformAction(stop.button, kAXPressAction as CFString) == .success ? .requested : .unavailable
+        } catch {
+            return .unavailable
+        }
+    }
+
+    private struct NativeStop {
+        let pid: pid_t
+        let launchedAt: Date
+        let access: AXRead
+        let menuItem: AXUIElement
+        let button: AXUIElement
+    }
+
+    private static func inspect() -> (status: Status, stop: NativeStop?) {
+        let applications = runningApplications()
+        guard !applications.isEmpty else { return (.skydiveClosed, nil) }
+        guard applications.count == 1, let launchedAt = applications[0].launchDate else { return (.unavailable, nil) }
+        let pid = applications[0].processIdentifier
+        guard verifySignature(pid: pid) else { return (.unavailable, nil) }
+        guard AXIsProcessTrusted() else { return (.permissionRequired, nil) }
+
+        let access = AXRead()
+        let application = AXUIElementCreateApplication(pid)
+        do {
+            guard let menu: AXUIElement = try access.attribute(kAXMenuBarAttribute, on: application),
+                  let menuItem = try access.stopControl(in: [menu], role: kAXMenuItemRole),
+                  belongsToApplication(menuItem, pid: pid) else {
+                return (.unavailable, nil)
+            }
+            // The overlay button may remain enabled while idle. Require
+            // the independent native menu item to report an active task.
+            guard try access.enabled(menuItem) else { return (.idle, nil) }
+            guard let windows: [AXUIElement] = try access.attribute(kAXWindowsAttribute, on: application),
+                  let button = try access.stopControl(in: windows, role: kAXButtonRole),
+                  belongsToApplication(button, pid: pid),
+                  try access.enabled(button), try access.canPress(button) else { return (.unavailable, nil) }
+            return (.active, NativeStop(pid: pid, launchedAt: launchedAt, access: access, menuItem: menuItem, button: button))
+        } catch {
+            return (.unavailable, nil)
+        }
+    }
+
+    private static func runningApplications() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter { !$0.isTerminated }
+    }
+
+    private static func belongsToApplication(_ element: AXUIElement, pid: pid_t) -> Bool {
+        var elementPID: pid_t = 0
+        return AXUIElementGetPid(element, &elementPID) == .success && elementPID == pid
+    }
+
+    private static func verifySignature(pid: pid_t) -> Bool {
+        let signingRequirement = #"anchor apple generic and identifier "\#(bundleID)" and certificate leaf[subject.OU] = "\#(teamID)""#
+        var requirement: SecRequirement?
+        var code: SecCode?
+        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
+        guard pid > 0, SecRequirementCreateWithString(signingRequirement as CFString, [], &requirement) == errSecSuccess,
+              let requirement, SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
+              let code else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    private struct AXRead {
+        private struct Unavailable: Error {}
+        private let deadline = DispatchTime.now().uptimeNanoseconds + 1_500_000_000
+
+        func prepare(_ element: AXUIElement) throws {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { throw Unavailable() }
+            let timeout = min(Float(deadline - now) / 1_000_000_000, 0.2)
+            guard AXUIElementSetMessagingTimeout(element, timeout) == .success else { throw Unavailable() }
+        }
+
+        func attribute<T>(_ attribute: String, on element: AXUIElement) throws -> T? {
+            try prepare(element)
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, attribute as CFString, &value) {
+            case .success:
+                guard let typed = value as? T else { throw Unavailable() }
+                return typed
+            case .attributeUnsupported, .noValue:
+                return nil
+            default:
+                throw Unavailable()
+            }
+        }
+
+        func enabled(_ element: AXUIElement) throws -> Bool {
+            guard let enabled: Bool = try attribute(kAXEnabledAttribute, on: element) else { throw Unavailable() }
+            return enabled
+        }
+
+        func canPress(_ element: AXUIElement) throws -> Bool {
+            try prepare(element)
+            var actions: CFArray?
+            guard AXUIElementCopyActionNames(element, &actions) == .success else { throw Unavailable() }
+            return (actions as? [String])?.contains(kAXPressAction) == true
+        }
+
+        func stopControl(in roots: [AXUIElement], role: String) throws -> AXUIElement? {
+            var remaining = roots
+            var match: AXUIElement?
+            var visited = 0
+            while let element = remaining.popLast() {
+                visited += 1
+                guard visited + remaining.count <= 320 else { throw Unavailable() }
+                let elementRole: String? = try attribute(kAXRoleAttribute, on: element)
+                if elementRole == role {
+                    let title: String? = try attribute(kAXTitleAttribute, on: element)
+                    let description: String? = role == kAXButtonRole && title != stopLabel
+                        ? try attribute(kAXDescriptionAttribute, on: element) : nil
+                    if title == stopLabel || description == stopLabel {
+                        guard match == nil else { throw Unavailable() }
+                        match = element
+                    }
+                }
+                let children: [AXUIElement]? = try attribute(kAXChildrenAttribute, on: element)
+                remaining.append(contentsOf: children ?? [])
+            }
+            return match
+        }
+    }
+}

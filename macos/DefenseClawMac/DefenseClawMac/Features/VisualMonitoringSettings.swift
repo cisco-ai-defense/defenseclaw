@@ -64,6 +64,9 @@ struct VisualMonitoringSettings: View {
     var body: some View {
         Form {
             if showsActionReview {
+                if appState.installationMutationsAllowed {
+                    SkydiveTaskControlView()
+                }
                 Section("Action Review") {
                     Text("DefenseClaw opens Action Review when a supported integration holds an action for your decision.")
                     LabeledContent("Approve or cancel", value: "Decide whether the held action proceeds")
