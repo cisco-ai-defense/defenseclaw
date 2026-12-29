@@ -107,7 +107,8 @@ type Adapter struct {
 	discoveryEndpoint string
 	// discoveryFallback is set when the v2 route refused a batch (404 or
 	// 403 not_aid2). This adapter then sends ai.discovery to the v1 route
-	// until it is replaced by the next accepted config generation.
+	// until the next accepted endpoint config response
+	// (ClearDiscoveryFallback) or its replacement.
 	discoveryFallback atomic.Bool
 
 	cmidReminter
@@ -216,6 +217,15 @@ func CurrentDiscoveryIngestRoute() (route DiscoveryIngestRoute, ok bool) {
 		return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDIngestPath, Fallback: true}, true
 	}
 	return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDDiscoveryIngestPath}, true
+}
+
+// ClearDiscoveryFallback returns the active adapter's ai.discovery batches to
+// the v2 route. The gateway calls it on every accepted endpoint config
+// response; an adapter without a v2 route is unaffected.
+func ClearDiscoveryFallback() {
+	if adapter := current.Load(); adapter != nil {
+		adapter.discoveryFallback.Store(false)
+	}
 }
 
 // BatchLane keeps ai.discovery records in their own batches while this
@@ -364,10 +374,6 @@ func (adapter *Adapter) Deliver(ctx context.Context, batch delivery.Batch) deliv
 		return delivery.DeliveryResult{Outcome: outcome}
 	}
 	if discovery && discoveryRouteRefused(status, response) {
-		// TODO(#1580): an accepted endpoint config response that changes
-		// nothing returns without a reload, so this adapter keeps v1 until the
-		// next config change or restart. Clear discoveryFallback on every
-		// accepted response once the poller lands; rebase before merge.
 		adapter.discoveryFallback.Store(true)
 		fmt.Fprintf(os.Stderr, "[managedaid] AI DEFENSE discovery route refused status=%d; sending discovery to v1 until the next accepted config\n",
 			status)

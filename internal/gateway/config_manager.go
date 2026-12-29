@@ -237,6 +237,11 @@ type ConfigManager struct {
 	aidEndpointGeneration     *aidEndpointGenerationState
 	// Guarded by mu; retains trusted AVC values before the API overlay.
 	lastAcceptedAIDEnvConfig config.EnvConfig
+	// aidGenerationSource is where the committed generation came from: "avc",
+	// "api", or "default". /health reads it without taking mu.
+	aidGenerationSource atomic.Pointer[string]
+	// aidEndpointLastPoll is the outcome of the last endpoint config poll.
+	aidEndpointLastPoll atomic.Pointer[aidEndpointPollResult]
 	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
 	// directory on ConfigManager's existing fsnotify watcher (zero extra goroutines).
 	emergencyStopDir      string
@@ -1782,7 +1787,17 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 		return envOverlayErr
 	}
 	if envOverlayErr == nil {
-		m.applyAIDEndpointConfig(next, aidEnv)
+		source := aidGenerationSourceDefault
+		if m.applyAIDEndpointConfig(next, aidEnv) {
+			source = aidGenerationSourceAPI
+		} else if aidEnv.AIDefenseGenerationSet {
+			source = aidGenerationSourceAVC
+		}
+		defer func() {
+			if reloadErr == nil {
+				m.aidGenerationSource.Store(&source)
+			}
+		}()
 		if next.SecureClientIntegration() && aidEnv.Endpoint != "" {
 			// An otherwise unchanged reload can still change provenance if
 			// AVC explicitly supplies an existing API-derived value.
@@ -1802,6 +1817,15 @@ func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets 
 			}
 			next.CiscoAIDefense.SetAIDefenseGeneration(lastAccepted.AIDefenseGeneration)
 			next.CiscoAIDefense.SetAOProxyEndpoint(lastAccepted.AOProxyEndpoint)
+			source := aidGenerationSourceDefault
+			if lastAccepted.AIDefenseGenerationSet {
+				source = aidGenerationSourceAVC
+			}
+			defer func() {
+				if reloadErr == nil {
+					m.aidGenerationSource.Store(&source)
+				}
+			}()
 		}
 	}
 	defer func() {

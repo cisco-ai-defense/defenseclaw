@@ -11,24 +11,38 @@
 package gateway
 
 import (
+	"time"
+
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/managedaid"
 )
 
 // aiDefenseRoutingHealth is the "ai_defense_routing" object of /health on an
 // AI Defense 2.0 Secure Client endpoint: the tenant generation, where it came
-// from, and the route ai.discovery batches take. A 1.0 endpoint keeps the
-// health body of main (issue #1092), so it is nil there.
-func aiDefenseRoutingHealth(cfg *config.Config) map[string]interface{} {
+// from (avc, api or default), the last endpoint config poll, and the route
+// ai.discovery batches take. A 1.0 endpoint keeps the health body of main
+// (issue #1092), so it is nil there.
+func aiDefenseRoutingHealth(
+	cfg *config.Config,
+	state func() (string, *aidEndpointPollResult),
+	now time.Time,
+) map[string]interface{} {
 	if !cfg.AIDefense2() {
 		return nil
 	}
-	// TODO(#1580): report "api" when the endpoint config poller set the
-	// generation, and add the last poll outcome and its age; rebase before
-	// merge. On main only env_config.json (avc) sets a 2.0 generation.
+	source, poll := aidGenerationSourceDefault, (*aidEndpointPollResult)(nil)
+	if state != nil {
+		source, poll = state()
+	}
 	body := map[string]interface{}{
 		"aid_generation":        config.AIDefenseGeneration2,
-		"aid_generation_source": "avc",
+		"aid_generation_source": source,
+	}
+	if poll != nil {
+		body["last_config_poll"] = map[string]interface{}{
+			"outcome":     poll.outcome,
+			"age_seconds": int64(max(now.Sub(poll.at), 0) / time.Second),
+		}
 	}
 	if route, ok := managedaid.CurrentDiscoveryIngestRoute(); ok {
 		body["discovery_ingest_path"] = route.Path

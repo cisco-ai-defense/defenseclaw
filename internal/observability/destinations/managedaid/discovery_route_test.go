@@ -153,6 +153,19 @@ func TestDiscoveryV2RefusalFallsBackToV1AndStays(t *testing.T) {
 	}
 }
 
+func TestDiscoveryFallbackClearsOnAcceptedConfig(t *testing.T) {
+	server := &routeServer{}
+	adapter := discoveryTestAdapter(t, server.start(t, http.StatusNotFound, ""), true)
+	deliverEach(t, adapter, discoveryTestPayload(t, "discovery-1"))
+	if !adapter.discoveryFallback.Load() {
+		t.Fatal("refusal did not set the fallback")
+	}
+	ClearDiscoveryFallback()
+	if route, ok := CurrentDiscoveryIngestRoute(); !ok || route != (DiscoveryIngestRoute{Path: v2Path}) {
+		t.Fatalf("route after accepted config = %+v, %t", route, ok)
+	}
+}
+
 func TestDiscoveryV2AuthenticationRefusalDoesNotFallBack(t *testing.T) {
 	server := &routeServer{}
 	adapter := discoveryTestAdapter(t, server.start(t, http.StatusForbidden, `{"code":7,"message":"forbidden"}`), true)
