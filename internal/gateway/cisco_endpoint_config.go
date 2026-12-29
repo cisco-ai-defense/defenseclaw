@@ -161,8 +161,8 @@ func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider c
 	if err != nil || len(data) > endpointConfigMaxBytes {
 		return aidEndpointPoll{}, errors.New("could not read bounded AI Defense config response")
 	}
-	var wire map[string]json.RawMessage
-	if err := json.Unmarshal(data, &wire); err != nil || wire == nil {
+	wire, ok := decodeExactTrustedJSONObject(data)
+	if !ok {
 		return aidEndpointPoll{}, errors.New("invalid AI Defense config response")
 	}
 	result := aidEndpointPoll{aidEndpointConfig: aidEndpointConfig{origin: origin}}

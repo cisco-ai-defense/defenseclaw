@@ -69,6 +69,17 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 	}
 }
 
+func TestFetchAIDEndpointConfigRejectsDuplicateDirectiveFields(t *testing.T) {
+	manager, _, _ := newAIDEndpointConfigManager(t)
+	client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]},"kill_switch":null}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if _, err := fetchAIDEndpointConfig(t.Context(), client, endpointConfigTestProvider{}, manager.Current().CiscoAIDefense.Endpoint); err == nil {
+		t.Fatal("duplicate config response field was accepted")
+	}
+}
+
 func TestFetchAIDEndpointConfigResponseSize(t *testing.T) {
 	const prefix = `{"tenant_type":"AID_2_0","extra":"`
 	const suffix = `"}`
