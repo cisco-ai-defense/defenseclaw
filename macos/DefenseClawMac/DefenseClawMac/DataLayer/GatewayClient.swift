@@ -110,6 +110,15 @@ private struct GatewayMutationDenied: LocalizedError {
     var errorDescription: String? { "Operation refused by the Mac app: \(reason)" }
 }
 
+struct CodexNativeReviewStatus: Sendable {
+    enum State: String, Sendable {
+        case off, registered, unavailable, pending
+    }
+
+    let state: State
+    let message: String
+}
+
 actor GatewayClient {
     private var baseURL: URL?
     private var token: String?
@@ -593,6 +602,16 @@ actor GatewayClient {
 
     func status() async throws -> [String: Any] {
         (try await getJSON("/status") as? [String: Any]) ?? [:]
+    }
+
+    func codexNativeReviewStatus() async throws -> CodexNativeReviewStatus {
+        let path = "/api/v1/codex/native-review/status"
+        guard let fields = try await getJSON(path) as? [String: Any],
+              let value = fields["state"] as? String, let state = CodexNativeReviewStatus.State(rawValue: value),
+              let message = fields["message"] as? String else {
+            throw GatewayError.badResponse("\(path) has no valid registration status")
+        }
+        return CodexNativeReviewStatus(state: state, message: message)
     }
 
     /// Project only the policy identity fields shown by the 1.0 TUI. Directory

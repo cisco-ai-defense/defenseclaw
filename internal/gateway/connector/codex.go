@@ -336,6 +336,15 @@ func (c *CodexConnector) Setup(ctx context.Context, opts SetupOpts) error {
 	if runtime.GOOS == "windows" && opts.ManagedEnterprise {
 		return errors.New("managed Windows Codex hooks require the administrator-owned machine requirements installer")
 	}
+	if opts.CodexNativeReview != nil {
+		contract, err := codexHookContractForSetup(opts)
+		if err != nil {
+			return err
+		}
+		if err := validateCodexNativeReviewSetup(opts, contract); err != nil {
+			return err
+		}
+	}
 	return withCodexLifecycleTransaction(opts, func() error {
 		if err := c.checkAgentSettings(opts); err != nil {
 			return err
@@ -2168,6 +2177,9 @@ func buildCodexHooksTable(opts SetupOpts, configPath, hookCommand string) (map[s
 	if err != nil {
 		return nil, err
 	}
+	if err := validateCodexNativeReviewSetup(opts, contract); err != nil {
+		return nil, err
+	}
 	if runtime.GOOS == "windows" {
 		// Codex prefers command_windows on native Windows, but command remains
 		// part of the persisted registration and is inspected by lifecycle and
@@ -2202,6 +2214,9 @@ func buildCodexHooksTable(opts SetupOpts, configPath, hookCommand string) (map[s
 			matcherGroup["matcher"] = group.matcher
 		}
 		out[group.eventType] = []interface{}{matcherGroup}
+	}
+	if opts.CodexNativeReview != nil {
+		addCodexNativeReviewRegistration(out, opts.CodexNativeReview)
 	}
 	return out, nil
 }
@@ -2367,8 +2382,8 @@ func codexCommandHookHash(eventKey, matcher, command string, timeout int) string
 // timeout to at least one second (SessionEnd and Interrupt: default one, at
 // most three), and then hashes a normalized handler with no commandWindows
 // override. Codex converts the identity through toml::Value
-// before canonical JSON, so absent Option fields (matcher, commandWindows, and
-// statusMessage) are omitted rather than serialized as JSON null.
+// before canonical JSON, so absent optional fields are omitted rather than
+// serialized as JSON null. An explicit onFailure is retained in the identity.
 func codexCommandHookHashForPlatform(
 	goos string,
 	eventKey string,
@@ -2428,6 +2443,13 @@ func codexCommandHookHashForPlatform(
 	if err != nil {
 		return "", err
 	}
+	onFailure, err := codexOptionalString(handler, "onFailure")
+	if err != nil {
+		return "", err
+	}
+	if onFailure != nil && *onFailure != "continue" && *onFailure != "block" {
+		return "", fmt.Errorf("command onFailure must be continue or block")
+	}
 
 	// UserPromptSubmit and Stop ignore configured matchers during discovery.
 	// Every other supported event retains Some("") versus None, so validate and
@@ -2448,6 +2470,9 @@ func codexCommandHookHashForPlatform(
 	}
 	if statusMessage != nil {
 		normalizedHandler["statusMessage"] = *statusMessage
+	}
+	if onFailure != nil {
+		normalizedHandler["onFailure"] = *onFailure
 	}
 	identity := map[string]interface{}{
 		"event_name": eventKey,
@@ -3176,13 +3201,15 @@ func restoreOwnedCodexConfigFromTOML(
 			if eventType == "state" {
 				continue
 			}
-			if _, ok := val.([]interface{}); !ok {
+			entries, ok := val.([]interface{})
+			if !ok {
 				return atomicTransformResult{}, fmt.Errorf("restore Codex hooks.%s: unsupported type %T", eventType, val)
 			}
 			before := codexHookEntryCount(val)
-			remaining := removeMatchingHookHandlers(val, func(rawHook interface{}) bool {
-				return isOwnedCodexHookHandler(rawHook, hooksDir)
-			})
+			remaining, err := removeCodexOwnedHookEvent(eventType, entries, hooksDir)
+			if err != nil {
+				return atomicTransformResult{}, fmt.Errorf("restore Codex hooks.%s: %w", eventType, err)
+			}
 			if before != len(remaining) || !codexValueMatches(val, remaining) {
 				removedOwnedHooks = true
 			}
@@ -3381,13 +3408,15 @@ func removeOwnedCodexHooksAndState(hooks map[string]interface{}, configPath, hoo
 		if eventType == "state" {
 			continue
 		}
-		if _, ok := value.([]interface{}); !ok {
+		entries, ok := value.([]interface{})
+		if !ok {
 			return false, fmt.Errorf("hooks.%s has unsupported type %T", eventType, value)
 		}
 		before := codexHookEntryCount(value)
-		remaining := removeMatchingHookHandlers(value, func(rawHook interface{}) bool {
-			return isOwnedCodexHookHandler(rawHook, hooksDir)
-		})
+		remaining, err := removeCodexOwnedHookEvent(eventType, entries, hooksDir)
+		if err != nil {
+			return false, fmt.Errorf("remove Codex hooks.%s: %w", eventType, err)
+		}
 		if before != len(remaining) || !codexValueMatches(value, remaining) {
 			changed = true
 		}
@@ -3556,6 +3585,14 @@ func mergeOwnedCodexHooks(
 		}
 		return isInferredManaged(rawHook)
 	}
+	if opts.CodexNativeReview != nil {
+		if !writeTrustState {
+			return errors.New("Codex native review requires per-user positional trust")
+		}
+		if err := checkCodexNativeReviewHookEnabled(hooks, configPath, isManaged); err != nil {
+			return err
+		}
+	}
 	if _, err := removeCodexHookStateMatching(hooks, configPath, isManaged); err != nil {
 		return fmt.Errorf("inspect existing DefenseClaw Codex hook trust: %w", err)
 	}
@@ -3588,7 +3625,13 @@ func mergeOwnedCodexHooks(
 	for eventType, value := range generatedHooks {
 		newEntries, _ := value.([]interface{})
 		existing, _ := hooks[eventType].([]interface{})
-		merged, err := replaceCodexHookInPlace(existing, newEntries, isManaged)
+		var merged []interface{}
+		var err error
+		if eventType == codexNativeReviewEvent && (len(newEntries) == 2 || hasCodexNativeReviewRegistration(existing)) {
+			merged, err = replaceCodexNativeReviewRegistration(existing, newEntries, isManaged)
+		} else {
+			merged, err = replaceCodexHookInPlace(existing, newEntries, isManaged)
+		}
 		if refusal := codexSharedGroupHookRefusal(configPath, eventType, err); refusal != nil {
 			return refusal
 		}
@@ -4383,7 +4426,7 @@ func legacyHashForOwnedCodexLocation(eventKey string, location codexOwnedHookLoc
 // treating it as foreign would let repair append a second handler and publish a
 // configuration Codex cannot parse instead of returning the discovery error.
 func isOwnedCodexHookHandler(rawHook interface{}, hooksDir string) bool {
-	if isOwnedHookHandler(rawHook, hooksDir) {
+	if isCodexNativeReviewHook(rawHook) || isOwnedHookHandler(rawHook, hooksDir) {
 		return true
 	}
 	handler, ok := rawHook.(map[string]interface{})
@@ -4565,19 +4608,24 @@ func trustOwnedCodexHooks(hooks map[string]interface{}, configPath, hooksDir str
 		if err != nil {
 			return fmt.Errorf("%s: %w", expected.eventType, err)
 		}
-		if len(locations) != 1 {
-			return fmt.Errorf("%s has %d DefenseClaw handlers, want 1", expected.eventType, len(locations))
+		want := 1
+		if opts.CodexNativeReview != nil && expected.eventType == codexNativeReviewEvent {
+			want = 2
 		}
-		location := locations[0]
-		key := codexHookStateKey(keySource, eventKey, location.groupIndex, location.handlerIndex)
-		if rawEntry, collision := state[key]; collision {
-			entry, ok := rawEntry.(map[string]interface{})
-			trustedHash, _ := entry["trusted_hash"].(string)
-			if !ok || trustedHash != location.currentHash {
-				return fmt.Errorf("state key %q belongs to another hook; refusing to overwrite it", key)
+		if len(locations) != want {
+			return fmt.Errorf("%s has %d DefenseClaw handlers, want %d", expected.eventType, len(locations), want)
+		}
+		for _, location := range locations {
+			key := codexHookStateKey(keySource, eventKey, location.groupIndex, location.handlerIndex)
+			if rawEntry, collision := state[key]; collision {
+				entry, ok := rawEntry.(map[string]interface{})
+				trustedHash, _ := entry["trusted_hash"].(string)
+				if !ok || trustedHash != location.currentHash {
+					return fmt.Errorf("state key %q belongs to another hook; refusing to overwrite it", key)
+				}
 			}
+			state[key] = map[string]interface{}{"trusted_hash": location.currentHash}
 		}
-		state[key] = map[string]interface{}{"trusted_hash": location.currentHash}
 	}
 	hooks["state"] = state
 	if versioned {
@@ -4715,28 +4763,40 @@ func verifyCodexHookMatrix(hooks map[string]interface{}, configPath, hooksDir st
 		if err != nil {
 			return fmt.Errorf("%s: %w", expected.eventType, err)
 		}
-		if len(locations) != 1 {
-			return fmt.Errorf("%s has %d DefenseClaw handlers, want 1", expected.eventType, len(locations))
-		}
-		location := locations[0]
 		expectedGroups := expectedTable[expected.eventType].([]interface{})
-		expectedGroup := expectedGroups[0].(map[string]interface{})
-		expectedHandlers := expectedGroup["hooks"].([]interface{})
-		expectedHandler := expectedHandlers[0].(map[string]interface{})
-		if err := verifyCodexOwnedHandlerShape(location, expectedGroup, expectedHandler); err != nil {
-			return fmt.Errorf("%s: %w", expected.eventType, err)
+		if len(locations) != len(expectedGroups) {
+			return fmt.Errorf("%s has %d DefenseClaw handlers, want %d", expected.eventType, len(locations), len(expectedGroups))
 		}
-		if requireTrustState {
-			key := codexHookStateKey(keySource, eventKey, location.groupIndex, location.handlerIndex)
-			entry, ok := state[key].(map[string]interface{})
-			if !ok {
-				return fmt.Errorf("%s trust state %q is missing or malformed", expected.eventType, key)
+		// A split's generated groups are disjoint and can retain either order
+		// in the user's config. Match each independently by its product command.
+		if len(locations) == 2 && isCodexNativeReviewHook(locations[0].handler) {
+			locations[0], locations[1] = locations[1], locations[0]
+		}
+		for i, location := range locations {
+			expectedGroup := expectedGroups[i].(map[string]interface{})
+			expectedHandlers := expectedGroup["hooks"].([]interface{})
+			expectedHandler := expectedHandlers[0].(map[string]interface{})
+			if len(expectedGroups) == 2 {
+				group := hooks[expected.eventType].([]interface{})[location.groupIndex].(map[string]interface{})
+				if len(group["hooks"].([]interface{})) != 1 || len(location.handler) != len(expectedHandler) {
+					return fmt.Errorf("%s native review requires separate generated matcher groups and unmodified handlers", expected.eventType)
+				}
 			}
-			if enabled, _ := entry["enabled"].(bool); entry["enabled"] != nil && !enabled {
-				return fmt.Errorf("%s trust state %q is disabled", expected.eventType, key)
+			if err := verifyCodexOwnedHandlerShape(location, expectedGroup, expectedHandler); err != nil {
+				return fmt.Errorf("%s: %w", expected.eventType, err)
 			}
-			if trustedHash, _ := entry["trusted_hash"].(string); trustedHash != location.currentHash {
-				return fmt.Errorf("%s trust state %q is not trusted", expected.eventType, key)
+			if requireTrustState {
+				key := codexHookStateKey(keySource, eventKey, location.groupIndex, location.handlerIndex)
+				entry, ok := state[key].(map[string]interface{})
+				if !ok {
+					return fmt.Errorf("%s trust state %q is missing or malformed", expected.eventType, key)
+				}
+				if enabled, _ := entry["enabled"].(bool); entry["enabled"] != nil && !enabled {
+					return fmt.Errorf("%s trust state %q is disabled", expected.eventType, key)
+				}
+				if trustedHash, _ := entry["trusted_hash"].(string); trustedHash != location.currentHash {
+					return fmt.Errorf("%s trust state %q is not trusted", expected.eventType, key)
+				}
 			}
 		}
 	}
@@ -4766,7 +4826,7 @@ func verifyCodexOwnedHandlerShape(
 	if !codexValueMatches(location.matcher, expectedGroup["matcher"]) {
 		return fmt.Errorf("matcher = %#v, want %#v", location.matcher, expectedGroup["matcher"])
 	}
-	for _, key := range []string{"type", "command", "command_windows"} {
+	for _, key := range []string{"type", "command", "command_windows", "onFailure"} {
 		if !codexValueMatches(location.handler[key], expectedHandler[key]) {
 			return fmt.Errorf("%s = %#v, want %#v", key, location.handler[key], expectedHandler[key])
 		}

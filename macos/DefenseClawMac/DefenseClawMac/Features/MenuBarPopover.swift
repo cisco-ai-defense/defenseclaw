@@ -28,6 +28,17 @@ struct MenuBarPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            if appState.visualMonitor.active {
+                HStack(alignment: .top) {
+                    Label(appState.visualMonitor.status, systemImage: "dot.radiowaves.left.and.right")
+                        .font(.caption)
+                    Spacer()
+                    Button(appState.visualMonitor.isAutomatic ? "Turn Off" : "Stop") {
+                        Task { await appState.stopVisualMonitoring() }
+                    }
+                }
+                .accessibilityLabel("Screen monitoring")
+            }
             Divider()
             connectorLines
             enforcementBars

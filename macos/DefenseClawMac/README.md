@@ -91,7 +91,7 @@ available.
 
 ## Runtime connections
 
-The app connects only to the local DefenseClaw installation:
+The app reads these sources from the local DefenseClaw installation.
 
 | Source | Path / address |
 |---|---|
@@ -103,6 +103,43 @@ The app connects only to the local DefenseClaw installation:
 | Actions | `defenseclaw`, `defenseclaw-gateway` |
 
 Read-only state is loaded from local files or the gateway. State-changing operations run through the DefenseClaw CLI and appear in the Activity panel. Secrets are sent over hidden standard input rather than command-line arguments.
+
+## Codex Computer Use Review (Preview)
+
+In the signed, per-user app at `/Applications/DefenseClawMac.app`, open **Protect** → **Computer Use** and select **Request Codex review**. The gateway checks that the installed Codex clients can load the dedicated fail-closed hook before it enables it. Relaunch Codex Desktop to read the current registration. **Requested** shows that the preference is saved.
+
+A matching action-mode confirmation policy can hold a Computer Use call. **Authenticate to approve** releases that call, which may contain several desktop actions. **Stop computer use** denies the pending call and further Computer Use calls in the same Codex turn. Other Codex tools and actions already in progress follow their own controls. Closing the review denies the held call. An interrupted hook can leave Computer Use blocked until the next turn. Use **Authenticate to clear review** to turn the request off, then relaunch Codex Desktop.
+
+An authenticated action review waits for DefenseClaw capture and upload work to finish before opening. If that work has not cleared within two seconds, the held action is denied. Automatic monitoring pauses during review. Start a new manual monitoring session after review if you still need it.
+
+## Screen Monitoring (Preview)
+
+Screen Monitoring is available in the unmanaged macOS app and starts off. To enable it, enter a TypeSafe API key and one condition per line under **Screen Monitoring**, then select **Enable Skydive Monitoring and Send to TypeSafe** and grant macOS screen recording access. DefenseClaw saves the rules locally and stores the key in macOS Keychain.
+
+Automatic monitoring follows the entire display under the pointer while Skydive is running. It works with regular Chrome and other visible apps. Capture can include the user's own activity while Skydive is idle. Quit Skydive or turn off automatic monitoring to stop. Skydive's Stop button ends its task and leaves automatic monitoring active while the app stays open. If capture is interrupted, check the status in the app and select **Resume Monitoring** when available. Turn off automatic monitoring before starting a manual session for Codex Computer Use.
+
+1. Open **Settings** → **Screen Monitoring** and select **Preview Display**. Grant macOS screen recording permission if prompted, then move the pointer to the display you want to preview during the countdown.
+2. Check the local preview. Once monitoring starts, later requests can contain the visible content of any display the pointer moves onto.
+3. Enter your TypeSafe API key and write one condition per line. The app stores the key in macOS Keychain.
+4. Start the session using the explicit TypeSafe consent button. See its status in Settings or the menu bar and stop it when the task ends. A manual session can see both agent and user activity on the display.
+
+Select **Hold foreground clicks when a rule matches** to dim each connected display and intercept ordinary pointer input during a visual review. When a rule matches, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. Authenticate with macOS to resume clicks or stop monitoring. Direct Accessibility actions, file operations and actions already in progress can continue.
+
+The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
+
+Each request sends one display image and the entered conditions to `https://api.typesafe.ai/v1/systemone` for classification by `jev-1.16.0`. A screenshot can include personal information visible on the display. TypeSafe's image support is experimental. Use **Forget saved key** to remove the credential from Keychain.
+
+This optional feature needs HTTPS access to `api.typesafe.ai` on port 443. Requests use your TypeSafe account and incur its API charges. See [TypeSafe pricing](https://typesafe.ai/pricing) and [how TypeSafe handles request data](https://help.typesafe.ai/articles/5974925716).
+
+## Action Review (Preview)
+
+A compatible executor can hold a proposed action and launch `DefenseClawMac --action-review-stdio` to present it for review. **Approve action** lets the executor recheck and execute that action once. **Cancel action** asks the executor to cancel. When the executor supports handoff, **Take control** transfers control of its managed surface to the operator. **Return control** transfers it back. The executor should discard the pending action on takeover and review again if the agent retries after handback.
+
+The executor owns the pending action, expiry, and outcome. It starts the app as a subprocess with private pipes and writes one JSON object per line to standard input. Each update contains `state`, `message`, and a unique `revision`. The supported states are `preparing`, `pending`, `manual`, `stale`, and `terminal`. The app writes the selected `action` and matching `revision` on standard output. Treat a closed pipe before an accepted decision as cancellation. The review mode runs independently of Screen Monitoring and only receives the description the executor sends.
+
+Use `--require-operator-authentication` for an executor on the same desktop as the agent. This mode offers Approve and Cancel. While a decision is pending, the app covers connected displays and keeps Action Review available. Approval requires macOS owner authentication. The cover clears when the decision is resolved, expires, or closes. The executor continues to own the held action.
+
+After **Take control**, the executor can include its target's process ID as `foregroundProcessID` in the `manual` update. The app requests a cooperative focus handoff to that process. macOS decides whether to grant focus. The executor enforces the control transfer independently of the focus request.
 
 ## Maintaining the imported app
 

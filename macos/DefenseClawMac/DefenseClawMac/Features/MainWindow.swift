@@ -249,6 +249,7 @@ struct MainWindow: View {
         case .registries: RegistriesView()
         case .setup: SetupView()
         case .sandboxes: SandboxesView()
+        case .computerUse: VisualMonitoringSettings(showsActionReview: true)
         case .routing: RuntimeFeaturesView(area: .routing)
         case .substrate: RuntimeFeaturesView(area: .substrate)
         }

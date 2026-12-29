@@ -4902,6 +4902,44 @@ func TestCodexCommandHookHashMatchesCodexCanonicalIdentity(t *testing.T) {
 	}
 }
 
+func TestCodexCommandHookHashPreservesExplicitFailurePolicy(t *testing.T) {
+	// Captured from hooks/list on the app's embedded Codex 0.180.0-alpha.5.1.
+	tests := []struct {
+		policy string
+		hash   string
+	}{
+		{"", "sha256:6fdd71e4c620036d093dbe542df17c12865c525551c5c81b6dbbeb8c2e3bce53"},
+		{"continue", "sha256:36ffb84b270c98598d63c1985a31a508009c6b066c184cace35d28bd049fddc7"},
+		{"block", "sha256:39ef30f61dd3cd5b6aaf75ba6e8bdb20d9fc9b80ab7a2598ffeac32fa48b1a8f"},
+	}
+	for _, test := range tests {
+		handler := map[string]interface{}{"type": "command", "command": "/usr/bin/true", "timeout": 30}
+		if test.policy != "" {
+			handler["onFailure"] = test.policy
+		}
+		got, err := codexCommandHookHashForPlatform("darwin", "pre_tool_use", "^mcp__cua_repl__js$", handler)
+		if err != nil || got != test.hash {
+			t.Errorf("onFailure %q: hash = %q, err = %v, want %q", test.policy, got, err, test.hash)
+		}
+	}
+}
+
+func TestCodexOwnedHandlerVerificationChecksFailurePolicy(t *testing.T) {
+	group := map[string]interface{}{"matcher": "^mcp__cua_repl__js$"}
+	expected := map[string]interface{}{"type": "command", "command": "/usr/bin/true", "timeout": 30, "onFailure": "block"}
+	location := codexOwnedHookLocation{
+		matcher: group["matcher"],
+		handler: map[string]interface{}{"type": "command", "command": "/usr/bin/true", "timeout": 30},
+	}
+	if err := verifyCodexOwnedHandlerShape(location, group, expected); err == nil {
+		t.Fatal("accepted the hook without its required failure policy")
+	}
+	location.handler["onFailure"] = "block"
+	if err := verifyCodexOwnedHandlerShape(location, group, expected); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCodexHookStateKeySourceMatchesWindowsAbsolutePathNormalization(t *testing.T) {
 	tests := map[string]string{
 		`\\?\D:\c\codex\config.toml`:            `D:\c\codex\config.toml`,

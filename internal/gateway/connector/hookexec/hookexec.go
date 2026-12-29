@@ -345,6 +345,12 @@ func hookDialect(opts Options) string {
 type Options struct {
 	// Connector is the logical connector name, e.g. "claudecode", "codex".
 	Connector string
+	// An explicitly registered macOS Codex hook pins the Action Review app's signing team.
+	CodexNativeReviewTeamID string
+	// The installed Codex review registration pins its data directory and gateway.
+	CodexNativeReviewBound        bool
+	CodexNativeReviewStillEnabled func() bool
+	codexReview                   *codexReviewGate
 	// Event is the agent hook event used for deadlines and failure logs. Claude
 	// Code supplies it in the payload when the CLI flag is omitted.
 	Event string
@@ -602,6 +608,13 @@ type Options struct {
 // by synchronous PreToolUse stdout {"decision":"deny"}; no Antigravity
 // behavior relies on a non-zero process exit code.
 func Run(ctx context.Context, opts Options) int {
+	if opts.CodexNativeReviewTeamID == "" {
+		return runAnsweredHook(ctx, opts)
+	}
+	return runCodexReviewGate(ctx, opts, ReviewCodexNativeAction)
+}
+
+func runAnsweredHook(ctx context.Context, opts Options) int {
 	opts.eventBound = strings.TrimSpace(opts.Event) != ""
 	if watchdog := opts.AnswerWatchdog; watchdog != nil {
 		// The hook command armed the watchdog before it resolved the
@@ -775,6 +788,11 @@ func runHook(ctx context.Context, opts Options) int {
 			return failResponse(opts, sp, nonOutageFailMode(opts, failMode), bindingErr.Error())
 		}
 		opts.Event = event
+		if opts.codexReview != nil {
+			if reason := opts.codexReview.bind(opts.Home, payload); reason != "" {
+				return emitCodexBlock(opts, reason)
+			}
+		}
 	} else if strings.EqualFold(strings.TrimSpace(opts.Connector), "antigravity") {
 		opts.Event = strings.TrimSpace(opts.Event)
 		if !validAntigravityEvent(opts.Event) {
@@ -938,6 +956,9 @@ func sendToGateway(ctx context.Context, opts Options, sp spec, failMode string, 
 		// file is intentionally NOT a missing token — it selects the loopback
 		// no-auth path, same as the .sh.)
 		tokenFile, scopedTokenFile := hookTokenFile(opts.HookDir, opts.Connector)
+		if opts.CodexNativeReviewBound && !scopedTokenFile {
+			return failUnreachable(opts, sp, "closed", "the installed Codex review hook has no scoped gateway token")
+		}
 		if opts.Token == "" && !fileExists(tokenFile) {
 			return handleMissingToken(opts, sp, failMode, missingTokenFile(opts.HookDir, opts.Connector, tokenFile))
 		}
@@ -949,6 +970,9 @@ func sendToGateway(ctx context.Context, opts Options, sp spec, failMode string, 
 				scopedTokenFile,
 				opts.ManagedEnterprise,
 			)
+			if opts.CodexNativeReviewBound && (readErr != nil || strings.TrimSpace(loaded) == "") {
+				return failUnreachable(opts, sp, "closed", "the installed Codex review hook could not read its scoped gateway token")
+			}
 			if readErr != nil && opts.ManagedEnterprise {
 				// Managed enterprise mode must not silently omit Authorization when
 				// the token sidecar is present but unreadable, malformed, or fails a
@@ -1526,7 +1550,10 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 		// (GAP-1007).
 		return failResponse(opts, sp, "closed", "a patch target changed after DefenseClaw reviewed it")
 	}
-	code := sp.decide(opts, body)
+	code, handled := deferCodexNativeReview(opts, sp, body)
+	if !handled {
+		code = sp.decide(opts, body)
+	}
 	if code == 0 && patchWatch != nil && gatewayAllowed(body) {
 		// The allow is written to the agent by the answer watchdog after this
 		// returns, or already is; the agent reads it only when this hook
@@ -1556,7 +1583,8 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 	}
 	if delivery != nil && resp.StatusCode == http.StatusOK && readErr == nil {
 		opts.answerWatch.setDeliveryReceipt(func(answered, localBlock bool) {
-			// finish calls this only after it writes the answer to the agent.
+			// finish calls this after committing this phase's output. A local
+			// review keeps the agent answer pending after this phase ends.
 			// The receipt shares the managed process deadline with the answer.
 			// On a managed call outside Secure Client a verdict read after
 			// that deadline never reaches the agent: the watchdog's closed
@@ -1575,7 +1603,13 @@ func doRequest(ctx context.Context, opts Options, sp spec, failMode string, payl
 				// timer as well.
 				receiptTimer := time.AfterFunc(receiptWait, delivery.close)
 				defer receiptTimer.Stop()
-				if delivery.acknowledge(localBlock) == nil {
+				receipt := HookDeliveryReceiptAck
+				if localBlock {
+					receipt = HookDeliveryReceiptBlock
+				} else if opts.codexReview != nil && opts.codexReview.pending {
+					receipt = HookDeliveryReceiptReviewPending
+				}
+				if delivery.acknowledge(receipt) == nil {
 					// Keep the request alive until HTTP has carried the receipt
 					// to the gateway. A successful Pipe.Write alone only proves
 					// that the transport read it into its own buffer.

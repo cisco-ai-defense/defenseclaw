@@ -33,6 +33,12 @@ struct AppSettingsView: View {
                 .frame(width: 560, height: 350)
                 .tabItem { Label("Monitoring", systemImage: "waveform.path.ecg") }
                 .tag(AppSettingsTab.monitoring)
+            if appState.installationMutationsAllowed {
+                VisualMonitoringSettings()
+                    .frame(width: 560, height: 640)
+                    .tabItem { Label("Screen Monitoring", systemImage: "macwindow") }
+                    .tag(AppSettingsTab.visualMonitoring)
+            }
             NotificationSettings()
                 .frame(width: 560, height: 300)
                 .tabItem { Label("Notifications", systemImage: "bell.badge") }
@@ -41,6 +47,11 @@ struct AppSettingsView: View {
                 .frame(width: 560, height: 620)
                 .tabItem { Label("Connection", systemImage: "network") }
                 .tag(AppSettingsTab.connection)
+        }
+        .onChange(of: appState.installationMutationsAllowed) { _, allowed in
+            if !allowed && appState.selectedSettingsTab == .visualMonitoring {
+                appState.selectedSettingsTab = .general
+            }
         }
     }
 }

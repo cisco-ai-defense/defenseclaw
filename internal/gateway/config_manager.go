@@ -2574,6 +2574,8 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 	oldConnectors, newConnectors := oldCfg.Connectors, newCfg.Connectors
 	add("connectors.openclaw.hooks.prompt_gate", oldConnectors.OpenClaw.Hooks.PromptGate, newConnectors.OpenClaw.Hooks.PromptGate)
 	oldConnectors.OpenClaw.Hooks.PromptGate, newConnectors.OpenClaw.Hooks.PromptGate = false, false
+	add("connectors.codex.native_review_team_id", oldConnectors.Codex.NativeReviewTeamID, newConnectors.Codex.NativeReviewTeamID)
+	oldConnectors.Codex.NativeReviewTeamID, newConnectors.Codex.NativeReviewTeamID = "", ""
 	add("connectors", oldConnectors, newConnectors)
 	add("environment", oldCfg.Environment, newCfg.Environment)
 	add("tenant_id", oldCfg.TenantID, newCfg.TenantID)
@@ -2705,6 +2707,10 @@ func diffConfigs(oldCfg, newCfg *config.Config) ConfigDiff {
 			"acp": {}, "guardrail": {}, "guardrail.profiles": {}, "webhooks": {}, "observability": {},
 			"notifications": {}, "registries": {}, "sandbox": {}, "cisco_ai_defense": {},
 		}
+	}
+	if runtime.GOOS == "darwin" && !secureClient && !standalone {
+		// The per-user connector setup replaces the registration in-process.
+		hotReloadable["connectors.codex.native_review_team_id"] = struct{}{}
 	}
 	// standalone: inspectorNeedsRebuild covers the enterprise AI Defense
 	// settings, so they stay hot. enterprise.network is restart-required

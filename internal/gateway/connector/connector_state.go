@@ -281,7 +281,12 @@ type HookContractLockEntry struct {
 // the hook contract gives multi-connector publication rollback an exact prior
 // semantic input without retaining runtime bearer tokens or stale endpoints.
 type HookRegistrationPosture struct {
-	CodexOtelEnvironment  string `json:"codex_otel_environment,omitempty"`
+	CodexOtelEnvironment string `json:"codex_otel_environment,omitempty"`
+	// These fields identify a prior native review registration without storing
+	// executable shell text or authorizing its replay from the lock file.
+	CodexNativeReviewTeamID        string `json:"codex_native_review_team_id,omitempty"`
+	CodexNativeReviewCommandSHA256 string `json:"codex_native_review_command_sha256,omitempty"`
+
 	ConfigHome            string `json:"config_home,omitempty"`
 	ManagedEnterprise     bool   `json:"managed_enterprise,omitempty"`
 	WorkspaceDir          string `json:"workspace_dir,omitempty"`
@@ -1269,6 +1274,10 @@ func newHookContractLockEntry(
 			ForeignHookGuard:      shellHookForeignGuardBinary(opts, name),
 		},
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if entry.Connector == "codex" && opts.CodexNativeReview != nil {
+		entry.RegistrationPosture.CodexNativeReviewTeamID = opts.CodexNativeReview.TeamID
+		entry.RegistrationPosture.CodexNativeReviewCommandSHA256 = codexNativeReviewCommandSHA256(opts.CodexNativeReview.HookCommand)
 	}
 	if protectedSetupSelectionConnectorForOS(entry.Connector, runtime.GOOS) {
 		executable, digest, ok := setupSelectedAgentExecutableEvidence(opts.AgentExecutable)

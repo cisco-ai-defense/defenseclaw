@@ -41,9 +41,34 @@ Quit the app and drag **DefenseClawMac** from **Applications** to the Trash. Tha
 | Configure | **Setup** (setup forms, Sandbox wizard, config editor) |
 
 - Most panels match the [TUI](/docs/tui).
-- **Settings** has General, Monitoring, Notifications and Connection tabs.
+- **Settings** has General, Monitoring, Notifications and Connection tabs, plus [Screen Monitoring](#screen-monitoring-preview) on unmanaged installations.
 - The menu-bar popover shows the gateway state, each connector's mode with its call and block counts, and recent events, with **Open DefenseClaw**, **Ack All**, **Pause** and **Quit**.
 - Closing the main window keeps DefenseClaw running in the menu bar.
+
+## Codex Computer Use Review (Preview)
+
+On a per-user installation, open the signed DefenseClaw app from **Applications**, then select **Protect** → **Computer Use** → **Request Codex review**. The gateway checks the installed Codex clients before it registers the review hook. Relaunch Codex Desktop after changing the request so it reads the updated configuration.
+
+An action-mode policy that requests confirmation can hold one Computer Use call. Choose **Authenticate to approve** to release that call, which can contain several desktop actions. Choose **Stop computer use** to deny that call and later Computer Use calls in the same Codex turn. Closing the window denies the held call. An interrupted hook can leave Computer Use blocked until the next turn.
+
+An authenticated review pauses automatic monitoring, ends any manual monitoring session, and waits up to two seconds for DefenseClaw capture and upload work to clear before opening. If the review times out waiting, the held call is denied.
+
+To remove the request, select **Authenticate to clear review**, then relaunch Codex Desktop.
+
+## Screen Monitoring (Preview)
+
+Enter a TypeSafe API key and one condition per line in **Screen Monitoring**. Select **Enable Skydive Monitoring and Send to TypeSafe** and allow screen recording in macOS. DefenseClaw stores your key in macOS Keychain.
+
+Automatic monitoring follows the entire display under the pointer while Skydive is running, including when it is idle. It can capture your activity in Chrome or any other app on that display. Quit Skydive or turn off automatic monitoring to stop. Skydive's Stop button ends its task and leaves automatic monitoring active while the app stays open. Check the monitoring status after an interruption and select **Resume Monitoring** when available. Turn off automatic monitoring before starting a manual session for Codex Computer Use.
+
+1. In **Settings** → **Screen Monitoring**, select **Preview Display**. Allow screen recording in macOS if prompted.
+2. Move the pointer to the display you want to preview before the countdown ends and review the local image.
+3. Enter a TypeSafe API key and add one condition per line. The app stores the key in macOS Keychain.
+4. Start the session using the explicit TypeSafe consent button. End the session when the task completes. The manual session can see both agent and user activity.
+
+For a session that requires intervention, select **Hold foreground clicks when a rule matches**. DefenseClaw pauses screen capture and image uploads before the matching rule's review covers the displays. Authenticate with macOS to resume clicks or stop monitoring. The hold covers ordinary pointer input. Background actions and direct Accessibility or file operations can continue.
+
+The app compares frames locally and sends changed screenshots and your conditions to `api.typesafe.ai` over HTTPS. When a request is in flight, it keeps the latest change. Brief intermediate changes can be missed. Visible content can contain personal information. Requests use your TypeSafe account. [TypeSafe data handling](https://help.typesafe.ai/articles/5974925716) · [TypeSafe pricing](https://typesafe.ai/pricing)
 
 ## Root-owned files
 

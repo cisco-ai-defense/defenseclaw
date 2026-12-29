@@ -78,9 +78,12 @@ type SetupOpts struct {
 	// persisted or accepted by ordinary verification and gateway readers.
 	pendingHookScriptDigests map[string]string
 	CodexOtelEnvironment     string // connector-local tag shared with the live sidecar
-	ProxyAddr                string // 127.0.0.1:4000 (guardrail proxy — LLM traffic)
-	APIAddr                  string // 127.0.0.1:18970 (API server — inspection endpoints)
-	APIToken                 string // gateway bearer token; written to the hook token file, never into a script
+	// CodexNativeReview is set only after checking the per-user macOS launcher
+	// and its profile. Nil retains the ordinary Codex hook registration.
+	CodexNativeReview *CodexNativeReviewSetup
+	ProxyAddr         string // 127.0.0.1:4000 (guardrail proxy — LLM traffic)
+	APIAddr           string // 127.0.0.1:18970 (API server — inspection endpoints)
+	APIToken          string // gateway bearer token; written to the hook token file, never into a script
 	// ConfigHome is the exact installer-validated user configuration root used
 	// by hidden native-maintenance commands. Ordinary setup leaves it empty and
 	// uses each vendor's documented discovery rules.

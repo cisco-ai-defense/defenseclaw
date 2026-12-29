@@ -155,6 +155,25 @@ def test_set_equal_integer_does_not_bypass_boolean_validation(tmp_path, monkeypa
     assert open(path, encoding="utf-8").read() == before
 
 
+def test_codex_native_review_request_uses_existing_validated_writer(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.setattr(config_writer, "_use_go_validator", lambda: False)
+    path = _config(tmp_path, "guardrail:\n  mode: observe\n")
+    key = "connectors.codex.native_review_team_id"
+    target = tmp_path / "config.yaml"
+    config_writer.apply([Change(key, "ABCD123456")], "cli:test", "request", path=path)
+    saved = target.read_bytes()
+    assert yaml.safe_load(saved)["connectors"]["codex"]["native_review_team_id"] == "ABCD123456"
+    for invalid in ("", "abcd123456", "ABCD123456\n", 1234567890):
+        with pytest.raises(V8ConfigError, match="native_review_team_id"):
+            config_writer.apply([Change(key, invalid)], "cli:test", "invalid request", path=path)
+        assert target.read_bytes() == saved
+    config_writer.apply([Change(key, unset=True)], "cli:test", "clear", path=path)
+    cleared = yaml.safe_load(target.read_bytes())
+    assert "native_review_team_id" not in cleared.get("connectors", {}).get("codex", {})
+    assert cleared["guardrail"]["mode"] == "observe"
+
+
 def test_removed_scanner_keys_are_ignored_on_load_and_refused_by_config_set(tmp_path, monkeypatch):
     # GAP-0295/GAP-0301: no scan read scanners.mcp_scanner.api or .timeouts
     # or skill_scanner.timeouts.llm_s. A file a pre-release build wrote with

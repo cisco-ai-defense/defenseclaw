@@ -148,6 +148,7 @@ type codexHookResponse struct {
 	WouldBlock             bool                   `json:"would_block"`
 	AdditionalContext      string                 `json:"additional_context,omitempty"`
 	CodexOutput            map[string]interface{} `json:"codex_output,omitempty"`
+	CodexNativeReview      *bool                  `json:"codex_native_review,omitempty"`
 	// EvaluationID + RuleIDs join this hook response to the
 	// matching scan_findings rows / audit row. Additive — older
 	// connector hook scripts ignore the fields.
@@ -469,6 +470,11 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	resp.CodexNativeReview = codexNativeReviewDisposition(ctx, req, effectiveRawAction, action, mode)
+	if resp.CodexNativeReview != nil && *resp.CodexNativeReview {
+		cfg := a.decisionConfig(ctx)
+		*resp.CodexNativeReview = cfg != nil && cfg.Connectors.Codex.NativeReviewTeamID != ""
+	}
 	// A tool result cannot be unread; one that carries text aimed at the
 	// agent tells the agent not to follow it (GAP-0605), after the display
 	// reason is shaped.
@@ -501,6 +507,17 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	resp.SuppressNotification = hookNotificationCoveredByAssetPolicy(rawActionBeforeAssets, assetDecisions)
 	resp.aiDefenseEnforced = aiDefenseEnforced && resp.Action == "block"
 	return resp
+}
+
+func codexNativeReviewDisposition(ctx context.Context, req codexHookRequest, effectiveAction, action, mode string) *bool {
+	if req.HookEventName != "PreToolUse" || req.ToolName != "mcp__cua_repl__js" || isSandboxHookRequest(ctx) ||
+		strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.TurnID) == "" || strings.TrimSpace(req.ToolUseID) == "" {
+		return nil
+	}
+	// RawAction can also describe observe-only policies. Only the effective
+	// policy can request synchronous local review of this invocation.
+	review := mode == "action" && effectiveAction == "confirm" && action == "alert"
+	return &review
 }
 
 // codexTitleHelperPreamble is the fixed instruction Codex puts in front of its

@@ -1358,6 +1358,33 @@ func TestEvaluateCodexHook_HILTPermissionRequestAbstains(t *testing.T) {
 	}
 }
 
+func TestCodexNativeReviewUsesEffectivePolicyForExactInvocation(t *testing.T) {
+	cua := codexHookRequest{HookEventName: "PreToolUse", ToolName: "mcp__cua_repl__js", SessionID: "s", TurnID: "t", ToolUseID: "c"}
+	shell := cua
+	shell.ToolName = "Bash"
+	unbound := cua
+	unbound.ToolUseID = ""
+	for _, tt := range []struct {
+		name, mode, effective, action string
+		request                       codexHookRequest
+		present, review               bool
+	}{
+		{"confirm", "action", "confirm", "alert", cua, true, true},
+		{"observe", "observe", "confirm", "allow", cua, true, false},
+		{"ordinary alert", "action", "alert", "alert", cua, true, false},
+		{"block precedence", "action", "confirm", "block", cua, true, false},
+		{"shell", "action", "confirm", "alert", shell, false, false},
+		{"missing call", "action", "confirm", "alert", unbound, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			value := codexNativeReviewDisposition(context.Background(), tt.request, tt.effective, tt.action, tt.mode)
+			if (value != nil) != tt.present || (value != nil && *value != tt.review) {
+				t.Fatalf("got %v, want present=%v review=%v", value, tt.present, tt.review)
+			}
+		})
+	}
+}
+
 func TestEvaluateCodexHook_TerminalMCPAddBlocked(t *testing.T) {
 	cfg := &config.Config{AssetPolicy: config.DefaultAssetPolicy()}
 	cfg.Guardrail.Mode = "action"

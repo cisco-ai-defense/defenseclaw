@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -2150,6 +2151,27 @@ func TestHookModeAndHILTChangeReRunsSetupWithoutSelfHeal(t *testing.T) {
 				t.Fatal("hook policy change with self-heal on re-ran connector setup")
 			}
 		})
+	}
+}
+
+func TestCodexNativeReviewOptInRefreshesHooksWithSelfHealOn(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native review registration is macOS-only")
+	}
+	off := config.DefaultConfig()
+	off.Guardrail.Enabled = true
+	off.Guardrail.Connector = "codex"
+	off.Guardrail.HookSelfHeal = true
+	on := cloneConfig(off)
+	on.Connectors.Codex.NativeReviewTeamID = "ABCDEFGHIJ"
+	for _, pair := range [][2]*config.Config{{off, on}, {on, off}} {
+		diff := diffConfigs(pair[0], pair[1])
+		if !slices.Equal(diff.Changed, []string{"connectors.codex.native_review_team_id"}) || len(diff.RestartRequired) != 0 {
+			t.Fatalf("expected the specific hot config change, got %+v", diff)
+		}
+		if !hookPolicyNeedsSetup(pair[0], pair[1]) {
+			t.Fatal("changing the review request must rerun connector setup")
+		}
 	}
 }
 

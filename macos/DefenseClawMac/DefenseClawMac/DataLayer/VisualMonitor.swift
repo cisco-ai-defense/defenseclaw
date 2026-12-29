@@ -1,0 +1,497 @@
+// Copyright 2026 Cisco Systems, Inc. and its affiliates
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import AppKit
+import Observation
+import Security
+
+@MainActor
+@Observable
+final class VisualMonitor {
+    private(set) var active = false
+    private(set) var busy = false
+    private(set) var status = "Off"
+    private(set) var inputTokens = 0
+    private(set) var holdsDesktopOnMatch = false
+
+    var holdingDesktop: Bool { desktopReviewIntent != nil }
+    var isAutomatic: Bool { automaticWhile != nil }
+    private var allowsCapture: Bool { automaticWhile?() ?? true }
+
+    private let capture = VisualDisplayCapture()
+    private var generation = UUID()
+    private var captureRevision = UUID()
+    private var displayID: CGDirectDisplayID?
+    private var displayWatch: Task<Void, Never>?
+    private var reviewWatch: Task<Void, Never>?
+    private let clock = ContinuousClock()
+    private var pending: VisualFrame?
+    private var submitted: VisualFrame?
+    private var request: Task<Void, Never>?
+    private var notifications: [NSObjectProtocol] = []
+    private var rules: [VisualJevRule] = []
+    private var key = ""
+    private var previousMatches: Set<String> = []
+    private var alert: ((String) -> Void)?
+    private var automaticWhile: (() -> Bool)?
+    private var desktopReview: VisualMatchReview?
+    private var desktopReviewIntent: AuthenticatedActionReviewLock?
+    private var desktopCaptureBarrier: AuthenticatedActionReviewLock?
+
+    func previewDisplayUnderPointer() async throws -> (name: String, image: CGImage) {
+        guard let display = VisualDisplayCapture.displayUnderPointer() else {
+            throw PreviewError.noDisplay
+        }
+        let image = try await capture.preview(display: display)
+        guard VisualDisplayCapture.displayUnderPointer()?.id == display.id else {
+            throw PreviewError.displayChanged
+        }
+        return (display.name, image)
+    }
+
+    func start(
+        rules: [VisualJevRule], key: String,
+        holdDesktopOnMatch: Bool,
+        automaticWhile: (() -> Bool)? = nil,
+        alert: @escaping (String) -> Void
+    ) async {
+        guard !active, !busy, automaticWhile?() != false else { return }
+        self.automaticWhile = automaticWhile
+        busy = true
+        active = true
+        generation = UUID()
+        let session = generation
+        self.key = key
+        self.rules = rules
+        self.alert = alert
+        holdsDesktopOnMatch = holdDesktopOnMatch
+        inputTokens = 0
+        status = "Waiting for a display under the pointer"
+        observeSessionEnd()
+        reviewWatch = Task { [weak self, clock] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: .milliseconds(300)) } catch { return }
+                guard let self, self.generation == session else { return }
+                if !self.holdingDesktop && AuthenticatedActionReviewLock.reviewPending() {
+                    if self.isAutomatic {
+                        await self.pauseCaptureForReview()
+                        continue
+                    }
+                    self.reviewWatch = nil
+                    await self.stop(message: "Screen Monitoring stopped for an action review.")
+                    return
+                }
+            }
+        }
+        await followPointer(session: session)
+        guard generation == session else { return }
+        busy = false
+        displayWatch = Task { [weak self, clock] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: .milliseconds(300)) } catch { return }
+                guard let self, self.generation == session else { return }
+                await self.followPointer(session: session)
+            }
+        }
+    }
+
+    private enum PreviewError: LocalizedError {
+        case noDisplay, displayChanged
+
+        var errorDescription: String? {
+            switch self {
+            case .noDisplay: "Move the pointer onto a display and preview it again."
+            case .displayChanged: "The pointer changed displays during preview. Preview the intended display again."
+            }
+        }
+    }
+
+    private func followPointer(session: UUID, restart: Bool = false) async {
+        guard generation == session, active, !holdingDesktop else { return }
+        if !allowsCapture {
+            await stop(message: "Off")
+            return
+        }
+        if AuthenticatedActionReviewLock.reviewPending() {
+            if isAutomatic {
+                await pauseCaptureForReview()
+            } else {
+                await stop(message: "Screen Monitoring stopped for an action review.")
+            }
+            return
+        }
+        let display = VisualDisplayCapture.displayUnderPointer()
+        let changedDisplay = display?.id != displayID
+        guard restart || changedDisplay else { return }
+        captureRevision = UUID()
+        let revision = captureRevision
+        displayID = display?.id
+        clearFrameWork()
+        if changedDisplay { previousMatches = [] }
+        status = display.map { "Waiting for the first image from \($0.name)" }
+            ?? "Waiting for a display under the pointer"
+        await capture.stop()
+        guard generation == session, captureRevision == revision, allowsCapture, let display else { return }
+        do {
+            try await capture.start(
+                display: display,
+                mayStart: { [weak self] in self?.allowsCapture == true }
+            ) { [weak self] frame in
+                guard let self, generation == session, captureRevision == revision, allowsCapture,
+                      VisualDisplayCapture.displayUnderPointer()?.id == display.id else { return }
+                receive(frame)
+            } onError: { [weak self] _ in
+                Task {
+                    await self?.captureFailed(
+                        display: display.id, session: session, revision: revision,
+                        message: "macOS stopped providing images from the monitored display."
+                    )
+                }
+            }
+        } catch {
+            await captureFailed(
+                display: display.id, session: session, revision: revision,
+                message: "Could not capture the display under the pointer. \(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func captureFailed(display: CGDirectDisplayID, session: UUID, revision: UUID, message: String) async {
+        guard generation == session, captureRevision == revision else { return }
+        if isAutomatic && AuthenticatedActionReviewLock.reviewPending() {
+            await pauseCaptureForReview()
+        } else if VisualDisplayCapture.displayUnderPointer()?.id == display {
+            await stop(message: message)
+        } else {
+            displayID = nil
+            captureRevision = UUID()
+            clearFrameWork()
+        }
+    }
+
+    func stop() async {
+        if holdingDesktop {
+            desktopReview?.focus()
+            return
+        }
+        await stop(message: "Off")
+    }
+
+    func stop(message: String) async {
+        guard active else { return }
+        generation = UUID()
+        captureRevision = UUID()
+        displayID = nil
+        displayWatch?.cancel()
+        displayWatch = nil
+        reviewWatch?.cancel()
+        reviewWatch = nil
+        desktopReview?.dismiss()
+        desktopReview = nil
+        desktopCaptureBarrier = nil
+        desktopReviewIntent = nil
+        active = false
+        busy = true
+        holdsDesktopOnMatch = false
+        status = message
+        clearFrameWork()
+        key = ""
+        rules = []
+        alert = nil
+        automaticWhile = nil
+        previousMatches = []
+        let center = NSWorkspace.shared.notificationCenter
+        notifications.forEach { center.removeObserver($0) }
+        notifications = []
+        await capture.stop()
+        busy = false
+    }
+
+    private func clearFrameWork() {
+        request?.cancel()
+        request = nil
+        pending = nil
+        submitted = nil
+    }
+
+    private func pauseCaptureForReview() async {
+        status = "Screen Monitoring paused for an action review."
+        guard displayID != nil else { return }
+        captureRevision = UUID()
+        displayID = nil
+        clearFrameWork()
+        await capture.stop()
+    }
+
+    private func observeSessionEnd() {
+        let center = NSWorkspace.shared.notificationCenter
+        let session = generation
+        notifications = [
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification,
+        ].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.generation == session else { return }
+                    await self.stop(message: "Stopped because the Mac session is no longer active.")
+                }
+            }
+        }
+    }
+
+    private func receive(_ frame: VisualFrame) {
+        guard active, !holdingDesktop, !sameFrame(frame, pending) else { return }
+        pending = sameFrame(frame, submitted) ? nil : frame
+        sendNext()
+    }
+
+    private func sameFrame(_ frame: VisualFrame, _ other: VisualFrame?) -> Bool {
+        guard let other else { return false }
+        return frame.width == other.width && frame.height == other.height && frame.rgba == other.rgba
+    }
+
+    private func sendNext() {
+        guard active, !holdingDesktop, allowsCapture, request == nil, let frame = pending,
+              let displayID, VisualDisplayCapture.displayUnderPointer()?.id == displayID,
+              !AuthenticatedActionReviewLock.reviewPending() else { return }
+        guard let image = frame.makeImage() else {
+            pending = nil
+            status = "Could not prepare this frame. Waiting for a change."
+            return
+        }
+        let session = generation
+        let revision = captureRevision
+        let key = self.key
+        let rules = self.rules
+        pending = nil
+        submitted = frame
+        request = Task { [weak self] in
+            do {
+                let result = try await VisualJevClient().classify(image: image, rules: rules, apiKey: key) { [weak self] in
+                    guard let self, active, !holdingDesktop, allowsCapture,
+                          generation == session, captureRevision == revision,
+                          VisualDisplayCapture.displayUnderPointer()?.id == displayID,
+                          !AuthenticatedActionReviewLock.reviewPending() else { throw CancellationError() }
+                }
+                guard let self, !Task.isCancelled, generation == session, captureRevision == revision else { return }
+                request = nil
+                guard allowsCapture else { return }
+                if AuthenticatedActionReviewLock.reviewPending() {
+                    if isAutomatic {
+                        await pauseCaptureForReview()
+                    } else {
+                        await stop(message: "Screen Monitoring stopped for an action review.")
+                    }
+                    return
+                }
+                guard VisualDisplayCapture.displayUnderPointer()?.id == displayID else {
+                    inputTokens += result.inputTokens
+                    return
+                }
+                let accepted = await apply(result)
+                guard generation == session else { return }
+                if accepted {
+                    sendNext()
+                } else {
+                    await stop(message: "A rule matched, but DefenseClaw could not hold desktop clicks. Monitoring stopped.")
+                }
+            } catch {
+                guard let self, !Task.isCancelled, generation == session, captureRevision == revision else { return }
+                request = nil
+                if isAutomatic, let jevError = error as? VisualJevError, case .reviewPending = jevError {
+                    await pauseCaptureForReview()
+                    return
+                }
+                if error is CancellationError {
+                    submitted = nil
+                    sendNext()
+                    return
+                }
+                guard VisualDisplayCapture.displayUnderPointer()?.id == displayID else { return }
+                await stop(message: "TypeSafe check failed. \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func apply(_ result: VisualJevResult) async -> Bool {
+        inputTokens += result.inputTokens
+        // A superseded frame must not trigger a hold or consume a newly matched rule.
+        if holdsDesktopOnMatch, pending != nil { return true }
+        let matches = Set(result.answers.compactMap { $0.value == .match ? $0.key : nil })
+        let newMatches = matches.subtracting(previousMatches)
+        if !newMatches.isEmpty {
+            let rules = newMatches.sorted().map { $0.replacingOccurrences(of: "rule_", with: "") }
+            alert?("Rule \(rules.joined(separator: ", ")) matched the display under the pointer.")
+        }
+        previousMatches.subtract(result.answers.compactMap { $0.value == .noMatch ? $0.key : nil })
+        previousMatches.formUnion(matches)
+        // Avoid changing visible UI for every upload, which would itself change the capture.
+        if matches.isEmpty {
+            status = result.answers.values.contains(.uncertain) ? "Uncertain" : "No rule matched"
+        } else {
+            let numbers = matches.sorted().map { $0.replacingOccurrences(of: "rule_", with: "") }
+            status = "Matched rule \(numbers.joined(separator: ", "))"
+        }
+        if holdsDesktopOnMatch, !newMatches.isEmpty {
+            return await showDesktopHold(for: newMatches)
+        }
+        return true
+    }
+
+    private func showDesktopHold(for matches: Set<String>) async -> Bool {
+        guard let intent = AuthenticatedActionReviewLock.acquire() else { return false }
+        let session = generation
+        let holdRevision = UUID()
+        let conditions = rules.filter { matches.contains($0.id) }.map(\.prompt)
+        desktopReviewIntent = intent
+        captureRevision = holdRevision
+        clearFrameWork()
+        status = "Preparing desktop hold. Stopping capture and uploads…"
+        await capture.stop()
+        guard generation == session, captureRevision == holdRevision else { return false }
+        // Wait off the main actor so cancellation can drain an existing capture or upload.
+        let barrier = await Task.detached {
+            withExtendedLifetime(intent) { AuthenticatedActionReviewLock.awaitCaptureQuiescence() }
+        }.value
+        guard generation == session, captureRevision == holdRevision, let barrier else { return false }
+        desktopCaptureBarrier = barrier
+        let review = VisualMatchReview(conditions: conditions) { [weak self] decision in
+            Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
+        }
+        guard review.show() else { return false }
+        desktopReview = review
+        status = "Foreground clicks held. Capture and uploads are paused."
+        return true
+    }
+
+    private func resolveDesktopHold(_ decision: VisualMatchReview.Decision, session: UUID, revision: UUID) async {
+        guard generation == session, captureRevision == revision, let review = desktopReview else { return }
+        switch decision {
+        case .resume:
+            review.dismiss()
+            desktopReview = nil
+            desktopCaptureBarrier = nil
+            desktopReviewIntent = nil
+            await followPointer(session: session, restart: true)
+        case .stop, .unavailable:
+            let message = decision == .stop ? "Off" : "Desktop hold became unavailable. Monitoring stopped."
+            await stop(message: message)
+        }
+    }
+}
+
+struct VisualMonitoringPreference: Codable {
+    private static let key = "automaticVisualMonitoring"
+    private enum CodingKeys: String, CodingKey {
+        // The earlier setup saved rules but did not grant process-based capture.
+        case enabled = "skydiveProcessMonitoringEnabled"
+        case prompts
+    }
+
+    var enabled: Bool
+    var prompts: [String]
+
+    init(enabled: Bool = false, prompts: [String] = []) {
+        self.enabled = enabled
+        self.prompts = prompts
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        prompts = try container.decode([String].self, forKey: .prompts)
+    }
+
+    var rules: [VisualJevRule] {
+        prompts.enumerated().map { VisualJevRule(id: "rule_\($0.offset + 1)", prompt: $0.element) }
+    }
+
+    static func validPrompts(_ prompts: [String]) -> Bool {
+        (1...VisualJevClient.maximumRules).contains(prompts.count) && prompts.allSatisfy {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && $0.utf8.count <= VisualJevClient.maximumPromptBytes
+        }
+    }
+
+    static func load(from defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: key), data.count <= 64 * 1024,
+              let preference = try? JSONDecoder().decode(Self.self, from: data), validPrompts(preference.prompts)
+        else { return Self() }
+        return preference
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        defaults.set(data, forKey: Self.key)
+    }
+}
+
+enum VisualMonitoringSetupError: LocalizedError {
+    case settingsUnavailable, invalidRules, missingKey, invalidKey, keychainUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .settingsUnavailable: "Screen Monitoring settings are unavailable during an active session."
+        case .invalidRules: "Enter up to \(VisualJevClient.maximumRules) short conditions, one per line."
+        case .missingKey: "Enter your TypeSafe API key."
+        case .invalidKey: "Enter a valid TypeSafe API key."
+        case .keychainUnavailable: "Could not use the TypeSafe key in macOS Keychain."
+        }
+    }
+}
+
+enum VisualJevKey {
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.cisco.defenseclaw.visual-jev",
+        kSecAttrAccount as String: "typesafe-api-key",
+    ]
+
+    static func isValid(_ key: String) -> Bool {
+        key.hasPrefix("apikey_") && key.utf8.count > "apikey_".utf8.count && key.utf8.count <= 1_024
+            && key.utf8.allSatisfy { (0x21...0x7E).contains($0) }
+    }
+
+    static func read() throws -> String? {
+        var attributes = query
+        attributes[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &value)
+        if status == errSecItemNotFound { return nil }
+        try check(status)
+        return (value as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    static func store(_ key: String) throws {
+        let updates = [kSecValueData as String: Data(key.utf8)]
+        let status = SecItemUpdate(query as CFDictionary, updates as CFDictionary)
+        if status == errSecItemNotFound {
+            try check(SecItemAdd(query.merging(updates) { _, new in new } as CFDictionary, nil))
+        } else {
+            try check(status)
+        }
+    }
+
+    static func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        if status != errSecItemNotFound { try check(status) }
+    }
+
+    private static func check(_ status: OSStatus) throws {
+        if status != errSecSuccess { throw CocoaError(.fileWriteNoPermission) }
+    }
+}
