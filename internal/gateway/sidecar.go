@@ -27,6 +27,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,7 +138,9 @@ type Sidecar struct {
 	appProtection *applicationProtectionController
 	osNotifier    *notifier.Dispatcher
 	configMgr     *ConfigManager
-	emergencyStop *EmergencyStopRuntime
+	// The installed enrollment owner supplies this handler before startup.
+	handleAIDQuarantinePoll func(context.Context, *http.Client, aidEndpointPoll, uint64) error
+	emergencyStop           *EmergencyStopRuntime
 	// esSandboxes puts the Emergency Stop sandbox layer in force on the
 	// sandbox runtime this process runs (emergency_stop_sandbox.go).
 	esSandboxes emergencyStopSandboxBridge

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/avcagentid"
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
@@ -43,6 +44,14 @@ type aidEndpointConfig struct {
 	aoProxy           string
 	unknownGeneration bool
 	invalidAOProxy    bool
+}
+
+// aidEndpointPoll carries transient device commands beside the bootstrap config.
+// Directives are never part of config comparison, reload, or the bootstrap cache.
+type aidEndpointPoll struct {
+	aidEndpointConfig
+	deviceCMID string
+	killSwitch json.RawMessage
 }
 
 type aidEndpointGenerationState struct {
@@ -122,47 +131,51 @@ func validAIDEndpointConfigOrigin(origin string) bool {
 	return config.ValidateAIDefenseEndpoint(origin) == nil && !strings.ContainsAny(origin, "?#%")
 }
 
-func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointConfig, error) {
+func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider cloudreg.Provider, origin string) (aidEndpointPoll, error) {
 	requestOrigin := config.CiscoAIDefenseEndpointOrigin(origin)
 	if !validAIDEndpointConfigOrigin(requestOrigin) {
-		return aidEndpointConfig{}, errors.New("invalid AI Defense config origin")
+		return aidEndpointPoll{}, errors.New("invalid AI Defense config origin")
 	}
 	token, err := provider.Token(ctx)
 	if err != nil || strings.TrimSpace(token) == "" {
-		return aidEndpointConfig{}, errors.New("CMID token unavailable")
+		return aidEndpointPoll{}, errors.New("CMID token unavailable")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestOrigin+endpointConfigPath, nil)
 	if err != nil {
-		return aidEndpointConfig{}, errors.New("could not construct AI Defense config request")
+		return aidEndpointPoll{}, errors.New("could not construct AI Defense config request")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return aidEndpointConfig{}, errors.New("AI Defense config request failed")
+		return aidEndpointPoll{}, errors.New("AI Defense config request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
 		provider.Invalidate()
 	}
 	if resp.StatusCode != http.StatusOK {
-		return aidEndpointConfig{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
+		return aidEndpointPoll{}, fmt.Errorf("AI Defense config returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, endpointConfigMaxBytes+1))
 	if err != nil || len(data) > endpointConfigMaxBytes {
-		return aidEndpointConfig{}, errors.New("could not read bounded AI Defense config response")
+		return aidEndpointPoll{}, errors.New("could not read bounded AI Defense config response")
 	}
 	var wire map[string]json.RawMessage
 	if err := json.Unmarshal(data, &wire); err != nil || wire == nil {
-		return aidEndpointConfig{}, errors.New("invalid AI Defense config response")
+		return aidEndpointPoll{}, errors.New("invalid AI Defense config response")
 	}
-	result := aidEndpointConfig{origin: origin}
+	result := aidEndpointPoll{aidEndpointConfig: aidEndpointConfig{origin: origin}}
 	var tenant string
 	_ = json.Unmarshal(wire["tenant_type"], &tenant)
 	switch tenant {
 	case "AID_1_0":
 	case "AID_2_0":
 		result.generation = config.AIDefenseGeneration2
+		result.killSwitch = wire["kill_switch"]
+		// Use the credential accepted by this request. A cached claim can
+		// belong to a previous enrollment. This claim identifies the device only.
+		result.deviceCMID, _ = avcagentid.CMIDFromToken(token)
 	default:
 		result.unknownGeneration = true
 	}
@@ -269,7 +282,7 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 	if result.invalidAOProxy {
 		fmt.Fprintln(os.Stderr, "[config] invalid otlp_endpoint in AI Defense endpoint config: API proxy discarded")
 	}
-	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
+	activated, err := m.acceptAIDEndpointConfig(ctx, result.aidEndpointConfig, epoch)
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
 	}
@@ -277,7 +290,21 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 		// The provider observes device identity only after the 2.0 gate is active.
 		_, _ = provider.Token(requestCtx)
 	}
+	if err == nil && result.generation == config.AIDefenseGeneration2 && result.deviceCMID != "" && s.handleAIDQuarantinePoll != nil {
+		if err := s.handleAIDQuarantinePoll(requestCtx, client, result, epoch); err != nil && requestCtx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "[config] could not synchronize AI Defense quarantine")
+		}
+	}
 	return err == nil
+}
+
+// The caller holds m.mu. Use the same epoch and eligibility for bootstrap and
+// its directives. A nil error from bootstrap acceptance can mean it was stale.
+func (m *ConfigManager) aidEndpointConfigCurrentLocked(ctx context.Context, origin string, epoch uint64) bool {
+	current := m.Current()
+	return ctx.Err() == nil && epoch == m.aidEndpointConfigEpoch &&
+		current.SecureClientIntegration() && current.CiscoAIDefense.Endpoint == origin &&
+		current.CiscoAIDefense.ConfigPollInterval() > 0 && !m.EnvConfigRejected()
 }
 
 // acceptAIDEndpointConfig publishes and applies a response in one reload
@@ -286,12 +313,10 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidEndpointConfig, epoch uint64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current := m.Current()
-	if ctx.Err() != nil || epoch != m.aidEndpointConfigEpoch ||
-		!current.SecureClientIntegration() || current.CiscoAIDefense.Endpoint != result.origin ||
-		current.CiscoAIDefense.ConfigPollInterval() <= 0 || m.EnvConfigRejected() {
+	if !m.aidEndpointConfigCurrentLocked(ctx, result.origin, epoch) {
 		return false, nil
 	}
+	current := m.Current()
 	previous := m.aidEndpointConfig.Load()
 	if previous != nil && previous.origin == result.origin {
 		if result.unknownGeneration {

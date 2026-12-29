@@ -36,8 +36,8 @@ func (endpointConfigTestProvider) Invalidate()                           {}
 func TestFetchAIDEndpointConfig(t *testing.T) {
 	const proxy = "https://otel.example.cisco.com"
 	for _, tc := range []struct {
-		name, body, generation, aoProxy string
-		unknownTenant, invalidProxy     bool
+		name, body, generation, aoProxy, killSwitch string
+		unknownTenant, invalidProxy                 bool
 	}{
 		{name: "AID 2.0", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"https://otel.example.cisco.com"}`, generation: config.AIDefenseGeneration2, aoProxy: proxy},
 		{name: "AID 1.0", body: `{"tenant_type":"AID_1_0"}`},
@@ -46,7 +46,7 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 		{name: "wrong tenant type with valid proxy", body: `{"tenant_type":2,"otlp_endpoint":"https://otel.example.cisco.com"}`, unknownTenant: true, aoProxy: proxy},
 		{name: "cleartext proxy", body: `{"tenant_type":"AID_2_0","otlp_endpoint":"http://evil.example"}`, generation: config.AIDefenseGeneration2, invalidProxy: true},
 		{name: "invalid proxy type", body: `{"tenant_type":"AID_2_0","otlp_endpoint":false}`, generation: config.AIDefenseGeneration2, invalidProxy: true},
-		{name: "extra fields are ignored", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]}}`, generation: config.AIDefenseGeneration2},
+		{name: "quarantine stays outside bootstrap", body: `{"tenant_type":"AID_2_0","kill_switch":{"directives":[]}}`, generation: config.AIDefenseGeneration2, killSwitch: `{"directives":[]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{Transport: ciscoRoundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -62,7 +62,7 @@ func TestFetchAIDEndpointConfig(t *testing.T) {
 				origin: origin, generation: tc.generation, aoProxy: tc.aoProxy,
 				unknownGeneration: tc.unknownTenant, invalidAOProxy: tc.invalidProxy,
 			}
-			if err != nil || got != want {
+			if err != nil || got.aidEndpointConfig != want || string(got.killSwitch) != tc.killSwitch {
 				t.Fatalf("config = %+v, err = %v, want %+v", got, err, want)
 			}
 		})
