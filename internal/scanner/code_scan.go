@@ -96,6 +96,7 @@ func ScanCode(ctx context.Context, target, rulesDir string) (*ScanResult, error)
 			}
 			result.Findings = append(result.Findings, f)
 		}
+		result.Warnings = append(result.Warnings, sub.Warnings...)
 	}
 
 	result.Findings = dropEvalOnlyExecFindings(result.Findings)

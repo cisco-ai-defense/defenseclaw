@@ -164,8 +164,9 @@ type ScanResult struct {
 	JudgeModel string `json:"-"`
 	// Warnings are the scanner notes that an analyzer did not run (the LLM
 	// judge skipped for a missing key or an unreachable backend), so a
-	// gateway scan reports the skip (GAP-2621). Process-local, never part of
-	// scanner JSON.
+	// gateway scan reports the skip (GAP-2621). CodeGuard also records a file
+	// it only partly scanned because a line was over the size limit.
+	// Process-local, never part of scanner JSON.
 	Warnings []string `json:"-"`
 	// MCPAdvertisedTools contains bounded names returned by tools/list, even
 	// when the analyzer reports no findings. It is never raw scan evidence.

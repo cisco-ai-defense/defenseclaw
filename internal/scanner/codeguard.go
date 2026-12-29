@@ -18,6 +18,7 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -188,11 +189,15 @@ func (s *CodeGuardScanner) Scan(ctx context.Context, target string) (*ScanResult
 	for _, f := range files {
 		findings, err := scanFileWithRules(f, rules)
 		if err != nil {
-			// An over-long line is a content limit, not an unread file.
-			if strict && !errors.Is(err, bufio.ErrTooLong) {
-				return nil, fmt.Errorf("scanner: codeguard: %w", incompleteScan(f, err))
+			// An over-long line is a content limit, not an unread file:
+			// keep what the other lines matched and say it was skipped.
+			if !errors.Is(err, bufio.ErrTooLong) {
+				if strict {
+					return nil, fmt.Errorf("scanner: codeguard: %w", incompleteScan(f, err))
+				}
+				continue
 			}
-			continue
+			result.Warnings = append(result.Warnings, fmt.Sprintf("codeguard: %s was only partly scanned: a line over 8 MiB was skipped", f))
 		}
 		result.Findings = append(result.Findings, findings...)
 	}
@@ -443,12 +448,15 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	// can use that to suppress findings — place an oversized
 	// line BEFORE the real payload and the rest of the file is
 	// scanner-invisible. Raise the buffer to 8 MiB which is well
-	// above any realistic source-line length.
-	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	// above any realistic source-line length. A line longer than that
+	// is skipped, not fatal, so the lines after it are still scanned.
+	// The buffer also has to hold the line ending of a line at the limit.
+	sc.Buffer(make([]byte, 64*1024), maxScanLineBytes+len("\r\n"))
+	skipped := 0
+	sc.Split(skipOverLongLines(maxScanLineBytes, &skipped))
 	receivers := newJSRegExpReceivers(ext)
-	lineNum := 0
-	for sc.Scan() {
-		lineNum++
+	for scanned := 1; sc.Scan(); scanned++ {
+		lineNum := scanned + skipped
 		line := sc.Text()
 		receivers.observe(line)
 
@@ -476,7 +484,48 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 		}
 	}
 
-	return receivers.drop(findings), sc.Err()
+	if err := sc.Err(); err != nil {
+		return receivers.drop(findings), err
+	}
+	if skipped > 0 {
+		// A skipped line may change what exec means on a name, so a partly
+		// scanned file proves no RegExp receiver: keep every finding.
+		return findings, bufio.ErrTooLong
+	}
+	return receivers.drop(findings), nil
+}
+
+// maxScanLineBytes is the longest line CodeGuard matches, not counting its
+// line ending.
+const maxScanLineBytes = 8 * 1024 * 1024
+
+// skipOverLongLines is bufio.ScanLines for a Scanner whose buffer holds limit
+// bytes and a line ending: instead of stopping with ErrTooLong on a line whose
+// content is over limit, it discards that line and adds one to skipped. A
+// discarded line yields no token, so it is not matched as a blank line; the
+// caller adds skipped to its line numbers.
+func skipOverLongLines(limit int, skipped *int) bufio.SplitFunc {
+	discarding := false
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		if discarding {
+			if i := bytes.IndexByte(data, '\n'); i >= 0 {
+				discarding = false
+				return i + 1, nil, nil
+			}
+			return len(data), nil, nil
+		}
+		advance, token, err := bufio.ScanLines(data, atEOF)
+		if advance == 0 && token == nil && len(data) >= limit+len("\r\n") {
+			discarding = true
+			*skipped++
+			return len(data), nil, nil
+		}
+		if len(token) > limit {
+			*skipped++
+			return advance, nil, nil
+		}
+		return advance, token, err
+	}
 }
 
 // RuleMeta exposes rule metadata for skill generation without leaking the

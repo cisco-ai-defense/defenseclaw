@@ -152,6 +152,8 @@ The scan's audit row carries that decision, as an install-time scan's row does: 
 
 `defenseclaw-gateway scan code` must read the whole folder. A folder it cannot list or a file it cannot read, such as a macOS privacy-protected folder, prints `code scan incomplete: part of <folder> could not be read, so nothing was reported as clean`, exits 1 and reports nothing.
 
+A line longer than 8 MiB is skipped, and the rest of the file is still scanned. The command prints `WARNING: codeguard: <file> was only partly scanned: a line over 8 MiB was skipped` on stderr, and the exit code does not change.
+
 ## Configure the scanner
 
 Set a key with `defenseclaw config set`, the wizard or an edit to `config.yaml` ([Change a setting](/docs/scanning/scanner-settings#change-a-setting)). Changes apply without a restart.

@@ -115,6 +115,9 @@ func runScanCode(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("code scan failed: %w", err)
 	}
+	for _, warning := range result.Warnings {
+		_, _ = fmt.Fprintf(os.Stderr, "WARNING: %s\n", warning)
+	}
 
 	var redactor *scanoutput.Redactor
 	if scanNeedsRedactor(auditLog != nil) {
