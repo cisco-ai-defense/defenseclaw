@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
@@ -1100,6 +1101,26 @@ func TestDefaultConfigCiscoAIDefense(t *testing.T) {
 	}
 	if cfg.CiscoAIDefense.TimeoutMs != 3000 {
 		t.Errorf("expected TimeoutMs=3000, got %d", cfg.CiscoAIDefense.TimeoutMs)
+	}
+}
+
+func TestCiscoAIDefenseConfigPollInterval(t *testing.T) {
+	disabled, override := 0, 300
+	for _, tc := range []struct {
+		name    string
+		seconds *int
+		want    time.Duration
+	}{
+		{name: "default", want: 5 * time.Second},
+		{name: "disabled", seconds: &disabled},
+		{name: "explicit override", seconds: &override, want: 300 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := CiscoAIDefenseConfig{ConfigPollIntervalSeconds: tc.seconds}
+			if got := cfg.ConfigPollInterval(); got != tc.want {
+				t.Fatalf("poll interval = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

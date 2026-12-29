@@ -319,7 +319,7 @@ accepted API proxy for that origin.
 
 | Setting in `config.yaml` | Default | Effect |
 | --- | --- | --- |
-| `cisco_ai_defense.config_poll_interval_seconds` | `300` | Seconds between endpoint config requests. Set to `0` to stop polling. Hot reload. |
+| `cisco_ai_defense.config_poll_interval_seconds` | `5` | Base interval in seconds between endpoint config requests. Set to `0` to stop polling. Hot reload. |
 
 Setting the interval to `0` also clears the cached API response and removes
 API-derived settings, even if the AVC file is missing or invalid. The gateway

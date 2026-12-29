@@ -6,7 +6,7 @@
     "baseline_release": "1.0.13",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "eb2d24f43a5fc4315146eb8850ebd0da5fde147b49ce4cbd100f74223ad18e7b",
+    "schema_sha256": "882468aabc721de75b44f34d5f85fe8ba08636b4c0b419a825a66523276def47",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
@@ -8900,13 +8900,13 @@
       "kind": "integer",
       "type": "integer",
       "value_schema": {
-        "default": 300,
+        "default": 5,
         "description": "Secure Client endpoint config polling interval in seconds. Zero disables polling.",
         "maximum": 86400,
         "minimum": 0,
         "type": "integer"
       },
-      "default": 300,
+      "default": 5,
       "constraints": {
         "maximum": 86400,
         "minimum": 0
@@ -53464,7 +53464,7 @@
           "$ref": "#/$defs/envNameOrEmpty"
         },
         "config_poll_interval_seconds": {
-          "default": 300,
+          "default": 5,
           "description": "Secure Client endpoint config polling interval in seconds. Zero disables polling.",
           "maximum": 86400,
           "minimum": 0,

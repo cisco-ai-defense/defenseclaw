@@ -1806,7 +1806,7 @@ type CiscoAIDefenseConfig struct {
 // ConfigPollInterval controls Secure Client endpoint config polling. Zero disables it.
 func (c *CiscoAIDefenseConfig) ConfigPollInterval() time.Duration {
 	if c.ConfigPollIntervalSeconds == nil {
-		return 5 * time.Minute
+		return 5 * time.Second
 	}
 	return time.Duration(*c.ConfigPollIntervalSeconds) * time.Second
 }
