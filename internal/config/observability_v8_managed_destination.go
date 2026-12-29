@@ -35,7 +35,7 @@ const (
 	// for ai.discovery batches. The destination endpoint stays on the v1 path,
 	// which binds the inventory publish state; the adapter selects this path
 	// per batch on the same origin.
-	ObservabilityV8ManagedAIDDiscoveryIngestPath = "/api/v2/defenseclaw/discovery/ingest"
+	ObservabilityV8ManagedAIDDiscoveryIngestPath = "/api/v2/defenseclaw/events/ingest"
 
 	observabilityV8ManagedAIDRedactionProfile = "sensitive"
 	// ObservabilityV8ManagedAgentInventoryAction is the release-owned routing
