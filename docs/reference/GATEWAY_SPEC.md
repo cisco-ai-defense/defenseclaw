@@ -74,8 +74,8 @@ state under the data directory. Only a changed generation or origin requires
 a write. Startup reconciliation can restore it before the first poll. The
 API proxy is kept in memory. A legacy `/api/v1` suffix in the Secure Client
 endpoint is stripped for outbound routing and retained in the cache identity.
-Failed polls retry after a short exponential backoff capped at the configured
-interval. Polling has startup and interval jitter, and a recovered AVC file
+Secure Client polls every five seconds by default. Failed polls retry after a
+short exponential backoff capped at the configured interval. Polling has startup and interval jitter, and a recovered AVC file
 wakes the poller. If a previously accepted AVC file disappears or becomes unreadable, the
 gateway retains its active settings until the file is valid again.
 

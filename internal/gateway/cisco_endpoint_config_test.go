@@ -307,7 +307,7 @@ func TestReloadAIDEndpointConfigWithAVCOverride(t *testing.T) {
 				cfg.CiscoAIDefense.Endpoint, cfg.AIDefense2(), cfg.CiscoAIDefense.AOProxyEndpoint(), endpoint, aid2, proxy)
 		}
 	}
-	if got := candidate.CiscoAIDefense.ConfigPollInterval(); got != 5*time.Minute {
+	if got := candidate.CiscoAIDefense.ConfigPollInterval(); got != 5*time.Second {
 		t.Fatalf("default polling interval = %s", got)
 	}
 	assertConfig(candidate.CiscoAIDefense.Endpoint, true, bootstrapProxy)
