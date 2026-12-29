@@ -18,11 +18,13 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,8 +38,17 @@ import (
 )
 
 type CodeGuardScanner struct {
-	RulesDir    string
-	customRules []rule
+	RulesDir           string
+	customRules        []rule
+	customRuleProblems []error
+}
+
+// reportCustomRuleProblem records a custom rule that was skipped: its file or
+// the rules directory could not be read, the YAML did not parse, or a pattern
+// did not compile. Hook-time scans keep going; `scan code` turns the same
+// problems into an error. A missing rules directory is not a problem.
+var reportCustomRuleProblem = func(problem error) {
+	fmt.Fprintf(os.Stderr, "[scan] codeguard: not loading a custom rule: %v\n", problem)
 }
 
 // CodeGuardContentScan is the fail-closed result of one in-memory CodeGuard
@@ -79,7 +90,7 @@ func NewCodeGuardScanner(rulesDir string) *CodeGuardScanner {
 		rulesDir = filepath.Join(home, ".defenseclaw", "codeguard-rules")
 	}
 	s := &CodeGuardScanner{RulesDir: rulesDir}
-	s.customRules = loadCustomRules(rulesDir)
+	s.customRules, s.customRuleProblems = loadCustomRules(rulesDir)
 	return s
 }
 
@@ -173,6 +184,13 @@ func (s *CodeGuardScanner) Scan(ctx context.Context, target string) (*ScanResult
 	}
 
 	strict := completeScanRequired(ctx)
+	if strict && len(s.customRuleProblems) > 0 {
+		// A rule the operator asked for was not applied, or the rules
+		// directory could not be read. Reporting the other findings, or
+		// "clean", would hide that (the same rule as an unread file on
+		// `scan code`). A missing rules directory is not in this list.
+		return nil, fmt.Errorf("scanner: codeguard: custom rules were not loaded: %w", errors.Join(s.customRuleProblems...))
+	}
 	var files []string
 	if info.IsDir() {
 		files, err = collectCodeFiles(target, strict)
@@ -525,12 +543,29 @@ type customRuleYAML struct {
 // compiled every custom rule file again (#1384); the files are still read on
 // every call (cheap), so an edited, replaced or relinked rule file is
 // compiled anew, and the rules a call is checked against are the same either
-// way.
+// way. An unreadable rule file is part of that content: the skip is reported
+// once, and a later successful read compiles the file. A missing directory is
+// not cached as a failure.
 var customRulesCache sync.Map // dir -> customRulesEntry
 
-type customRulesEntry struct {
+// customRulesReportMu makes the check, report and store in cacheCustomRules one step.
+// It also guards customRulesReported.
+var customRulesReportMu sync.Mutex
+
+// customRulesReported records the rules-directory contents whose problems were
+// already printed. The cache keeps only the last one stored, and a load that
+// started before an edit can finish after a load of the edited files.
+var customRulesReported = map[customRulesReport]bool{}
+
+type customRulesReport struct {
+	dir    string
 	digest [sha256.Size]byte
-	rules  []rule
+}
+
+type customRulesEntry struct {
+	digest   [sha256.Size]byte
+	rules    []rule
+	problems []error
 }
 
 type customRuleFile struct {
@@ -538,22 +573,32 @@ type customRuleFile struct {
 	data []byte
 }
 
-func loadCustomRules(dir string) []rule {
+func loadCustomRules(dir string) ([]rule, []error) {
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		// No folder yet is the default: there are no custom rules. Any other
+		// failure hides rules the operator asked for, same as a broken file.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return cacheCustomRules(dir, unreadableRulesDirectoryDigest(err), nil, []error{
+			fmt.Errorf("%s: %w", dir, err),
+		})
 	}
 	sum := sha256.New()
 	var files []customRuleFile
+	var unread []error
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
+			unread = append(unread, fmt.Errorf("%s: %w", e.Name(), err))
+			fmt.Fprintf(sum, "unread:%d:%s:%s\n", len(e.Name()), e.Name(), err.Error())
 			continue
 		}
 		fmt.Fprintf(sum, "%d:%s:%d:", len(e.Name()), e.Name(), len(data))
@@ -563,25 +608,71 @@ func loadCustomRules(dir string) []rule {
 	var digest [sha256.Size]byte
 	copy(digest[:], sum.Sum(nil))
 	if cached, ok := customRulesCache.Load(dir); ok && cached.(customRulesEntry).digest == digest {
-		return cached.(customRulesEntry).rules
+		entry := cached.(customRulesEntry)
+		return entry.rules, entry.problems
 	}
-	rules := compileCustomRules(files)
-	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules})
-	return rules
+	rules, problems := compileCustomRules(files)
+	return cacheCustomRules(dir, digest, rules, append(unread, problems...))
+}
+
+// cacheCustomRules reports each problem once, then returns that outcome for
+// every later scan of the same rules-directory content. Hook-time scans build
+// a scanner on every write; repeating the line would flood stderr.
+func cacheCustomRules(dir string, digest [sha256.Size]byte, rules []rule, problems []error) ([]rule, []error) {
+	// Concurrent hook scans can miss the cache together; only one may report.
+	customRulesReportMu.Lock()
+	defer customRulesReportMu.Unlock()
+	if cached, ok := customRulesCache.Load(dir); ok && cached.(customRulesEntry).digest == digest {
+		entry := cached.(customRulesEntry)
+		return entry.rules, entry.problems
+	}
+	if key := (customRulesReport{dir, digest}); len(problems) > 0 && !customRulesReported[key] {
+		customRulesReported[key] = true
+		for _, problem := range problems {
+			reportCustomRuleProblem(problem)
+		}
+	}
+	customRulesCache.Store(dir, customRulesEntry{digest: digest, rules: rules, problems: problems})
+	return rules, problems
+}
+
+func unreadableRulesDirectoryDigest(err error) [sha256.Size]byte {
+	return sha256.Sum256([]byte("unreadable-rules-dir\n" + err.Error()))
 }
 
 // compileCustomRules parses and compiles the custom rule files read from a
 // rules folder, in folder order.
-func compileCustomRules(files []customRuleFile) []rule {
+func compileCustomRules(files []customRuleFile) ([]rule, []error) {
 	var custom []rule
+	var problems []error
 	for _, file := range files {
 		var rf customRuleFileYAML
-		if err := yaml.Unmarshal(file.data, &rf); err != nil {
+		decoder := yaml.NewDecoder(bytes.NewReader(file.data))
+		// io.EOF here is a file with no YAML in it: no rules, not a broken file.
+		if err := decoder.Decode(&rf); err != nil && !errors.Is(err, io.EOF) {
+			problems = append(problems, fmt.Errorf("%s: %w", file.name, err))
 			continue
 		}
+		// Only the first document is loaded. Anything after it is reported, and
+		// the rules already read still apply to a best-effort scan.
+		if err := decoder.Decode(new(yaml.Node)); err == nil {
+			problems = append(problems, fmt.Errorf("%s: more than one YAML document", file.name))
+		} else if !errors.Is(err, io.EOF) {
+			problems = append(problems, fmt.Errorf("%s: %w", file.name, err))
+		}
 		for _, cr := range rf.Rules {
+			// An empty pattern compiles and matches every line, which is what a
+			// rule with a missing or misspelled "pattern" key would get.
 			compiled, err := regexp.Compile(cr.Pattern)
+			if cr.Pattern == "" {
+				err = errors.New("empty pattern")
+			}
 			if err != nil {
+				id := strings.TrimSpace(cr.ID)
+				if id == "" {
+					id = "(no id)"
+				}
+				problems = append(problems, fmt.Errorf("%s: rule %s: %w", file.name, id, err))
 				continue
 			}
 			sev := parseSeverity(cr.Severity)
@@ -595,7 +686,7 @@ func compileCustomRules(files []customRuleFile) []rule {
 			})
 		}
 	}
-	return custom
+	return custom, problems
 }
 
 func parseSeverity(s string) Severity {
