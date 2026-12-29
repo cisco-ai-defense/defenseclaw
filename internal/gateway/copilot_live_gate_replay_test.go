@@ -6,8 +6,15 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // copilotLiveGateHook is one Copilot CLI hook body run in __CWD__.
@@ -104,6 +111,91 @@ func TestCopilotDedupeReplaysAnAllowOnlyUnderTheLiveGates(t *testing.T) {
 				t.Fatalf("audit require_sandbox = %q, want a refusal: %s", got, line)
 			}
 		})
+	}
+}
+
+func TestCopilotDedupeRechecksSecureClientQuarantine(t *testing.T) {
+	installCorrelationHMACForTest(t)
+	previous := secureClientQuarantineHostOS
+	secureClientQuarantineHostOS = func() string { return "darwin" }
+	t.Cleanup(func() { secureClientQuarantineHostOS = previous })
+
+	inspector := &stubAIDInspector{verdict: &ScanVerdict{Action: "allow", Severity: "NONE", Scanner: "ai-defense"}}
+	api := managedHookServer(inspector)
+	api.scannerCfg.Enterprise.Profile = managed.ProfileSecureClient
+	api.scannerCfg.Gateway.Token = "test-gateway-token"
+	api.scannerCfg.Guardrail.Connector = "copilot"
+	api.scannerCfg.Guardrail.Mode = "observe"
+	registry := connector.NewRegistry()
+	registry.RegisterBuiltin(connector.NewCopilotConnector())
+	api.SetConnectorRegistry(registry)
+	api.SetHookAPITokens(map[string]string{"copilot": "test-copilot-hook-token"})
+	var engaged, verified atomic.Bool
+	verified.Store(true)
+	api.secureClientQuarantineProjection = func() (agentquarantine.HookProjection, bool) {
+		return agentquarantine.HookProjection{Version: 2, Copilot: engaged.Load()}, verified.Load()
+	}
+	mux := http.NewServeMux()
+	api.registerConnectorHookRoutes(mux, api.tokenAuth)
+	cwd := copilotJoinQuote(t, t.TempDir())
+
+	post := func(id, wantAction, wantHeader string) {
+		t.Helper()
+		body := `{"sessionId":"quarantine-replay","cwd":` + cwd + `,"toolUseId":` + copilotJoinQuote(t, id) +
+			`,"toolName":"bash","toolArgs":"{\"command\":\"echo hi\"}"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/copilot/hook", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:41213"
+		req.Header.Set("Authorization", "Bearer test-copilot-hook-token")
+		req.Header.Set("X-DefenseClaw-Copilot-Event", "preToolUse")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var answer struct {
+			Action string `json:"action"`
+			Reason string `json:"reason"`
+			Native struct {
+				Permission string `json:"permissionDecision"`
+			} `json:"hook_output"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || w.Header().Get(agentquarantine.CheckedHeader) != wantHeader || answer.Action != wantAction {
+			t.Fatalf("%s: want %s with checked version %q, got %d %v %s", id, wantAction, wantHeader, w.Code, w.Header(), w.Body)
+		}
+		if wantAction == "block" && (answer.Reason != agentquarantine.Message || answer.Native.Permission != "deny") {
+			t.Fatalf("%s: missing native quarantine denial: %s", id, w.Body)
+		}
+	}
+
+	post("cached-allow", "allow", "2")
+	inspected := inspector.calls
+	post("cached-allow", "allow", "2")
+	if inspected == 0 || inspector.calls != inspected {
+		t.Fatalf("clear projection should replay the cached allow, calls before=%d after=%d", inspected, inspector.calls)
+	}
+
+	engaged.Store(true)
+	post("cached-allow", "block", "2")
+	post("cached-block", "block", "2")
+	post("cached-block", "block", "2")
+	if inspector.calls != inspected {
+		t.Fatal("quarantine sent a tool call to the inspector")
+	}
+	engaged.Store(false)
+	post("cached-block", "allow", "2")
+	if inspector.calls == inspected {
+		t.Fatal("released quarantine replay did not return to normal inspection")
+	}
+
+	engaged.Store(true)
+	post("unverified-block", "block", "2")
+	verified.Store(false)
+	post("unverified-block", "allow", "")
+	post("unverified-allow", "allow", "")
+	inspected = inspector.calls
+	post("unverified-allow", "allow", "")
+	if inspector.calls != inspected {
+		t.Fatal("unverified projection changed ordinary replay handling")
 	}
 }
 

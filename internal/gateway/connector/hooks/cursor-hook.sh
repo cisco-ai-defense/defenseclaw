@@ -414,12 +414,15 @@ export DEFENSECLAW_HOOK_CONNECTOR DEFENSECLAW_HOOK_NAME
 
 # Read stdin under a 1MB cap so a hostile / runaway agent can't OOM
 # the hook process before the gateway sees the payload.
-{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
+{{.SecureClientQuarantineSH}}{{if and .Managed (not .SecureClient) (not .Sandbox)}}# A standalone managed hook blocks input too large to inspect in every
 # fail mode: the administrator's open covers a gateway outage only.
 {{end}}{{if .SecureClient}}PAYLOAD="$(defenseclaw_read_stdin_capped "$(defenseclaw_hook_delivery_outcome response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}")")" || {
 {{else}}defenseclaw_read_hook_stdin PAYLOAD response "{{if and .Managed (not .SecureClient) (not .Sandbox)}}closed{{else}}$FAIL_MODE{{end}}" || {
 {{end}}  _DC_STDIN_RC=$?
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  if [ "$_DC_STDIN_RC" = 3 ]; then
+    defenseclaw_secure_client_quarantine --oversized "$PAYLOAD" cursor && exit 0
+  fi
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
   if defenseclaw_prepare_oversized_stdin "$_DC_STDIN_RC"; then
     : # the normal gateway path judges the bounded review payload
   else
@@ -470,7 +473,8 @@ fail_response() {
   exit 2
 }
 {{else}}if [ ! -f "${HOOK_DIR}/{{.TokenFile}}" ] && [ -z "${DEFENSECLAW_GATEWAY_TOKEN:-}" ]; then
-  MISSING_TOKEN_REASON="missing gateway token: ${HOOK_DIR}/{{.TokenFile}} not found"
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine cursor "$PAYLOAD" && exit 0
+{{end}}  MISSING_TOKEN_REASON="missing gateway token: ${HOOK_DIR}/{{.TokenFile}} not found"
   if defenseclaw_should_fail_closed_on_unreachable; then
     defenseclaw_allow_failed_stop_event cursor cursor-hook "" "$PAYLOAD" "$MISSING_TOKEN_REASON" transport
   fi
@@ -509,7 +513,8 @@ unset DEFENSECLAW_GATEWAY_TOKEN
 }
 
 {{end}}fail_unreachable() {
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine cursor "${PAYLOAD:-}" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
 {{end}}  if defenseclaw_should_fail_closed_on_unreachable; then
     defenseclaw_allow_failed_stop_event cursor cursor-hook "" "${PAYLOAD:-}" "$1" transport
   fi
@@ -525,7 +530,8 @@ unset DEFENSECLAW_GATEWAY_TOKEN
 }
 
 fail_response() {
-{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
+{{if .SecureClientQuarantineSH}}  defenseclaw_secure_client_quarantine cursor "${PAYLOAD:-}" && exit 0
+{{end}}{{if and (not .Managed) (not .Sandbox)}}  defenseclaw_close_during_install
 {{end}}{{if and .Managed (not .SecureClient) (not .Sandbox)}}  # A standalone managed hook: the administrator's open covers a gateway
   # outage only (the service not running, restarting or giving no answer
   # in time). A refusal, an error status or an unusable answer blocks.
@@ -671,6 +677,7 @@ if [ "$ACTION" = "block" ]; then
   fi
   exit 0
 {{end}}fi
+{{end}}{{if .SecureClientQuarantineSH}}defenseclaw_secure_client_quarantine --reply "$PAYLOAD" "$RESULT" cursor && exit 0
 {{end}}if [ -n "$OUTPUT" ] && [ "$OUTPUT" != "null" ]; then
   echo "$OUTPUT"
 else

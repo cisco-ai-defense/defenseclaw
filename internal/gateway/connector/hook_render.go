@@ -100,6 +100,10 @@ func renderHookTemplate(name string, data templateData) ([]byte, error) {
 	if data.Managed && !data.SecureClient && !data.Sandbox {
 		data.ManagedHTTPFailureSH = managedShellHTTPFailure
 	}
+	// Only the hardened macOS Secure Client render owns the local probe.
+	if data.ManagedShellGuard && data.SecureClientDelivery && !data.Sandbox {
+		data.SecureClientQuarantineSH = secureClientShellQuarantine
+	}
 	rendered, err := renderTemplate(string(content), data)
 	if err != nil {
 		return nil, fmt.Errorf("render hook %s: %w", name, err)

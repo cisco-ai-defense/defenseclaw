@@ -48,10 +48,16 @@ const oversizedRefusalFieldMax = 512
 // before it stopped at its cap holds them; the scan ends at the first value
 // the prefix cuts off.
 func payloadPrefixFields(prefix []byte) map[string]string {
-	fields := map[string]string{}
+	fields, _ := scanPayloadPrefixFields(prefix)
+	return fields
+}
+
+func scanPayloadPrefixFields(prefix []byte) (fields map[string]string, ambiguousEvent bool) {
+	fields = map[string]string{}
+	var seenHookEventName, seenEvent bool
 	decoder := json.NewDecoder(bytes.NewReader(prefix))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return fields
+		return fields, true
 	}
 	for decoder.More() {
 		token, err := decoder.Token()
@@ -59,17 +65,29 @@ func payloadPrefixFields(prefix []byte) map[string]string {
 			break
 		}
 		key, _ := token.(string)
+		isEvent := key == "hook_event_name" || key == "event"
+		switch key {
+		case "hook_event_name":
+			ambiguousEvent = ambiguousEvent || seenHookEventName
+			seenHookEventName = true
+		case "event":
+			ambiguousEvent = ambiguousEvent || seenEvent
+			seenEvent = true
+		}
 		var raw json.RawMessage
 		if err := decoder.Decode(&raw); err != nil {
+			ambiguousEvent = ambiguousEvent || isEvent || (err != io.ErrUnexpectedEOF && err != io.EOF)
 			break
 		}
 		var value string
 		if oversizedRefusalFields[key] && json.Unmarshal(raw, &value) == nil &&
 			value != "" && len(value) <= oversizedRefusalFieldMax {
 			fields[key] = value
+		} else if isEvent {
+			ambiguousEvent = true
 		}
 	}
-	return fields
+	return fields, ambiguousEvent
 }
 
 // reportOversizedRefusal tells the standalone gateway that this hook refused

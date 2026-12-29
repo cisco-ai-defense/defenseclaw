@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/proofclock"
 )
 
@@ -514,6 +515,24 @@ func prepareAnswerWatchdog(opts *Options, sp spec, failMode string, ceiling time
 // renderNoAnswer renders the answer of a call whose gateway did not answer
 // in time, and the failure log line it writes when it is given.
 func renderNoAnswer(opts Options, sp spec, failMode string) watchdogAnswer {
+	if opts.quarantineFallbackVersion > 0 {
+		var out, errb bytes.Buffer
+		rendered := opts
+		rendered.Stdout, rendered.Stderr = &out, &errb
+		rendered.answerWatch = nil
+		rendered.renderOnly = true
+		code := renderAgentQuarantine(rendered, sp)
+
+		opts.answerWatch = nil
+		opts.Stderr = io.Discard
+		return watchdogAnswer{
+			out: out.Bytes(), err: errb.Bytes(), code: code, mode: "closed", blocked: true,
+			reason: agentquarantine.Message, category: "policy",
+			logFailure: func() {
+				recordAgentQuarantineDecision(opts, sp)
+			},
+		}
+	}
 	// The row and the rendered decision must use the same effective mode.
 	failMode, reason, blocked := lateAnswerOutcome(opts, sp, failMode)
 	category := "transport"

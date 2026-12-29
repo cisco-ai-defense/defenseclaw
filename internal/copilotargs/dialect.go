@@ -4,7 +4,9 @@
 package copilotargs
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 )
 
@@ -71,14 +73,7 @@ func CLIHookLocalEvent(boundEvent, bodyEvent string) (string, bool) {
 // or lacks the CLI envelope is not a CLI body, and a body that is not one
 // JSON object is neither.
 func LocalBindingCLIEvent(boundLocal string, body []byte) (string, bool) {
-	boundLocal = strings.TrimSpace(boundLocal)
-	cli := ""
-	for event, local := range localEventOfCLI {
-		if local == boundLocal {
-			cli = event
-			break
-		}
-	}
+	cli := cliEventOfLocal(boundLocal)
 	if cli == "" {
 		return "", false
 	}
@@ -97,6 +92,60 @@ func LocalBindingCLIEvent(boundLocal string, body []byte) (string, bool) {
 		}
 	}
 	return cli, true
+}
+
+// LocalBindingCLIEventPrefix recognizes a CLI delivery whose tool input was
+// cut off by the hook's size cap. Require a CLI-only top-level key and no
+// visible Local key, including the key of a truncated Local value. The
+// installed command still supplies the event.
+func LocalBindingCLIEventPrefix(boundLocal string, prefix []byte) string {
+	cli := cliEventOfLocal(boundLocal)
+	if cli == "" {
+		return ""
+	}
+	decoder := json.NewDecoder(bytes.NewReader(prefix))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return ""
+	}
+	var cliBody bool
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err == io.ErrUnexpectedEOF || err == io.EOF {
+			break
+		}
+		if err != nil {
+			return ""
+		}
+		key, _ := token.(string)
+		if localBodyField(key) {
+			return ""
+		}
+		switch key {
+		case "sessionId", "toolName", "toolArgs":
+			cliBody = true
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			if err != io.ErrUnexpectedEOF && err != io.EOF {
+				return ""
+			}
+			break
+		}
+	}
+	if cliBody {
+		return cli
+	}
+	return ""
+}
+
+func cliEventOfLocal(boundLocal string) string {
+	boundLocal = strings.TrimSpace(boundLocal)
+	for event, local := range localEventOfCLI {
+		if local == boundLocal {
+			return event
+		}
+	}
+	return ""
 }
 
 // localBodyField identifies a field of the Local body: its event name and
