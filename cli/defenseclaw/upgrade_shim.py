@@ -109,6 +109,7 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.chains", (1, 0, 6)),
     ("connectors", (1, 0, 6)),
     ("connectors.openclaw", (1, 0, 10)),
+    ("connectors.codex", (1, 0, 15)),
     # Hermes named profiles (connectors.hermes.profiles) are new in 1.0.12.
     ("connectors.hermes", (1, 0, 12)),
     ("guardrail.cascade", (1, 0, 10)),
