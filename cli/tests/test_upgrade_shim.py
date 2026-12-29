@@ -3837,3 +3837,253 @@ def test_recovery_watcher_puts_the_packs_back_after_a_failure_and_leaves_an_edit
     assert watch(0, spec) == 0
     assert (done / "default" / "rules" / "c2.yaml").read_text(encoding="utf-8") == "default of the older release\n"
     assert (done_backup / "default").is_dir()
+
+
+@pytest.mark.parametrize("target", [(1, 0, 9), (1, 0, 10), (1, 0, 11), (1, 0, 12), (1, 0, 13)])
+@pytest.mark.parametrize("interval", [0, 300])
+def test_downgrade_sets_aside_endpoint_config_poll_interval(target: tuple[int, int, int], interval: int) -> None:
+    config = {"cisco_ai_defense": {"endpoint": "https://inspect.example.cisco.com", "config_poll_interval_seconds": interval}}
+    assert upgrade_shim.newer_config_values(config, target) == {"cisco_ai_defense.config_poll_interval_seconds": interval}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {}
+
+
+
+@pytest.mark.parametrize("operation", ["set-aside", "restore"])
+def test_poll_interval_downgrade_preserves_concurrent_config_edit(
+    home: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    bootstrap = "config_version: 9\ncisco_ai_defense:\n  endpoint: https://inspect.example.cisco.com\n"
+    initial = bootstrap + ("  config_poll_interval_seconds: 300\n" if operation == "set-aside" else "")
+    latest = bootstrap + "  config_poll_interval_seconds: 0\n"
+    path.write_bytes(initial.encode("utf-8"))
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.13", "keys": {upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 300}}
+    held.write_text(json.dumps(record), encoding="utf-8")
+
+    original_apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_bytes(latest.encode("utf-8"))
+        return original_apply(*args, **kwargs)
+
+    monkeypatch.setattr(config_writer, "apply", edit_before_apply)
+
+    if operation == "set-aside":
+        with pytest.raises(upgrade_shim.ShimError, match="config.yaml changed since it was read"):
+            upgrade_shim._set_aside_newer_keys("1.0.13")
+    else:
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_bytes() == latest.encode("utf-8")
+    assert json.loads(held.read_text(encoding="utf-8")) == record
+
+
+
+def test_restore_routing_decision_preserves_concurrent_config_edit(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import yaml
+    from defenseclaw import config_writer, migrations
+
+    current = yaml.safe_load(_DECISION_AND_CLASSIFIER_CONFIG)
+    decision = current["routing"]["decisions"].pop(1)
+    path = home / "config.yaml"
+    path.write_bytes(yaml.safe_dump(current).encode("utf-8-sig"))
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.9", "keys": {}, "decisions": [{"index": 1, "value": decision}]}
+    held.write_text(json.dumps(record), encoding="utf-8")
+
+    current["routing"]["decisions"][0]["name"] = "edited"
+    latest = yaml.safe_dump(current).encode("utf-8-sig")
+    original_apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_bytes(latest)
+        return original_apply(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config_writer, "apply", edit_before_apply)
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_bytes() == latest
+    assert json.loads(held.read_text(encoding="utf-8")) == record
+
+    migrations._restore_set_aside_keys(str(home), str(path))
+    restored = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    assert [item["name"] for item in restored["routing"]["decisions"]] == ["edited", "codex-fast", "last"]
+    assert not held.exists()
+
+
+@pytest.mark.parametrize("second_operation", ["set-aside", "restore"])
+@pytest.mark.parametrize("fail_first", [False, True])
+def test_set_aside_record_serializes_concurrent_transactions(
+    home: Path, monkeypatch: pytest.MonkeyPatch, second_operation: str, fail_first: bool
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event, local
+
+    from defenseclaw import config_writer, file_lock, migrations
+
+    path = home / "config.yaml"
+    path.write_text(
+        "config_version: 9\ncisco_ai_defense:\n"
+        "  endpoint: https://inspect.example.cisco.com\n  config_poll_interval_seconds: 300\n",
+        encoding="utf-8",
+    )
+    held = _set_aside(home)
+    first_ready, second_attempted, second_acquired = Event(), Event(), Event()
+    worker = local()
+    original_lock, original_apply = file_lock.locked_file_update, config_writer.apply
+
+    @contextmanager
+    def observed_lock(target: str, **kwargs: object):
+        is_second = str(target) == str(held) and getattr(worker, "role", "") == "second"
+        if is_second:
+            second_attempted.set()
+        with original_lock(target, **kwargs):
+            if is_second:
+                second_acquired.set()
+            yield
+
+    def paused_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        if getattr(worker, "role", "") == "first":
+            first_ready.set()  # The recovery record has been written.
+            assert second_attempted.wait(5), "second transaction never attempted the record lock"
+            assert not second_acquired.wait(0.1), "second transaction entered before commit/rollback"
+            if fail_first:
+                raise RuntimeError("injected config rejection")
+        return original_apply(*args, **kwargs)
+
+    def run(role: str) -> None:
+        worker.role = role
+        if role == "second" and second_operation == "restore":
+            migrations._restore_set_aside_keys(str(home), str(path))
+        else:
+            upgrade_shim._set_aside_newer_keys("1.0.13")
+
+    monkeypatch.setattr(file_lock, "locked_file_update", observed_lock)
+    monkeypatch.setattr(config_writer, "apply", paused_apply)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run, "first")
+        assert first_ready.wait(5)
+        second = pool.submit(run, "second")
+        if fail_first:
+            with pytest.raises(upgrade_shim.ShimError, match="injected config rejection"):
+                first.result(timeout=10)
+        else:
+            first.result(timeout=10)
+        second.result(timeout=10)
+
+    assert second_acquired.is_set()
+    current = yaml.safe_load(path.read_text(encoding="utf-8"))["cisco_ai_defense"]
+    if second_operation == "set-aside":
+        assert "config_poll_interval_seconds" not in current
+        assert json.loads(held.read_text(encoding="utf-8"))["keys"] == {
+            upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 300
+        }
+    else:
+        assert current["config_poll_interval_seconds"] == 300
+        assert not held.exists()
+
+def test_set_aside_round_trip_preserves_zero_poll_interval(home: Path) -> None:
+    from defenseclaw import migrations
+
+    path = home / "config.yaml"
+    path.write_text("config_version: 9\ncisco_ai_defense:\n  config_poll_interval_seconds: 0\n", encoding="utf-8")
+    held = _set_aside(home)
+    upgrade_shim._set_aside_newer_keys("1.0.13")
+    assert json.loads(held.read_text(encoding="utf-8"))["keys"][upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY] == 0
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["cisco_ai_defense"]["config_poll_interval_seconds"] == 0
+    assert not held.exists()
+
+
+def test_set_aside_keeps_poll_interval_when_config_rollback_fails(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from defenseclaw import config_writer
+
+    path = home / "config.yaml"
+    initial = b"config_version: 9\ncisco_ai_defense:\n  config_poll_interval_seconds: 0\n"
+    path.write_bytes(initial)
+    original_write = config_writer._write_durable
+
+    def fail_restore(target: str, data: bytes, mode: int) -> None:
+        if data == initial:
+            raise OSError("injected restore error")
+        original_write(target, data, mode)
+
+    def fail_generation(*args: object) -> None:
+        raise OSError("injected generation error")
+
+    monkeypatch.setattr(config_writer, "_write_durable", fail_restore)
+    monkeypatch.setattr(config_writer, "record_generation", fail_generation)
+    def downgrade(version: str, *, yes: bool) -> int:
+        upgrade_shim._set_aside_newer_keys(version)
+        return 0
+
+    monkeypatch.setattr(upgrade_shim, "_upgrade", downgrade)
+    assert upgrade_shim.run(["upgrade", "--version", "1.0.13", "--yes"]) == 1
+    message = capsys.readouterr().err
+    assert "settings remain saved" in message
+    assert "Nothing was changed" not in message
+    assert "config_poll_interval_seconds" not in path.read_text(encoding="utf-8")
+    assert json.loads(_set_aside(home).read_text(encoding="utf-8"))["keys"][
+        upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY
+    ] == 0
+
+def test_restore_profile_assignment_preserves_concurrent_edit(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    path.write_text(_assignments_config([_ENG_GROUPS]), encoding="utf-8")
+    held = _set_aside(home)
+    record = {"version": 1, "for": "1.0.9", "keys": {}, "assignments": [
+        {"index": 0, "profile": "ci", "value": _CI_ONLY},
+    ]}
+    held.write_text(json.dumps(record), encoding="utf-8")
+    latest = _assignments_config([_ENG_USERS])
+    apply = config_writer.apply
+
+    def edit_before_apply(*args: object, **kwargs: object) -> config_writer.WriteResult:
+        path.write_text(latest, encoding="utf-8")
+        return apply(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(config_writer, "apply", edit_before_apply)
+        migrations._restore_set_aside_keys(str(home), str(path))
+
+    assert path.read_text(encoding="utf-8") == latest
+    assert json.loads(held.read_text(encoding="utf-8"))["assignments"] == record["assignments"]
+
+
+def test_restore_fallback_advances_config_digest_after_committing(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from defenseclaw import config_writer, migrations
+
+    path = home / "config.yaml"
+    path.write_text("config_version: 9\n", encoding="utf-8")
+    held = _set_aside(home)
+    keys = {upgrade_shim.ENDPOINT_CONFIG_POLL_INTERVAL_KEY: 0, "ai_discovery.skill_scan": {"enabled": False}}
+    held.write_text(json.dumps({"version": 1, "for": "1.0.9", "keys": keys}), encoding="utf-8")
+    apply = config_writer.apply
+    groups = []
+
+    def reject_combined(changes: list[config_writer.Change], *args: object, **kwargs: object) -> config_writer.WriteResult:
+        groups.append(len(changes))
+        if len(changes) > 1:
+            raise config_writer.ConfigWriteError("injected combined write rejection")
+        return apply(changes, *args, **kwargs)
+
+    monkeypatch.setattr(config_writer, "apply", reject_combined)
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert groups == [2, 1, 1]
+    restored = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert restored["cisco_ai_defense"]["config_poll_interval_seconds"] == 0
+    assert restored["ai_discovery"]["skill_scan"]["enabled"] is False
+    assert not held.exists()
