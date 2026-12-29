@@ -18,6 +18,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/agentquarantine"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
+	"github.com/defenseclaw/defenseclaw/internal/testenv"
 )
 
 type quarantineTestInspector func(context.Context) *ScanVerdict
@@ -214,7 +215,7 @@ func TestSecureClientDarwinQuarantineRechecksBeforeAudit(t *testing.T) {
 				return agentquarantine.HookProjection{Version: 2}, true
 			})
 			secureClientQuarantineHostOS = func() string { return "darwin" }
-			fixture := newManagedHookAuditFixture(t, nil)
+			fixture := newManagedHookAuditFixtureForExportingToInDir(t, testenv.PrivateTempDir(t), "claudecode", nil, nil)
 			api.store, api.logger = fixture.store, fixture.api.logger
 
 			w := httptest.NewRecorder()
