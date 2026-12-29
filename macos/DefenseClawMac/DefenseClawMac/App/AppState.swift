@@ -163,6 +163,7 @@ final class AppState {
 
     var visualMonitoringEnabled: Bool { automaticVisualMonitoring.enabled }
     var visualMonitoringRules: [VisualJevRule] { automaticVisualMonitoring.rules }
+    var automaticVisualHoldEnabled: Bool { automaticVisualMonitoring.holdDesktopOnMatch }
     var canResumeSkydiveMonitoring: Bool {
         visualMonitoringEnabled && visualMonitoringAvailable && skydiveRunning && !visualMonitor.active && !visualMonitor.busy
     }
@@ -170,11 +171,12 @@ final class AppState {
     var visualMonitoringStatus: (title: String, detail: String?) {
         guard visualMonitoringEnabled else { return ("Off", nil) }
         guard skydiveRunning else { return ("Waiting for Skydive to open", nil) }
+        if visualMonitor.holdingDesktop { return ("Desktop hold", visualMonitor.status) }
         if visualMonitor.active { return ("Monitoring display", visualMonitor.status) }
         return ("Skydive is open", automaticVisualIssue ?? (visualMonitor.status == "Off" ? nil : visualMonitor.status))
     }
 
-    func enableVisualMonitoring(rules: [VisualJevRule], apiKey: String?) async throws {
+    func enableVisualMonitoring(rules: [VisualJevRule], apiKey: String?, holdDesktopOnMatch: Bool) async throws {
         guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
             throw VisualMonitoringSetupError.settingsUnavailable
         }
@@ -195,7 +197,9 @@ final class AppState {
         } catch {
             throw VisualMonitoringSetupError.keychainUnavailable
         }
-        automaticVisualMonitoring = VisualMonitoringPreference(enabled: true, prompts: prompts)
+        automaticVisualMonitoring = VisualMonitoringPreference(
+            enabled: true, prompts: prompts, holdDesktopOnMatch: holdDesktopOnMatch
+        )
         automaticVisualMonitoring.save()
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         updateSkydiveProcessWatch()
@@ -290,7 +294,7 @@ final class AppState {
             return
         }
         await visualMonitor.start(
-            rules: visualMonitoringRules, key: key, holdDesktopOnMatch: false,
+            rules: visualMonitoringRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
             automaticWhile: { [weak self] in self?.shouldMonitorSkydive == true }
         ) { [weak self] message in
             self?.notify(title: "DefenseClaw Screen Monitoring", body: message, id: UUID().uuidString)

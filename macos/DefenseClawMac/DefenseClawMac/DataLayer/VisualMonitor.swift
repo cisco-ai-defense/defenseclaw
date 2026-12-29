@@ -369,12 +369,15 @@ final class VisualMonitor {
         }.value
         guard generation == session, captureRevision == holdRevision, let barrier else { return false }
         desktopCaptureBarrier = barrier
-        let review = VisualMatchReview(conditions: conditions) { [weak self] decision in
+        let showSkydiveStop = isAutomatic || !NSRunningApplication.runningApplications(
+            withBundleIdentifier: SkydiveProcessMonitor.bundleIdentifier
+        ).isEmpty
+        let review = VisualMatchReview(conditions: conditions, showSkydiveStop: showSkydiveStop) { [weak self] decision in
             Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
         }
         guard review.show() else { return false }
         desktopReview = review
-        status = "Foreground clicks held. Capture and uploads are paused."
+        status = "Foreground input held. Capture and uploads are paused."
         return true
     }
 
@@ -387,9 +390,12 @@ final class VisualMonitor {
             desktopCaptureBarrier = nil
             desktopReviewIntent = nil
             await followPointer(session: session, restart: true)
-        case .stop, .unavailable:
-            let message = decision == .stop ? "Off" : "Desktop hold became unavailable. Monitoring stopped."
-            await stop(message: message)
+        case .stop:
+            await stop(message: "Off")
+        case .endSkydive:
+            await stop(message: "Skydive is idle. Monitoring stopped for this session.")
+        case .unavailable:
+            await stop(message: "Desktop hold became unavailable. Monitoring stopped.")
         }
     }
 }
@@ -399,21 +405,24 @@ struct VisualMonitoringPreference: Codable {
     private enum CodingKeys: String, CodingKey {
         // The earlier setup saved rules but did not grant process-based capture.
         case enabled = "skydiveProcessMonitoringEnabled"
-        case prompts
+        case prompts, holdDesktopOnMatch
     }
 
     var enabled: Bool
     var prompts: [String]
+    var holdDesktopOnMatch: Bool
 
-    init(enabled: Bool = false, prompts: [String] = []) {
+    init(enabled: Bool = false, prompts: [String] = [], holdDesktopOnMatch: Bool = false) {
         self.enabled = enabled
         self.prompts = prompts
+        self.holdDesktopOnMatch = holdDesktopOnMatch
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         prompts = try container.decode([String].self, forKey: .prompts)
+        holdDesktopOnMatch = try container.decodeIfPresent(Bool.self, forKey: .holdDesktopOnMatch) ?? false
     }
 
     var rules: [VisualJevRule] {

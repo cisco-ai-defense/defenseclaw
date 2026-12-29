@@ -61,6 +61,7 @@ struct ActionReviewDecision: Encodable, Equatable, Sendable {
 
 @MainActor
 final class DesktopReviewCover: NSObject {
+    private let keepsFocus: Bool
     private let onFailure: () -> Void
     private weak var reviewWindow: NSWindow?
     private var originalLevel: NSWindow.Level?
@@ -73,7 +74,8 @@ final class DesktopReviewCover: NSObject {
         authenticating ? NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1) : .modalPanel
     }
 
-    init(onFailure: @escaping () -> Void = {}) {
+    init(keepsFocus: Bool = false, onFailure: @escaping () -> Void = {}) {
+        self.keepsFocus = keepsFocus
         self.onFailure = onFailure
     }
 
@@ -98,6 +100,12 @@ final class DesktopReviewCover: NSObject {
                                                    name: NSApplication.didBecomeActiveNotification, object: NSApp)
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenParametersChanged(_:)),
                                                               name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+            if keepsFocus {
+                NotificationCenter.default.addObserver(self, selector: #selector(reviewAppBecameActive(_:)),
+                                                       name: NSWindow.didResignKeyNotification, object: window)
+                NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reviewAppBecameActive(_:)),
+                                                                  name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            }
         }
         let frames = screens.map(\.frame)
         if frames == covers.map(\.frame), covers.allSatisfy(\.isVisible) { return true }
@@ -118,6 +126,8 @@ final class DesktopReviewCover: NSObject {
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for cover in covers { cover.orderOut(nil) }
         covers.removeAll()
         if let originalLevel { reviewWindow?.level = originalLevel }
@@ -148,8 +158,15 @@ final class DesktopReviewCover: NSObject {
     }
 
     private func restoreReviewKeyWindow() {
-        guard !authenticating, NSApp.isActive, let reviewWindow, reviewWindow.isVisible else { return }
-        reviewWindow.makeKey()
+        guard !authenticating, let reviewWindow, reviewWindow.isVisible else { return }
+        if !NSApp.isActive {
+            guard keepsFocus, NSWorkspace.shared.frontmostApplication?.activationPolicy == .regular,
+                  let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+                  session[kCGSessionOnConsoleKey as String] as? Bool == true,
+                  session[kCGSessionLoginDoneKey as String] as? Bool == true else { return }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if !reviewWindow.isKeyWindow { reviewWindow.makeKey() }
     }
 
     private func refreshAfterScreenChange() {

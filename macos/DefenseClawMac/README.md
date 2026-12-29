@@ -124,12 +124,18 @@ Screen Monitoring is available in the unmanaged macOS app and starts off. To ena
 
 Automatic monitoring follows the entire display under the pointer while Skydive is running. It works with regular Chrome and other visible apps. Capture can include the user's own activity while Skydive is idle. Quit Skydive or turn off automatic monitoring to stop. Skydive's Stop button ends its task and leaves automatic monitoring active while the app stays open. If capture is interrupted, check the status in the app and select **Resume Monitoring** when available. Turn off automatic monitoring before starting a manual session for Codex Computer Use.
 
+**Hold foreground clicks when an automatic Skydive rule matches** starts off. Select it before saving your Skydive monitoring settings to enable the desktop hold in automatic monitoring. Manual monitoring has its own **Hold foreground clicks when a manual rule matches** setting.
+
 1. Open **Settings** → **Screen Monitoring** and select **Preview Display**. Grant macOS screen recording permission if prompted, then move the pointer to the display you want to preview during the countdown.
 2. Check the local preview. Once monitoring starts, later requests can contain the visible content of any display the pointer moves onto.
 3. Enter your TypeSafe API key and write one condition per line. The app stores the key in macOS Keychain.
 4. Start the session using the explicit TypeSafe consent button. See its status in Settings or the menu bar and stop it when the task ends. A manual session can see both agent and user activity on the display.
 
-Select **Hold foreground clicks when a rule matches** to dim each connected display and intercept ordinary pointer input during a visual review. When a rule matches, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. Authenticate with macOS to resume clicks or stop monitoring. Direct Accessibility actions, file operations and actions already in progress can continue.
+When a rule matches and the hold is enabled, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. The review covers connected displays to intercept ordinary clicks and requests keyboard focus. Direct Accessibility actions, file operations, and background automation can continue.
+
+Authenticate with macOS to resume desktop clicks, stop monitoring, or end the Skydive task. With Accessibility enabled, **End Skydive task** requests Skydive's native Stop when available. The request runs locally while capture and uploads are paused.
+
+Once DefenseClaw confirms that Skydive has no active task, it releases the hold and ends the current monitoring session. If it cannot request Stop or confirm that result, the hold stays open. Actions already sent to an app can still complete.
 
 The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
 

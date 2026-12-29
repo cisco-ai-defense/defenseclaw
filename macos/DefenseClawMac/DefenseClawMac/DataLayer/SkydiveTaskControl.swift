@@ -56,6 +56,7 @@ enum SkydiveTaskControl {
             guard try stop.access.enabled(stop.menuItem) else { return .noActiveTask }
             guard try stop.access.enabled(stop.button), !current[0].isTerminated else { return .unavailable }
             try stop.access.prepare(stop.button)
+            guard !Task.isCancelled else { return .unavailable }
             return AXUIElementPerformAction(stop.button, kAXPressAction as CFString) == .success ? .requested : .unavailable
         } catch {
             return .unavailable

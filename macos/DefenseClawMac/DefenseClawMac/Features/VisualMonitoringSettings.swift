@@ -35,6 +35,7 @@ struct VisualMonitoringSettings: View {
     @State private var codexReviewIssue: String?
     @State private var updatingCodexReview = false
     @State private var codexRegistration: (scope: String, status: CodexNativeReviewStatus?)?
+    @State private var automaticHoldDesktopOnMatch = false
     @State private var holdDesktopOnMatch = false
     @State private var prompts = """
         A checkout form or confirmation dialog shows an enabled Pay now or Confirm payment button that submits a payment. Exclude controls that only advance checkout, disabled controls, carts, guides and illustrations.
@@ -222,6 +223,9 @@ struct VisualMonitoringSettings: View {
             Text("DefenseClaw sends changed images of the entire display under the pointer and your rules directly to TypeSafe for Jev. Images may include your own activity, other apps, and personal or confidential information. TypeSafe charges apply.")
             Text(VisualJevClient.imageSupportNotice)
                 .foregroundStyle(.secondary)
+            Toggle("Hold foreground clicks when an automatic Skydive rule matches", isOn: $automaticHoldDesktopOnMatch)
+                .disabled(updatingVisualMonitoring || monitor.active || monitor.busy || editingPreview
+                          || !appState.visualMonitoringAvailable)
             Button(enabled ? "Save Skydive Monitoring Settings" : "Enable Skydive Monitoring and Send to TypeSafe") {
                 Task { await saveAutomaticMonitoring() }
             }
@@ -316,6 +320,7 @@ struct VisualMonitoringSettings: View {
     }
 
     private func loadSavedVisualSettings() {
+        automaticHoldDesktopOnMatch = appState.automaticVisualHoldEnabled
         let savedRules = appState.visualMonitoringRules
         if !savedRules.isEmpty { prompts = savedRules.map(\.prompt).joined(separator: "\n") }
     }
@@ -324,7 +329,9 @@ struct VisualMonitoringSettings: View {
         guard !updatingVisualMonitoring, !monitor.active, !monitor.busy, !editingPreview,
               appState.visualMonitoringAvailable, let settings = validatedVisualSettings() else { return }
         await updateVisualSettings {
-            try await appState.enableVisualMonitoring(rules: settings.rules, apiKey: settings.key)
+            try await appState.enableVisualMonitoring(
+                rules: settings.rules, apiKey: settings.key, holdDesktopOnMatch: automaticHoldDesktopOnMatch
+            )
             apiKey = ""
         }
     }
