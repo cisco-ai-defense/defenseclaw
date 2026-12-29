@@ -6,6 +6,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/managed"
@@ -138,7 +139,9 @@ func TestEndpointHealthSignedInUsersReadOnlyWhenPending(t *testing.T) {
 }
 
 // An incomplete session read never judges an unnamed pending account signed
-// out: it is ACCOUNT_UNAVAILABLE and the session_users source is degraded.
+// out: it is ACCOUNT_UNAVAILABLE. The uncertainty does not count against the
+// device: with every other hook working the report stays healthy. A pending
+// account the read did name as signed in is still a gap.
 func TestEndpointHealthIncompleteSessionReadIsNotSignedOut(t *testing.T) {
 	saved := endpointHealthSessionUsers
 	t.Cleanup(func() { endpointHealthSessionUsers = saved })
@@ -148,17 +151,25 @@ func TestEndpointHealthIncompleteSessionReadIsNotSignedOut(t *testing.T) {
 	src := healthyEndpointHealthSources()
 	src.Guardian.Targets = append(src.Guardian.Targets,
 		endpointHealthGuardianTarget{Connector: "codex", UserID: "S-1-5-21-1-2-3-1001", Pending: true})
-	var err error
-	src.Guardian.SignedIn, err = endpointHealthSignedInUsers(context.Background(), src.Guardian)
-	if err != nil {
-		src.Guardian.SignedInIncomplete = true
-		src.SourceErrors = append(src.SourceErrors, endpointHealthSourceSessionUsers)
+	attachEndpointHealthSignedInUsers(context.Background(), &src.Guardian)
+	if !src.Guardian.SignedInIncomplete {
+		t.Fatal("a failed session read was not marked incomplete")
 	}
 	report := buildEndpointHealthReport(src, endpointHealthTestMeta)
 	if got := report.HooksFailingTargets[len(report.HooksFailingTargets)-1].ErrorClass; got != endpointHealthErrorClassAccountUnavailable {
 		t.Fatalf("unnamed pending account error class = %q, want %q", got, endpointHealthErrorClassAccountUnavailable)
 	}
-	if report.Status == endpointHealthStatusHealthy {
-		t.Fatalf("an incomplete session read reported healthy: %+v", report.Reasons)
+	if report.Status != endpointHealthStatusHealthy || len(report.Reasons) != 0 {
+		t.Fatalf("an incomplete session read with working hooks: status=%q reasons=%+v, want healthy", report.Status, report.Reasons)
+	}
+
+	src.Guardian.Targets = append(src.Guardian.Targets,
+		endpointHealthGuardianTarget{Connector: "cursor", UserID: "S-1-5-21-1-2-3-1002", Pending: true})
+	attachEndpointHealthSignedInUsers(context.Background(), &src.Guardian)
+	report = buildEndpointHealthReport(src, endpointHealthTestMeta)
+	if report.Status != endpointHealthStatusDegraded || !slices.ContainsFunc(report.Reasons, func(r endpointHealthReason) bool {
+		return r.Code == endpointHealthReasonHooksPartial && r.Connector == "cursor"
+	}) {
+		t.Fatalf("a named signed-in pending account: status=%q reasons=%+v, want HOOKS_PARTIAL for cursor", report.Status, report.Reasons)
 	}
 }
