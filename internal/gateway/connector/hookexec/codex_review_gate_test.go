@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/defenseclaw/defenseclaw/internal/emergencystop/latch"
 )
 
 const codexNativeReviewCall = `{"hook_event_name":"PreToolUse","tool_name":"mcp__cua_repl__js","session_id":"s","turn_id":"t","tool_use_id":"c"}`
@@ -76,6 +78,67 @@ func TestCodexNativeReviewBoundRegistration(t *testing.T) {
 			}
 			if tc.contacted && rt.gotReq.Header.Get("Authorization") != "Bearer scoped-token" {
 				t.Fatal("review used the wrong gateway token")
+			}
+		})
+	}
+}
+
+func TestCodexNativeReviewHonorsEmergencyStop(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native review is a macOS hook")
+	}
+	for _, tc := range []struct {
+		name            string
+		before, pending bool
+	}{
+		{name: "active before review", before: true},
+		{name: "engaged while review is pending", pending: true},
+		{name: "approval without a stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			engageStop := func() {
+				t.Helper()
+				raw, err := latch.Render(1, []latch.Entry{{ScopeKind: latch.ScopeConnectors, Connectors: []string{"codex"}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, latch.OSSFileName), raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			rt := ok(`{"action":"alert","codex_native_review":true}`)
+			opts := Options{
+				Connector: "codex", Event: "PreToolUse", HookContractID: "codex-hooks-v4",
+				APIAddr: "127.0.0.1:8787", Home: home, Token: "test-token",
+				CodexNativeReviewTeamID: "ABCDEFGHIJ", Stdout: &out, Stderr: io.Discard,
+				Stdin: strings.NewReader(codexNativeReviewCall), HTTPClient: &http.Client{Transport: rt},
+				CodexNativeReviewStillEnabled: func() bool {
+					if tc.before {
+						engageStop()
+					}
+					return true
+				},
+			}
+			reviewed := false
+			code := runCodexReviewGate(t.Context(), opts, func(context.Context, CodexNativeReviewOptions, CodexNativeReviewRequest) (bool, error) {
+				reviewed = true
+				if tc.pending {
+					engageStop()
+				}
+				return true, nil
+			})
+			if rt.gotReq == nil || reviewed == tc.before || code != 0 {
+				t.Fatalf("gateway contacted=%t reviewed=%t code=%d stdout=%q", rt.gotReq != nil, reviewed, code, out.String())
+			}
+			const stopAnswer = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"EMERGENCY_STOP"}}` + "\n"
+			want := ""
+			if tc.before || tc.pending {
+				want = stopAnswer
+			}
+			if out.String() != want {
+				t.Fatalf("got %q, want %q", out.String(), want)
 			}
 		})
 	}

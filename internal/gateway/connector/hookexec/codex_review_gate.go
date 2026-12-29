@@ -79,12 +79,15 @@ func runCodexReviewGate(ctx context.Context, opts Options,
 	}
 	ctx, cancel := context.WithDeadline(ctx, opts.StartedAt.Add(25*time.Second))
 	defer cancel()
-	closeDuringInstall(&opts, "closed")
-	if opts.installWindowSeen {
-		return emitCodexBlock(opts, "DefenseClaw is being installed or upgraded.")
-	}
 	if opts.CodexNativeReviewStillEnabled != nil && !opts.CodexNativeReviewStillEnabled() {
 		return emitCodexBlock(opts, "DefenseClaw Computer Use review was changed while this call was pending.")
+	}
+	closeDuringInstall(&opts, "closed")
+	if opts.emergencyLatchSeen {
+		return emitCodexBlock(opts, "EMERGENCY_STOP")
+	}
+	if opts.installWindowSeen {
+		return emitCodexBlock(opts, "DefenseClaw is being installed or upgraded.")
 	}
 	approved, err := review(ctx, CodexNativeReviewOptions{
 		Enabled: true, TrustedTeamID: opts.CodexNativeReviewTeamID,
@@ -95,12 +98,18 @@ func runCodexReviewGate(ctx context.Context, opts Options,
 		}
 		return emitCodexBlock(opts, "DefenseClaw stopped Computer Use for this turn.")
 	}
-	closeDuringInstall(&opts, "closed")
-	if err != nil || !approved || ctx.Err() != nil || opts.installWindowSeen {
+	if err != nil || !approved || ctx.Err() != nil {
 		return emitCodexBlock(opts, "DefenseClaw did not obtain authenticated approval for this computer-use call.")
 	}
 	if opts.CodexNativeReviewStillEnabled != nil && !opts.CodexNativeReviewStillEnabled() {
 		return emitCodexBlock(opts, "DefenseClaw Computer Use review was changed while this call was pending.")
+	}
+	closeDuringInstall(&opts, "closed")
+	if opts.emergencyLatchSeen {
+		return emitCodexBlock(opts, "EMERGENCY_STOP")
+	}
+	if opts.installWindowSeen || ctx.Err() != nil {
+		return emitCodexBlock(opts, "DefenseClaw did not obtain authenticated approval for this computer-use call.")
 	}
 	return 0
 }
