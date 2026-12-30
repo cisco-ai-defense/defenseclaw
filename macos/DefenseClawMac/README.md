@@ -135,7 +135,7 @@ When rules match and the hold is enabled, DefenseClaw pauses screen capture and 
 
 **Approve and continue task** authenticates with macOS, releases the hold, and returns focus to the app that was being monitored when possible. **Cancel task** checks for the native Stop control before authentication and verifies the same signed Skydive process before dispatch. A different task can start within that process while authentication is pending. The request runs locally while capture and uploads are paused.
 
-When Skydive accepts Stop and its native controls return to idle, DefenseClaw releases the hold and confirms it returned control. If the result is unclear or Stop is unavailable, the hold stays open. Choose **Return to desktop** to release it, or **Stop monitoring** to end the session and release it. Either choice requires macOS authentication while the hold is active.
+After authentication, DefenseClaw releases the hold when the same Skydive app returns to idle. The notification says whether Skydive accepted Stop or was already idle by the time authentication finished. If DefenseClaw cannot confirm that Skydive is idle, the hold stays open. Choose **Return to desktop** to release it, or **Stop monitoring** to end the session and release it. Either choice requires macOS authentication while the hold is active.
 
 The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
 

@@ -19,7 +19,7 @@ import LocalAuthentication
 
 @MainActor
 final class VisualMatchReview: NSObject, NSWindowDelegate {
-    enum Decision { case resume, taskCancelled, stop, unavailable }
+    enum Decision { case resume, taskCancelled, taskAlreadyIdle, stop, unavailable }
 
     private let window: NSWindow
     private let preferredContentSize: NSSize
@@ -305,6 +305,9 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         switch result {
         case .stopped:
             onDecision(.taskCancelled)
+            return
+        case .alreadyIdle:
+            onDecision(.taskAlreadyIdle)
             return
         case .requested:
             status.stringValue = "Cancellation requested in Skydive. Foreground input remains held."

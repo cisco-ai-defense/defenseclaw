@@ -440,9 +440,9 @@ final class VisualMonitor {
     ) async {
         guard generation == session, captureRevision == revision, let review = desktopReview else { return }
         switch decision {
-        case .resume, .taskCancelled:
+        case .resume, .taskCancelled, .taskAlreadyIdle:
             let rearm = allowsCapture ? nil : onAutomaticResume
-            let cancellationReceipt = decision == .taskCancelled ? alert : nil
+            let receipt = alert
             review.dismiss()
             desktopReview = nil
             desktopCaptureBarrier = nil
@@ -453,7 +453,11 @@ final class VisualMonitor {
                 _ = application.activate(from: .current, options: [])
             }
             await followPointer(session: session)
-            cancellationReceipt?("Skydive accepted Stop. Desktop control returned.")
+            if decision == .taskCancelled {
+                receipt?("Skydive accepted Stop. Desktop control returned.")
+            } else if decision == .taskAlreadyIdle {
+                receipt?("Skydive was already idle. Desktop control returned.")
+            }
             rearm?()
         case .stop:
             await stop(message: "Off")

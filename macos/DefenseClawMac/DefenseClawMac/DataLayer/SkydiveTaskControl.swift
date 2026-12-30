@@ -24,7 +24,7 @@ enum SkydiveTaskControl {
     }
 
     enum StopResult: Equatable, Sendable {
-        case requested, stopped, noStopAvailable, unavailable
+        case requested, stopped, alreadyIdle, noStopAvailable, unavailable
     }
 
     struct ProcessIdentity: Hashable, Sendable {
@@ -85,20 +85,22 @@ enum SkydiveTaskControl {
         }
     }
 
-    /// Corroborates acceptance by observing the same app return to its idle controls.
+    /// Rechecks idle controls on the same app after the operator has authenticated.
     nonisolated static func requestStopAndWait(for process: ProcessIdentity) async -> StopResult {
         let result = requestStop(for: process)
-        guard result == .requested else { return result }
+        guard result == .requested || result == .noStopAvailable else { return result }
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
         var wasIdle = false
         while clock.now < deadline, !Task.isCancelled {
             let idle = hasIdleControls(for: process)
-            if idle && wasIdle { return Task.isCancelled ? .requested : .stopped }
+            if idle && wasIdle && !Task.isCancelled {
+                return result == .requested ? .stopped : .alreadyIdle
+            }
             wasIdle = idle
             do { try await clock.sleep(for: .milliseconds(150)) } catch { break }
         }
-        return .requested
+        return result
     }
 
     private static func hasIdleControls(for process: ProcessIdentity) -> Bool {

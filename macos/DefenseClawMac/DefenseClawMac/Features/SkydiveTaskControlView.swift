@@ -61,6 +61,7 @@ struct SkydiveTaskControlView: View {
         switch result {
         case .requested: "Stop requested in Skydive."
         case .stopped: "Skydive accepted Stop."
+        case .alreadyIdle: "Skydive is already idle."
         case .noStopAvailable: "Skydive’s Stop control is unavailable. No request was sent."
         case .unavailable: "Could not request Stop. Use Skydive’s own Stop control."
         }

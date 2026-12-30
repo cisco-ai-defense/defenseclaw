@@ -259,10 +259,15 @@ enum OperatorSurfaceGuardContractTests {
                stop.contains("self.showSkydiveStopResult(result)") && !stop.contains("onDecision"),
                "Skydive Stop must check the result for the authenticated process")
         let feedback = try body(of: "private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {", in: review)
-        let stopped = try between("case .stopped:", "case .requested:", in: feedback)
-        expect(stopped.contains("onDecision(.taskCancelled)") && stopped.contains("return") &&
-               feedback.components(separatedBy: "onDecision(").count == 2,
-               "Only a verified Stop result may release the hold using the authenticated Cancel decision")
+        let stopped = try between("case .stopped:", "case .alreadyIdle:", in: feedback)
+        let alreadyIdle = try between("case .alreadyIdle:", "case .requested:", in: feedback)
+        let verified = try body(of: "nonisolated static func requestStopAndWait(for process: ProcessIdentity) async -> StopResult {", in: control)
+        expect(stopped.contains("onDecision(.taskCancelled)") && alreadyIdle.contains("onDecision(.taskAlreadyIdle)") &&
+               feedback.components(separatedBy: "onDecision(").count == 3 &&
+               verified.contains("hasIdleControls(for: process)") && verified.contains("if idle && wasIdle") &&
+               verified.contains("return result == .requested ? .stopped : .alreadyIdle") &&
+               monitor.contains("Skydive was already idle. Desktop control returned."),
+               "Only corroborated idle controls may release the hold on the existing authentication, with a receipt that distinguishes dispatch")
         let requested = try between("case .requested:", "case .noStopAvailable:", in: feedback)
         let offerReturn = try body(of: "private func offerReturnToDesktop() {", in: review)
         let resume = try body(of: "@objc private func requestResume() {", in: review)
