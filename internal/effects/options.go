@@ -46,7 +46,8 @@ type Options struct {
 	// of the hook reads it (GAP-2378). Empty: ~name is never the active account.
 	Login string
 	// TrackDirStack enables POSIX pushd/cd/dirs directory-stack tilde expansion (~N, ~+N, ~-N, ~-).
-	TrackDirStack bool
+	TrackDirStack         bool
+	CaptureExactWriteText bool
 	// AllowBenignVirtualPOSIX lets gateway Git Bash evaluation place non-protected
 	// virtual POSIX paths (such as /tmp/...) without marking them ReasonVirtualRoot.
 	AllowBenignVirtualPOSIX bool

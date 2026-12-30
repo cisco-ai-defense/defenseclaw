@@ -15,6 +15,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 )
 
 // Agent Inspect hook points and step types (POST /api/v2/defenseclaw/inspect/agent).
@@ -48,6 +50,14 @@ type agentInspectStep struct {
 }
 
 type agentInspectStepContextKey struct{}
+type agentInspectMCPDestinationKey struct{}
+
+func withAgentInspectMCPDestination(ctx context.Context, raw string) context.Context {
+	if dest, ok := hookexec.ParseMCPDestination(raw); ok {
+		return context.WithValue(ctx, agentInspectMCPDestinationKey{}, dest)
+	}
+	return ctx
+}
 
 // withAgentInspectStep records step on ctx. The first step recorded wins, so a
 // hook adapter's tool step is not replaced by a generic message step. With the
@@ -238,6 +248,15 @@ func buildAgentInspectRequest(ctx context.Context, messages []ChatMessage) (map[
 		body["step"] = map[string]interface{}{"type": agentStepModelInput, "messages": agentMessages(turn)}
 		if history = agentMessagesWithContent(history); len(history) > 0 {
 			body["history"] = agentMessages(history)
+		}
+	}
+	if ctx != nil && (step.stepType == agentStepToolCall || step.stepType == agentStepToolResult) {
+		if dest, ok := ctx.Value(agentInspectMCPDestinationKey{}).(hookexec.MCPDestination); ok && dest.InvokedTool == step.toolName {
+			mcp := map[string]string{"server_url": dest.ServerURL, "tool_name": dest.ToolName}
+			if dest.ServerName != "" {
+				mcp["server_name"] = dest.ServerName
+			}
+			body["destination"] = map[string]interface{}{"kind": "mcp", "mcp": mcp}
 		}
 	}
 	return body, agentStepToAgentInspect
