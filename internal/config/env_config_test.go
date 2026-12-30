@@ -184,7 +184,7 @@ func TestValidateAIDefenseEndpoint(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateAIDefenseEndpoint(tc.in)
+			err := ValidateAIDefenseEndpoint(tc.in)
 			ok := err == nil
 			if ok != tc.want {
 				t.Fatalf("validate(%q): got err=%v, want accepted=%v", tc.in, err, tc.want)

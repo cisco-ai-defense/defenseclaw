@@ -814,9 +814,9 @@ func TestSecureClientKeepsTheEnterpriseViews(t *testing.T) {
 	rulePack := &cobra.Command{Use: "rulepack", Long: rulePackCmd.Long, Annotations: rulePackCmd.Annotations}
 	sandboxSetup := newSandboxSetupCmd()
 	root.AddCommand(configGroup, export, rulePack, sandboxSetup)
+	hookcli.SecureClientHost = func() bool { return false }
 	hook := hookcli.NewHookCmd()
 	root.AddCommand(hook)
-	hookcli.SecureClientHost = func() bool { return false }
 	keepCommandTreeOfMainOnSecureClient(root)
 	if got := len(group.Commands()); got != 3+len(enterpriseIdentityViews) || len(acpGroup.Commands()) != 2 || len(hook.Commands()) != 2 {
 		t.Fatalf("standalone groups have %d and %d commands, want the identity, sandbox and policy views and setup too", got, len(acpGroup.Commands()))

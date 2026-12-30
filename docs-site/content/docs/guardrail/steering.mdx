@@ -92,7 +92,11 @@ DefenseClaw doesn't steer other agents, such as ZeptoClaw. It refuses to turn st
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
-A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a stop that ends the agent's turn gives its own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
+For grants, destructive changes, system configuration, privileged steps and startup jobs, the agent may be told to ask you to take the step. The guidance tells the agent to explain where the step comes from and what harm it can do first.
+
+For a tool call that appears to follow instructions from untrusted content, steering tells the agent to ignore those instructions and continue your original task.
+
+A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
 With [human approval](/docs/guardrail/human-approval) on, DefenseClaw blocks a call that needs your approval in Claude Code outside Manual mode and in Copilot CLI, because it cannot ask you there. Steering then gives one text, whatever the rule. It tells the agent not to do the step another way and to do only the steps that do not depend on it. The agent is then to tell you what the step would do, what risk to check and, in Claude Code, how to approve it, and to wait for your decision. A yes in chat does not lift the block. In Claude Code, switch to Manual mode (Shift+Tab) and ask again. With Copilot CLI, run the step yourself. When an [asset policy](/docs/scanning/admission) in observe mode also matches the call, Copilot CLI's block carries no steering.
 
@@ -211,6 +215,8 @@ guardrail:
 | `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` in a narrower scope does not take the line of a wider scope's or the pack's entry out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
+
+Built-in steering gives account advice when a blocked `/etc/passwd` write contains an account record. Your own entries can match `PATH-ETC-PASSWD` for both account writes and other changes to that file.
 
 A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
 

@@ -431,10 +431,11 @@ def test_advice_for_an_agent_without_a_session_note_says_it_does_nothing(steer) 
     steer.gateway.entry("OPS-ADVICE", instead=SUDO_TEXT, preventive=True, note_text=SUDO_TEXT)
     said = steer(*advice)
     assert f"A new Codex or Claude Code session is told: {SUDO_TEXT} {STARTED}" in said and "A blocked agent" not in said
-    assert f"A new session is told: {SUDO_TEXT}" in steer("list", "OPS-ADVICE", "--connector", "codex")
+    assert f"Session note for eligible new sessions: {SUDO_TEXT}" in steer("list", "OPS-ADVICE", "--connector", "codex")
     # The gateway names no note for Cursor.
     steer.gateway.wire["session_note"] = ""
     steer.gateway.entry("OPS-ADVICE", note_text="")
+    assert "No session note in this scope." in steer("list", "--connector", "cursor")
     for args in (advice, ("list", "OPS-ADVICE")):
         assert "This agent's sessions get no note, so this entry does nothing." in steer(*args, "--connector", "cursor")
 
@@ -445,7 +446,7 @@ def test_an_entry_with_a_line_in_the_session_note_says_what_happens_to_it(steer)
     steer.gateway.entry("STEER-PERSISTENCE", preventive=True, instead="Ask first.", block_text="Instead: Ask first.", note_text=line)
     left_out = "Where it is off, its line is left out of the session note too."
     shown = steer("list", "STEER-PERSISTENCE")
-    assert f"A blocked agent is told: Instead: Ask first. A new Codex or Claude Code session is told: {line}" in shown
+    assert f"A blocked agent is told: Instead: Ask first. Session note preview (depends on agent and profile): {line}" in shown
     assert f"STEER-PERSISTENCE is off for every connector. {left_out} {STARTED}" in steer(
         "disable", "STEER-PERSISTENCE"
     )
@@ -555,10 +556,29 @@ def test_list_shows_the_scope_its_entries_and_what_is_left_out(steer) -> None:
     assert "new session" not in shown
     steer.gateway.wire["invalid"] = [{"id": "", "reason": "entry 1: id must be upper-case", "note_only": False}]
     steer.gateway.wire["session_note"] = "DefenseClaw policy for this session:\n- Keep to the project folder."
-    told = "is told: DefenseClaw policy for this session: - Keep to the project folder."
-    assert f"What a new Codex or Claude Code session {told}" in (shown := steer("list"))
-    assert f"What a new session {told}" in steer("list", "--connector", "codex")
+    note = "DefenseClaw policy for this session: - Keep to the project folder."
+    assert f"Session note preview (depends on agent and profile): {note}" in (shown := steer("list"))
+    assert f"Session note for eligible new sessions: {note}" in steer("list", "--connector", "codex")
     assert "! entry 1: id must be upper-case" in shown.replace("⚠", "!")
+
+
+@pytest.mark.parametrize(
+    ("flags", "switches", "label"),
+    [
+        (("--connector", "codex"), {EVERYWHERE: True, CODEX: False}, "Session note preview (steering is off in this scope)"),
+        (("--connector", "codex"), {CODEX: True}, "Session note for eligible new sessions"),
+        ((), {EVERYWHERE: True, CLAUDE: False}, "Session note preview (depends on agent and profile)"),
+        ((), {("cursor", ""): True}, "Session note preview (depends on agent and profile)"),
+    ],
+)
+def test_list_labels_when_a_session_note_applies(steer, flags, switches, label) -> None:
+    line = "Keep every change inside the project folder."
+    steer.gateway.switches = switches
+    steer.gateway.wire["session_note"] = f"DefenseClaw policy for this session:\n- {line}"
+    steer.gateway.entry("OPS-ADVICE", instead=line, preventive=True, note_text=line)
+
+    assert f"{label}: DefenseClaw policy for this session: - {line}" in steer("list", *flags)
+    assert f"{label}: {line}" in steer("list", "OPS-ADVICE", *flags)
 
 
 def test_list_of_one_entry_shows_the_exact_text(steer) -> None:

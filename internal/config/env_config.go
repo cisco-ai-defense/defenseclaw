@@ -106,6 +106,9 @@ type EnvConfig struct {
 	// when the tenant runs AI Defense 2.0, "" for every other value or
 	// when the key is absent (AI Defense 1.0).
 	AIDefenseGeneration string
+	// Presence lets an AVC value override API config even when it resolves to off.
+	AIDefenseGenerationSet bool
+	AOProxyEndpointSet     bool
 }
 
 // LoadEnvConfig is LoadEnvConfigEndpoint with every value the gateway reads.
@@ -164,11 +167,13 @@ func LoadEnvConfig(path string) (EnvConfig, error) {
 	if endpoint == "" {
 		return EnvConfig{}, fmt.Errorf("env_config: %s field %q is empty", path, envConfigEndpointKey)
 	}
-	if err := validateAIDefenseEndpoint(endpoint); err != nil {
+	if err := ValidateAIDefenseEndpoint(endpoint); err != nil {
 		return EnvConfig{}, fmt.Errorf("env_config: %s field %q: %w", path, envConfigEndpointKey, err)
 	}
-	env := EnvConfig{Endpoint: endpoint, AIDefenseGeneration: envConfigGeneration(payload[envConfigGenerationKey])}
+	generation, generationSet := payload[envConfigGenerationKey]
+	env := EnvConfig{Endpoint: endpoint, AIDefenseGeneration: envConfigGeneration(generation), AIDefenseGenerationSet: generationSet}
 	if raw, present := payload[envConfigAOProxyEndpointKey]; present {
+		env.AOProxyEndpointSet = true
 		value, ok := raw.(string)
 		env.AOProxyEndpoint, _ = managedAOProxyOrigin(value)
 		env.AOProxyEndpointRejected = !ok || (strings.TrimSpace(value) != "" && env.AOProxyEndpoint == "")
@@ -184,11 +189,11 @@ func envConfigGeneration(raw any) string {
 	return ""
 }
 
-// validateAIDefenseEndpoint accepts only https://host[:port] with no
+// ValidateAIDefenseEndpoint accepts only https://host[:port] with no
 // userinfo, path, query, or fragment. Keep in sync with
 // _valid_aid_endpoint_url() in packaging/macos/lib/installer_lib.sh —
 // there is a sync-guard test that fails CI if the rules drift.
-func validateAIDefenseEndpoint(endpoint string) error {
+func ValidateAIDefenseEndpoint(endpoint string) error {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return fmt.Errorf("not a valid URL: %w", err)

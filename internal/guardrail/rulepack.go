@@ -660,6 +660,10 @@ func loadEmbeddedRulePack() (*RulePack, error) {
 		return nil, err
 	}
 	rp.Steering = steering
+	for i := range steering.Entries {
+		entry := &steering.Entries[i]
+		entry.defaultPasswdAccountMatch = entry.ID == "STEER-SYSTEM-CONFIG" || entry.ID == "STEER-PERSISTENCE"
+	}
 
 	suppressions, err := decodeEmbeddedYAML[SuppressionsConfig]("suppressions.yaml")
 	if err != nil {

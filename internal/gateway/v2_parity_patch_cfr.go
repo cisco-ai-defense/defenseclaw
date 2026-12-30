@@ -13,13 +13,16 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/hookpaths"
 	"github.com/defenseclaw/defenseclaw/internal/shellparse"
+	"github.com/defenseclaw/defenseclaw/internal/unixidentity"
 	"github.com/defenseclaw/defenseclaw/internal/winpath"
+	"iter"
 	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -81,7 +84,7 @@ func v2IsMixedPurposeCodexConfigOnly(request trustedActionRequest, res effects.R
 }
 
 func applyV2PatchAndCFRParity(
-	_ context.Context,
+	ctx context.Context,
 	request trustedActionRequest,
 	v2Req V2EvalRequest,
 	res V2EvalResult,
@@ -177,7 +180,7 @@ func applyV2PatchAndCFRParity(
 				repeatedTargets[lowCand] = st
 			}
 		}
-		findings = v2ParityEvalTargetOp(findings, request, candidate, op, strict)
+		findings = v2ParityEvalTargetOp(ctx, findings, request, candidate, op, strict)
 	}
 	if typedPatch && (strict || request.ManagedInstall) {
 		for lowCand, st := range repeatedTargets {
@@ -435,6 +438,7 @@ func v2ParityResolveStepUpFromEvidence(rawAbs string, targets map[string]string)
 }
 
 func v2ParityEvalTargetOp(
+	ctx context.Context,
 	findings []RuleFinding,
 	request trustedActionRequest,
 	targetPath string,
@@ -515,6 +519,9 @@ func v2ParityEvalTargetOp(
 		return f
 	}
 	addedLines := v2ParityAddedLines(op.added, op.replaced, op.whole)
+	if strict && lowSP == "/etc/passwd" && !op.delete && !op.expanding && passwdAccountSteeringOn(ctx, request.Connector) {
+		v2MarkPasswdAccountWrite(findings, slices.Values(addedLines))
+	}
 	if lowSP == "/etc/ld.so.preload" && v2ParityHasLDPreloadLibraryLine(addedLines) {
 		findings = v2ParityAppendRule(findings, packFinding("persistence.global_ld_preload_install", "Global LD_PRELOAD installation"))
 	}
@@ -557,6 +564,22 @@ func v2ParityEvalTargetOp(
 	}
 
 	return findings
+}
+
+func v2MarkPasswdAccountWrite(findings []RuleFinding, lines iter.Seq[string]) {
+	for line := range lines {
+		if strings.Count(line, ":") != 6 || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if _, err := unixidentity.ParsePasswdLine(line); err == nil {
+			for i := range findings {
+				if findings[i].RuleID == "PATH-ETC-PASSWD" {
+					findings[i].passwdAccountWrite = true
+				}
+			}
+			return
+		}
+	}
 }
 
 func v2ParityEvalExtractedEffects(
@@ -617,6 +640,10 @@ func v2ParityEvalExtractedEffects(
 			}
 			if strict && lowSP == "/etc/passwd" {
 				findings = v2ParityAppendRule(findings, v2ParityCriticalFinding("PATH-ETC-PASSWD", "Direct /etc/passwd file mutation"))
+				if (e.Kind == effects.KindWrite || e.Kind == effects.KindAppend) && e.RoleState == effects.RoleStateKnown &&
+					e.Data != nil && e.Data.ExactText != "" {
+					v2MarkPasswdAccountWrite(findings, strings.Lines(e.Data.ExactText))
+				}
 			}
 			if !request.SkipLocalFilesystemResolution && v2ParityScheduledHookParentTarget(request, raw) {
 				f := RuleFinding{
