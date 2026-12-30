@@ -131,11 +131,11 @@ Automatic monitoring follows the entire display under the pointer while the sign
 3. Enter your TypeSafe API key and make at least one visual rule active. The app stores the key in macOS Keychain.
 4. Start the session using the explicit TypeSafe consent button. See its status in Settings or the menu bar and stop it when the task ends. A manual session can see both agent and user activity on the display.
 
-When a rule matches and the hold is enabled, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. The review covers connected displays to intercept ordinary clicks and requests keyboard focus. Direct Accessibility actions, file operations, and background automation can continue.
+When rules match and the hold is enabled, DefenseClaw pauses screen capture and TypeSafe uploads before opening one review with the matching rules and the image that triggered it. The review covers connected displays to intercept ordinary clicks and requests keyboard focus. Direct Accessibility actions, file operations, and background automation can continue.
 
-Authenticate with macOS to resume desktop clicks, stop monitoring, or request Skydive Stop. With Accessibility enabled, **Request Skydive Stop** checks whether the native control is available before authentication and verifies the same signed Skydive process again before dispatch. A different task can start within that process while authentication is pending. The request runs locally while capture and uploads are paused.
+**Approve and continue task** authenticates with macOS, releases the hold, and returns focus to the app that was being monitored when possible. **Cancel task** checks for the native Stop control before authentication and verifies the same signed Skydive process before dispatch. A different task can start within that process while authentication is pending. The request runs locally while capture and uploads are paused.
 
-The foreground hold stays open after a Stop request. Choose **Resume desktop clicks** to resume monitoring or **Stop monitoring** to end the session and release the hold.
+When Skydive accepts Stop and its native controls return to idle, DefenseClaw releases the hold and confirms it returned control. If the result is unclear or Stop is unavailable, the hold stays open. Choose **Return to desktop** to release it, or **Stop monitoring** to end the session and release it. Either choice requires macOS authentication while the hold is active.
 
 The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
 

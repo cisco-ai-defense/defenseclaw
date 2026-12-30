@@ -24,7 +24,7 @@ enum SkydiveTaskControl {
     }
 
     enum StopResult: Equatable, Sendable {
-        case requested, noStopAvailable, unavailable
+        case requested, stopped, noStopAvailable, unavailable
     }
 
     struct ProcessIdentity: Hashable, Sendable {
@@ -85,6 +85,40 @@ enum SkydiveTaskControl {
         }
     }
 
+    /// Corroborates acceptance by observing the same app return to its idle controls.
+    nonisolated static func requestStopAndWait(for process: ProcessIdentity) async -> StopResult {
+        let result = requestStop(for: process)
+        guard result == .requested else { return result }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        var wasIdle = false
+        while clock.now < deadline, !Task.isCancelled {
+            let idle = hasIdleControls(for: process)
+            if idle && wasIdle { return Task.isCancelled ? .requested : .stopped }
+            wasIdle = idle
+            do { try await clock.sleep(for: .milliseconds(150)) } catch { break }
+        }
+        return .requested
+    }
+
+    private static func hasIdleControls(for process: ProcessIdentity) -> Bool {
+        let apps = runningApplications()
+        guard apps.count == 1, ProcessIdentity(apps[0]) == process, process.hasVendorSignature(),
+              AXIsProcessTrusted() else { return false }
+        let access = AXRead()
+        let application = AXUIElementCreateApplication(process.pid)
+        do {
+            guard let stop = try menuStop(in: application, access: access, pid: process.pid),
+                  try !access.enabled(stop),
+                  let windows: [AXUIElement] = try access.attribute(kAXWindowsAttribute, on: application),
+                  !windows.isEmpty else { return false }
+            // Skydive can also disable Stop while showing its own trial pause.
+            return try access.control(in: windows, role: kAXButtonRole, labels: ["Continue", "Resume", "Retry"]) == nil
+        } catch {
+            return false
+        }
+    }
+
     private struct NativeStop {
         let process: ProcessIdentity
         let access: AXRead
@@ -103,16 +137,14 @@ enum SkydiveTaskControl {
         let access = AXRead()
         let application = AXUIElementCreateApplication(pid)
         do {
-            guard let menu: AXUIElement = try access.attribute(kAXMenuBarAttribute, on: application),
-                  let menuItem = try access.stopControl(in: [menu], role: kAXMenuItemRole),
-                  belongsToApplication(menuItem, pid: pid) else {
+            guard let menuItem = try menuStop(in: application, access: access, pid: pid) else {
                 return (.unavailable, nil)
             }
             // Both native controls can be enabled for an unsent draft.
             // Their state only establishes whether Stop can be requested.
             guard try access.enabled(menuItem) else { return (.stopDisabled, nil) }
             guard let windows: [AXUIElement] = try access.attribute(kAXWindowsAttribute, on: application),
-                  let button = try access.stopControl(in: windows, role: kAXButtonRole),
+                  let button = try access.control(in: windows, role: kAXButtonRole, labels: [stopLabel]),
                   belongsToApplication(button, pid: pid) else { return (.unavailable, nil) }
             guard try access.enabled(button), try access.canPress(button) else { return (.stopDisabled, nil) }
             return (.stopAvailable, NativeStop(process: process, access: access, menuItem: menuItem, button: button))
@@ -123,6 +155,13 @@ enum SkydiveTaskControl {
 
     static func runningApplications() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).filter { !$0.isTerminated }
+    }
+
+    private static func menuStop(in application: AXUIElement, access: AXRead, pid: pid_t) throws -> AXUIElement? {
+        guard let menu: AXUIElement = try access.attribute(kAXMenuBarAttribute, on: application),
+              let item = try access.control(in: [menu], role: kAXMenuItemRole, labels: [stopLabel]),
+              belongsToApplication(item, pid: pid) else { return nil }
+        return item
     }
 
     private static func belongsToApplication(_ element: AXUIElement, pid: pid_t) -> Bool {
@@ -178,7 +217,7 @@ enum SkydiveTaskControl {
             return (actions as? [String])?.contains(kAXPressAction) == true
         }
 
-        func stopControl(in roots: [AXUIElement], role: String) throws -> AXUIElement? {
+        func control(in roots: [AXUIElement], role: String, labels: Set<String>) throws -> AXUIElement? {
             var remaining = roots
             var match: AXUIElement?
             var visited = 0
@@ -188,9 +227,10 @@ enum SkydiveTaskControl {
                 let elementRole: String? = try attribute(kAXRoleAttribute, on: element)
                 if elementRole == role {
                     let title: String? = try attribute(kAXTitleAttribute, on: element)
-                    let description: String? = role == kAXButtonRole && title != stopLabel
+                    let titleMatches = title.map(labels.contains) ?? false
+                    let description: String? = role == kAXButtonRole && !titleMatches
                         ? try attribute(kAXDescriptionAttribute, on: element) : nil
-                    if title == stopLabel || description == stopLabel {
+                    if titleMatches || (description.map(labels.contains) ?? false) {
                         guard match == nil else { throw Unavailable() }
                         match = element
                     }

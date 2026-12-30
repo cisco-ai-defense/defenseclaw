@@ -40,7 +40,7 @@ final class VisualMonitor {
     @ObservationIgnored private var stopTask: Task<Void, Never>?
     private var reviewWatch: Task<Void, Never>?
     private let clock = ContinuousClock()
-    private var pending: VisualFrame?
+    private var pending: (frame: VisualFrame, foregroundPID: pid_t)?
     private var submitted: VisualFrame?
     private var request: Task<Void, Never>?
     private var notifications: [NSObjectProtocol] = []
@@ -53,6 +53,13 @@ final class VisualMonitor {
     private var desktopReview: VisualMatchReview?
     private var desktopReviewIntent: AuthenticatedActionReviewLock?
     private var desktopCaptureBarrier: AuthenticatedActionReviewLock?
+    private var resumingDesktopCapture = false
+
+    private var externalForegroundApplication: NSRunningApplication? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return app
+    }
 
     func previewDisplayUnderPointer() async throws -> (name: String, image: CGImage) {
         guard let display = VisualDisplayCapture.displayUnderPointer() else {
@@ -125,7 +132,7 @@ final class VisualMonitor {
         }
     }
 
-    private func followPointer(session: UUID, restart: Bool = false) async {
+    private func followPointer(session: UUID) async {
         guard generation == session, active, !holdingDesktop else { return }
         if !allowsCapture {
             await stop(message: "Off")
@@ -139,9 +146,14 @@ final class VisualMonitor {
             }
             return
         }
+        if resumingDesktopCapture && externalForegroundApplication == nil {
+            status = "Desktop released. Waiting for another app to come to the foreground."
+            return
+        }
         let display = VisualDisplayCapture.displayUnderPointer()
         let changedDisplay = display?.id != displayID
-        guard restart || changedDisplay else { return }
+        guard resumingDesktopCapture || changedDisplay else { return }
+        resumingDesktopCapture = false
         captureRevision = UUID()
         let revision = captureRevision
         displayID = display?.id
@@ -231,6 +243,7 @@ final class VisualMonitor {
         alert = nil
         automaticSkydive = nil
         onAutomaticResume = nil
+        resumingDesktopCapture = false
         previousMatches = []
         let center = NSWorkspace.shared.notificationCenter
         notifications.forEach { center.removeObserver($0) }
@@ -278,8 +291,13 @@ final class VisualMonitor {
     }
 
     private func receive(_ frame: VisualFrame) {
-        guard active, !holdingDesktop, !sameFrame(frame, pending) else { return }
-        pending = sameFrame(frame, submitted) ? nil : frame
+        guard active, !holdingDesktop else { return }
+        guard let foregroundPID = externalForegroundApplication?.processIdentifier else {
+            pending = nil
+            return
+        }
+        if let pending, pending.foregroundPID == foregroundPID, sameFrame(frame, pending.frame) { return }
+        pending = sameFrame(frame, submitted) ? nil : (frame, foregroundPID)
         sendNext()
     }
 
@@ -289,9 +307,14 @@ final class VisualMonitor {
     }
 
     private func sendNext() {
-        guard active, !holdingDesktop, allowsCapture, request == nil, let frame = pending,
+        guard active, !holdingDesktop, allowsCapture, request == nil, let pendingFrame = pending,
               let displayID, VisualDisplayCapture.displayUnderPointer()?.id == displayID,
               !AuthenticatedActionReviewLock.reviewPending() else { return }
+        let (frame, foregroundPID) = pendingFrame
+        guard externalForegroundApplication?.processIdentifier == foregroundPID else {
+            pending = nil
+            return
+        }
         guard let image = frame.makeImage() else {
             pending = nil
             status = "Could not prepare this frame. Waiting for a change."
@@ -308,6 +331,7 @@ final class VisualMonitor {
                 let result = try await VisualJevClient().classify(image: image, rules: rules, apiKey: key) { [weak self] in
                     guard let self, active, !holdingDesktop, allowsCapture,
                           generation == session, captureRevision == revision,
+                          externalForegroundApplication?.processIdentifier == foregroundPID,
                           VisualDisplayCapture.displayUnderPointer()?.id == displayID,
                           !AuthenticatedActionReviewLock.reviewPending() else { throw CancellationError() }
                 }
@@ -324,6 +348,12 @@ final class VisualMonitor {
                 }
                 guard VisualDisplayCapture.displayUnderPointer()?.id == displayID else {
                     inputTokens += result.inputTokens
+                    return
+                }
+                guard externalForegroundApplication?.processIdentifier == foregroundPID else {
+                    inputTokens += result.inputTokens
+                    submitted = nil
+                    sendNext()
                     return
                 }
                 let accepted = await apply(result, image: image)
@@ -393,8 +423,11 @@ final class VisualMonitor {
         }.value
         guard generation == session, captureRevision == holdRevision, let barrier else { return false }
         desktopCaptureBarrier = barrier
+        let returnApplication = externalForegroundApplication
         let review = VisualMatchReview(conditions: conditions, skydiveProcess: automaticSkydive?(), matchedImage: image) { [weak self] decision in
-            Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
+            Task {
+                await self?.resolveDesktopHold(decision, session: session, revision: holdRevision, returnTo: returnApplication)
+            }
         }
         guard review.show() else { return false }
         desktopReview = review
@@ -402,16 +435,25 @@ final class VisualMonitor {
         return true
     }
 
-    private func resolveDesktopHold(_ decision: VisualMatchReview.Decision, session: UUID, revision: UUID) async {
+    private func resolveDesktopHold(
+        _ decision: VisualMatchReview.Decision, session: UUID, revision: UUID, returnTo application: NSRunningApplication?
+    ) async {
         guard generation == session, captureRevision == revision, let review = desktopReview else { return }
         switch decision {
-        case .resume:
+        case .resume, .taskCancelled:
             let rearm = allowsCapture ? nil : onAutomaticResume
+            let cancellationReceipt = decision == .taskCancelled ? alert : nil
             review.dismiss()
             desktopReview = nil
             desktopCaptureBarrier = nil
             desktopReviewIntent = nil
-            await followPointer(session: session, restart: true)
+            resumingDesktopCapture = true
+            if let application, !application.isTerminated {
+                NSApp.yieldActivation(to: application)
+                _ = application.activate(from: .current, options: [])
+            }
+            await followPointer(session: session)
+            cancellationReceipt?("Skydive accepted Stop. Desktop control returned.")
             rearm?()
         case .stop:
             await stop(message: "Off")

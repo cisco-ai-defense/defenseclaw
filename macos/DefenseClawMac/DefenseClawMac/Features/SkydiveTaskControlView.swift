@@ -60,6 +60,7 @@ struct SkydiveTaskControlView: View {
     private func resultText(_ result: SkydiveTaskControl.StopResult) -> String {
         switch result {
         case .requested: "Stop requested in Skydive."
+        case .stopped: "Skydive accepted Stop."
         case .noStopAvailable: "Skydive’s Stop control is unavailable. No request was sent."
         case .unavailable: "Could not request Stop. Use Skydive’s own Stop control."
         }

@@ -19,7 +19,7 @@ import LocalAuthentication
 
 @MainActor
 final class VisualMatchReview: NSObject, NSWindowDelegate {
-    enum Decision { case resume, stop, unavailable }
+    enum Decision { case resume, taskCancelled, stop, unavailable }
 
     private let window: NSWindow
     private let preferredContentSize: NSSize
@@ -35,6 +35,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     private weak var matchedPreview: NSImageView?
     private var authentication: (id: UUID, context: LAContext)?
     private var skydiveStopTask: Task<Void, Never>?
+    private var skydiveStopNeedsRecheck = false
 
     init(conditions: [String], skydiveProcess: SkydiveTaskControl.ProcessIdentity?,
          matchedImage: CGImage, onDecision: @escaping (Decision) -> Void) {
@@ -218,8 +219,9 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     @objc private func requestSkydiveStop() {
         guard canStartDecision else { return }
         guard let skydiveProcess, !skydiveStopButton.isHidden else { return }
+        let onlyCheckingAvailability = skydiveStopNeedsRecheck
         setActionsEnabled(false)
-        status.stringValue = "Checking whether Skydive can cancel the task…"
+        status.stringValue = "Checking Skydive’s Stop control…"
         let worker = Task.detached { SkydiveTaskControl.prepareStop(for: skydiveProcess) }
         skydiveStopTask = Task { [weak self] in
             let preparation = await withTaskCancellationHandler {
@@ -231,13 +233,19 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
             self.skydiveStopTask = nil
             switch preparation {
             case .ready(let process):
+                if onlyCheckingAvailability {
+                    self.setSkydiveStopNeedsRecheck(false)
+                    self.status.stringValue = "Skydive’s Stop control is available. Choose Cancel task to request cancellation."
+                    self.setActionsEnabled(true)
+                    return
+                }
                 self.authenticate(reason: "request cancellation in Skydive") {
                     $0.sendSkydiveStop(for: process)
                 }
             case .noStopAvailable:
                 self.showSkydiveStopResult(.noStopAvailable)
             case .unavailable:
-                self.showSkydiveStopResult(.unavailable)
+                self.showSkydiveStopRetry("Could not verify Skydive’s Stop control. No cancellation request was sent.")
             }
         }
     }
@@ -280,7 +288,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         cover.setAuthenticating(false)
         status.stringValue = "Requesting cancellation in Skydive…"
         focus()
-        let worker = Task.detached { SkydiveTaskControl.requestStop(for: process) }
+        let worker = Task.detached { await SkydiveTaskControl.requestStopAndWait(for: process) }
         skydiveStopTask = Task { [weak self] in
             let result = await withTaskCancellationHandler {
                 await worker.value
@@ -295,17 +303,39 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
 
     private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {
         switch result {
+        case .stopped:
+            onDecision(.taskCancelled)
+            return
         case .requested:
             status.stringValue = "Cancellation requested in Skydive. Foreground input remains held."
             skydiveStopButton.isHidden = true
-            resumeButton.title = "Return to desktop"
-            resumeButton.setAccessibilityLabel("Authenticate to return to desktop")
-            resumeButton.toolTip = "Release the hold and return control to the desktop."
+            offerReturnToDesktop()
+            setActionsEnabled(true)
         case .noStopAvailable:
-            status.stringValue = "Skydive’s Stop control is unavailable. No request was sent. Foreground input remains held."
+            showSkydiveStopRetry("Skydive’s Stop control is unavailable. No cancellation request was sent.")
         case .unavailable:
-            status.stringValue = "Could not request Stop from the verified Skydive app. Foreground input remains held."
+            showSkydiveStopRetry("Could not confirm cancellation in Skydive.")
         }
+    }
+
+    private func showSkydiveStopRetry(_ message: String) {
+        status.stringValue = message + " Foreground input remains held."
+        setSkydiveStopNeedsRecheck(true)
+        offerReturnToDesktop()
         setActionsEnabled(true)
+    }
+
+    private func setSkydiveStopNeedsRecheck(_ needsRecheck: Bool) {
+        skydiveStopNeedsRecheck = needsRecheck
+        skydiveStopButton.title = needsRecheck ? "Check Stop availability" : "Cancel task"
+        skydiveStopButton.setAccessibilityLabel(needsRecheck ? "Check Skydive Stop availability" : "Authenticate to cancel the Skydive task")
+        skydiveStopButton.toolTip = needsRecheck ? "Check whether Skydive’s Stop control is available." :
+            "Request Skydive’s native Stop. Foreground input remains held."
+    }
+
+    private func offerReturnToDesktop() {
+        resumeButton.title = "Return to desktop"
+        resumeButton.setAccessibilityLabel("Authenticate to return to desktop")
+        resumeButton.toolTip = "Release the hold and return control to the desktop."
     }
 }
