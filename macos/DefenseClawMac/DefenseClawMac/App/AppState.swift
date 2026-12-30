@@ -162,7 +162,7 @@ final class AppState {
     }
 
     var visualMonitoringEnabled: Bool { automaticVisualMonitoring.enabled }
-    var visualMonitoringRules: [VisualJevRule] { automaticVisualMonitoring.rules }
+    var visualMonitoringRules: [VisualMonitoringRule] { automaticVisualMonitoring.rules }
     var automaticVisualHoldEnabled: Bool { automaticVisualMonitoring.holdDesktopOnMatch }
     var canResumeSkydiveMonitoring: Bool {
         visualMonitoringEnabled && visualMonitoringAvailable && skydiveRunning && !visualMonitor.active && !visualMonitor.busy
@@ -176,12 +176,26 @@ final class AppState {
         return ("Skydive is open", automaticVisualIssue ?? (visualMonitor.status == "Off" ? nil : visualMonitor.status))
     }
 
-    func enableVisualMonitoring(rules: [VisualJevRule], apiKey: String?, holdDesktopOnMatch: Bool) async throws {
+    func saveVisualRules(_ rules: [VisualMonitoringRule]) throws {
         guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
             throw VisualMonitoringSetupError.settingsUnavailable
         }
-        let prompts = rules.map { $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard VisualMonitoringPreference.validPrompts(prompts) else { throw VisualMonitoringSetupError.invalidRules }
+        let trimmed = rules.map(\.trimmed)
+        guard VisualMonitoringPreference.validRules(trimmed) else { throw VisualMonitoringSetupError.invalidRules }
+        automaticVisualMonitoring = VisualMonitoringPreference(
+            enabled: visualMonitoringEnabled, rules: trimmed, holdDesktopOnMatch: automaticVisualHoldEnabled
+        )
+        automaticVisualMonitoring.save()
+        updateSkydiveProcessWatch()
+    }
+
+    func enableVisualMonitoring(rules: [VisualMonitoringRule], apiKey: String?, holdDesktopOnMatch: Bool) async throws {
+        guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
+            throw VisualMonitoringSetupError.settingsUnavailable
+        }
+        let trimmed = rules.map(\.trimmed)
+        guard VisualMonitoringPreference.validRules(trimmed) else { throw VisualMonitoringSetupError.invalidRules }
+        guard trimmed.contains(where: \.isActive) else { throw VisualMonitoringSetupError.noActiveRules }
         let supplied = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         do {
             if supplied.isEmpty {
@@ -198,7 +212,7 @@ final class AppState {
             throw VisualMonitoringSetupError.keychainUnavailable
         }
         automaticVisualMonitoring = VisualMonitoringPreference(
-            enabled: true, prompts: prompts, holdDesktopOnMatch: holdDesktopOnMatch
+            enabled: true, rules: trimmed, holdDesktopOnMatch: holdDesktopOnMatch
         )
         automaticVisualMonitoring.save()
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
@@ -298,7 +312,7 @@ final class AppState {
             return
         }
         await visualMonitor.start(
-            rules: visualMonitoringRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
+            rules: automaticVisualMonitoring.activeRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
             automaticSkydive: { [weak self] in
                 self?.skydiveCaptureAuthorization == authorization ? authorization.process : nil
             },

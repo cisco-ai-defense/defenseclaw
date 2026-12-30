@@ -224,7 +224,14 @@ enum OperatorSurfaceGuardContractTests {
         expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image)") &&
                monitor.contains("showDesktopHold(for: newMatches, image: image)") && monitor.contains("matchedImage: image"),
                "The hold must preview the same image that was classified")
+        let apply = try body(of: "private func apply(_ result: VisualJevResult, image: CGImage) async -> Bool {", in: monitor)
+        expect(apply.contains("let newMatches = matches.subtracting(previousMatches)") &&
+               apply.components(separatedBy: "showDesktopHold(").count == 2 &&
+               apply.contains("return await showDesktopHold(for: newMatches, image: image)"),
+               "Simultaneous new matches must share one hold")
         let hold = try body(of: "private func showDesktopHold(for matches: Set<String>, image: CGImage) async -> Bool {", in: monitor)
+        expect(hold.contains(#"rules.filter { matches.contains($0.id) }.map(\.prompt)"#),
+               "The shared hold must show every matched condition")
         expect(hold.contains("skydiveProcess: automaticSkydive?()"),
                "Only a hold with an authorized Skydive process may offer Skydive task controls")
         let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)

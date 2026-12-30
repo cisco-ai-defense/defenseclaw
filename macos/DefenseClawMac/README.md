@@ -120,7 +120,7 @@ The control runs independently of Screen Monitoring and TypeSafe. It depends on 
 
 ## Screen Monitoring (Preview)
 
-Screen Monitoring is available in the unmanaged macOS app and starts off. To enable it, enter a TypeSafe API key and one condition per line under **Screen Monitoring**, then select **Enable Skydive Monitoring and Send to TypeSafe** and grant macOS screen recording access. DefenseClaw saves the rules locally and stores the key in macOS Keychain.
+Screen Monitoring is available in the unmanaged macOS app and starts off. Under **Visual Rules**, add conditions in natural language and switch on the rules you want to use. **Save rules** stores the rule choices without enabling capture. Rule editing is available after monitoring stops. To enable automatic monitoring, enter a TypeSafe API key, select **Enable Skydive Monitoring and Send to TypeSafe**, and grant macOS screen recording access. DefenseClaw stores the key in macOS Keychain.
 
 Automatic monitoring follows the entire display under the pointer while the signed OpenAI Skydive app is running. DefenseClaw verifies the running app before starting capture and verifies any new instance when Skydive relaunches. It works with regular Chrome and other visible apps. Capture can include the user's own activity while Skydive is idle. Quit Skydive or turn off automatic monitoring to stop. Outside a desktop hold, automatic monitoring continues after a Stop request while the app stays open. If capture is interrupted, check the status in the app and select **Resume Monitoring** when available. Turn off automatic monitoring before starting a manual session for Codex Computer Use.
 
@@ -128,7 +128,7 @@ Automatic monitoring follows the entire display under the pointer while the sign
 
 1. Open **Settings** → **Screen Monitoring** and select **Preview Display**. Grant macOS screen recording permission if prompted, then move the pointer to the display you want to preview during the countdown.
 2. Check the local preview. Once monitoring starts, later requests can contain the visible content of any display the pointer moves onto.
-3. Enter your TypeSafe API key and write one condition per line. The app stores the key in macOS Keychain.
+3. Enter your TypeSafe API key and make at least one visual rule active. The app stores the key in macOS Keychain.
 4. Start the session using the explicit TypeSafe consent button. See its status in Settings or the menu bar and stop it when the task ends. A manual session can see both agent and user activity on the display.
 
 When a rule matches and the hold is enabled, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. The review covers connected displays to intercept ordinary clicks and requests keyboard focus. Direct Accessibility actions, file operations, and background automation can continue.

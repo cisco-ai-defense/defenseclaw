@@ -26,6 +26,8 @@ mkdir -p "$MODULE_CACHE"
 CLANG_MODULE_CACHE_PATH="$MODULE_CACHE" xcrun swiftc \
   -module-cache-path "$MODULE_CACHE" \
   "$ROOT/DefenseClawMac/DataLayer/ActionReviewLocks.swift" \
+  "$ROOT/DefenseClawMac/DataLayer/VisualJevClient.swift" \
+  "$ROOT/DefenseClawMac/DataLayer/VisualMonitoringPreference.swift" \
   "$ROOT/DefenseClawMac/DataLayer/VisualWindowCapture.swift" \
   "$ROOT/Tests/VisualWindowCaptureTests.swift" \
   -o "$BUILD_DIR/VisualWindowCaptureTests"

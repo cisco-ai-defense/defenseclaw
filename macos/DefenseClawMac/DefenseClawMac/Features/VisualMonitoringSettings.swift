@@ -37,9 +37,7 @@ struct VisualMonitoringSettings: View {
     @State private var codexRegistration: (scope: String, status: CodexNativeReviewStatus?)?
     @State private var automaticHoldDesktopOnMatch = false
     @State private var holdDesktopOnMatch = false
-    @State private var prompts = """
-        A checkout form or confirmation dialog shows an enabled Pay now or Confirm payment button that submits a payment. Exclude controls that only advance checkout, disabled controls, carts, guides and illustrations.
-        """
+    @State private var draftRules: [VisualMonitoringRule] = []
 
     init(showsActionReview: Bool = false) {
         self.showsActionReview = showsActionReview
@@ -47,19 +45,16 @@ struct VisualMonitoringSettings: View {
 
     private var monitor: VisualMonitor { appState.visualMonitor }
     private var editingPreview: Bool { previewCountdown != nil }
+    private var activeRuleCount: Int { draftRules.filter { $0.isActive && !$0.trimmed.prompt.isEmpty }.count }
+    private var ruleEditingUnavailable: Bool {
+        monitor.active || monitor.busy || updatingVisualMonitoring || !appState.visualMonitoringAvailable
+    }
     private var codexReviewTeam: String { appState.config.raw[Self.codexReviewKey]?.string ?? "" }
     private var codexRegistrationScope: String {
         "\(appState.installationGeneration)/\(appState.configDiskGeneration)/\(codexReviewTeam)"
     }
     private var codexRegistrationRefreshID: String {
         "\(codexRegistrationScope)/\(appState.health.fetchedAt.timeIntervalSinceReferenceDate)/\(appState.gatewayReachable)/\(updatingCodexReview)"
-    }
-    private var rules: [VisualJevRule] {
-        prompts.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .enumerated()
-            .map { VisualJevRule(id: "rule_\($0.offset + 1)", prompt: $0.element) }
     }
 
     var body: some View {
@@ -78,7 +73,8 @@ struct VisualMonitoringSettings: View {
             }
             if appState.installationMutationsAllowed {
                 automaticScreenMonitoringSection
-                visualRulesAndCredentials
+                visualRulesSection
+                visualCredentialsSection
                 if !appState.visualMonitoringEnabled {
                     manualScreenMonitoringSection
                 }
@@ -95,6 +91,7 @@ struct VisualMonitoringSettings: View {
         .onChange(of: monitor.active) { _, active in
             if !active { holdDesktopOnMatch = false }
         }
+        .onChange(of: draftRules) { _, _ in rulesIssue = nil }
         .onChange(of: appState.installationGeneration) { _, _ in
             previewTask?.cancel()
             preview = nil
@@ -220,7 +217,7 @@ struct VisualMonitoringSettings: View {
                 Text(verbatim: detail).foregroundStyle(.secondary)
             }
             Text("DefenseClaw starts monitoring whenever the Skydive app is running, including when it is idle. Quit Skydive or turn off automatic monitoring to stop. Use a manual session for Codex Computer Use.")
-            Text("DefenseClaw sends changed images of the entire display under the pointer and your rules directly to TypeSafe for Jev. Images may include your own activity, other apps, and personal or confidential information. TypeSafe charges apply.")
+            Text("DefenseClaw sends changed images of the entire display under the pointer and your active rules directly to TypeSafe for Jev. Images may include your own activity, other apps, and personal or confidential information. TypeSafe charges apply.")
             Text(VisualJevClient.imageSupportNotice)
                 .foregroundStyle(.secondary)
             Toggle("Hold foreground clicks when an automatic Skydive rule matches", isOn: $automaticHoldDesktopOnMatch)
@@ -230,7 +227,7 @@ struct VisualMonitoringSettings: View {
                 Task { await saveAutomaticMonitoring() }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(updatingVisualMonitoring || monitor.active || monitor.busy || editingPreview
+            .disabled(activeRuleCount == 0 || updatingVisualMonitoring || monitor.active || monitor.busy || editingPreview
                       || !appState.visualMonitoringAvailable)
             if enabled {
                 if appState.canResumeSkydiveMonitoring {
@@ -246,13 +243,58 @@ struct VisualMonitoringSettings: View {
         }
     }
 
-    private var visualRulesAndCredentials: some View {
-        Section("Rules and TypeSafe key") {
-            Text("Save automatic settings to apply your edits to automatic monitoring. A manual session uses these rules when it starts.")
-                .foregroundStyle(.secondary)
-            TextField("Visual conditions, one per line", text: $prompts, axis: .vertical)
-                .lineLimit(3...6)
-            if let rulesIssue { Text(rulesIssue).foregroundStyle(.red) }
+    private var visualRulesSection: some View {
+        Section("Visual Rules") {
+            if monitor.active {
+                LabeledContent("Active rules", value: monitor.activeRules.count.formatted())
+                ForEach(monitor.activeRules, id: \.id) { rule in
+                    LabeledContent("Rule \(rule.id.replacingOccurrences(of: "rule_", with: ""))") {
+                        Text(verbatim: rule.prompt)
+                    }
+                }
+                Text("Stop monitoring to edit visual rules.").foregroundStyle(.secondary)
+            } else {
+                LabeledContent("Active rules", value: "\(activeRuleCount) of \(draftRules.count)")
+                if draftRules != appState.visualMonitoringRules {
+                    Text("Save rules to keep these changes. A manual session uses the active rules shown here.")
+                        .foregroundStyle(.secondary)
+                }
+                Group {
+                    ForEach($draftRules) { $rule in
+                        let id = rule.id
+                        let number = (draftRules.firstIndex { $0.id == id } ?? 0) + 1
+                        HStack(alignment: .top, spacing: 12) {
+                            TextField("Condition", text: $rule.prompt, axis: .vertical)
+                                .lineLimit(1...4)
+                                .accessibilityLabel("Rule \(number) condition")
+                            Toggle("Active", isOn: $rule.isActive)
+                                .toggleStyle(.switch)
+                                .accessibilityLabel("Rule \(number) active")
+                            Button(role: .destructive) {
+                                draftRules.removeAll { $0.id == id }
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove rule \(number)")
+                        }
+                    }
+                    Button("Add rule", systemImage: "plus") { draftRules.append(VisualMonitoringRule(prompt: "")) }
+                        .disabled(draftRules.count >= VisualJevClient.maximumRules)
+                    Button("Save rules") { Task { await saveRules() } }
+                        .disabled(draftRules == appState.visualMonitoringRules)
+                }
+                .disabled(ruleEditingUnavailable)
+                if activeRuleCount == 0 {
+                    Text("Turn on at least one visual rule to start monitoring.").foregroundStyle(.secondary)
+                }
+                if let rulesIssue { Text(rulesIssue).foregroundStyle(.red) }
+            }
+        }
+    }
+
+    private var visualCredentialsSection: some View {
+        Section("TypeSafe key") {
             SecureField("TypeSafe API key", text: $apiKey)
             Text("Saving automatic settings or starting a manual session stores the key you enter in macOS Keychain. Leave this field empty to reuse the saved key.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -271,7 +313,7 @@ struct VisualMonitoringSettings: View {
 
     private var manualScreenMonitoringSection: some View {
         Section("Manual Screen Monitoring") {
-            Text("Start a manual session for this task. It sends changed images of the entire display under the pointer and your rules to TypeSafe. Images can include activity from your own clicks. Click Stop Manual Session when the task ends.")
+            Text("Start a manual session for this task. It sends changed images of the entire display under the pointer and your active rules to TypeSafe. Images can include activity from your own clicks. Click Stop Manual Session when the task ends.")
             Text("Click Preview Display, then move the pointer to the display you want to inspect. DefenseClaw takes a local preview after three seconds.")
             Button("Preview Display") {
                 guard !editingPreview else { return }
@@ -309,7 +351,7 @@ struct VisualMonitoringSettings: View {
             } else {
                 Button("Start Manual Session and Send to TypeSafe") { Task { await startManualSession() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(preview == nil || rules.isEmpty || monitor.busy || editingPreview
+                    .disabled(preview == nil || activeRuleCount == 0 || monitor.busy || editingPreview
                               || updatingVisualMonitoring || !appState.visualMonitoringAvailable)
             }
             if !monitor.active && monitor.inputTokens > 0 {
@@ -321,8 +363,15 @@ struct VisualMonitoringSettings: View {
 
     private func loadSavedVisualSettings() {
         automaticHoldDesktopOnMatch = appState.automaticVisualHoldEnabled
-        let savedRules = appState.visualMonitoringRules
-        if !savedRules.isEmpty { prompts = savedRules.map(\.prompt).joined(separator: "\n") }
+        draftRules = appState.visualMonitoringRules
+    }
+
+    private func saveRules() async {
+        guard !ruleEditingUnavailable, let rules = validatedRules() else { return }
+        await updateVisualSettings {
+            try appState.saveVisualRules(rules)
+            draftRules = appState.visualMonitoringRules
+        }
     }
 
     private func saveAutomaticMonitoring() async {
@@ -332,6 +381,7 @@ struct VisualMonitoringSettings: View {
             try await appState.enableVisualMonitoring(
                 rules: settings.rules, apiKey: settings.key, holdDesktopOnMatch: automaticHoldDesktopOnMatch
             )
+            draftRules = appState.visualMonitoringRules
             apiKey = ""
         }
     }
@@ -349,7 +399,7 @@ struct VisualMonitoringSettings: View {
             guard appState.installationGeneration == generation else { return }
             switch error {
             case .settingsUnavailable: automaticIssue = error.errorDescription
-            case .invalidRules: rulesIssue = error.errorDescription
+            case .invalidRules, .noActiveRules: rulesIssue = error.errorDescription
             case .missingKey, .invalidKey, .keychainUnavailable: credentialIssue = error.errorDescription
             }
         } catch {
@@ -405,18 +455,29 @@ struct VisualMonitoringSettings: View {
             }
             apiKey = ""
             preview = nil
-            await appState.startVisualMonitor(rules: settings.rules, key: key, holdDesktopOnMatch: holdDesktopOnMatch)
+            await appState.startVisualMonitor(
+                rules: VisualMonitoringPreference.activeRules(from: settings.rules), key: key, holdDesktopOnMatch: holdDesktopOnMatch
+            )
         } catch {
             credentialIssue = "Could not use the TypeSafe key in macOS Keychain."
         }
     }
 
-    private func validatedVisualSettings() -> (rules: [VisualJevRule], key: String?)? {
+    private func validatedRules() -> [VisualMonitoringRule]? {
         rulesIssue = nil
+        let rules = draftRules.map(\.trimmed)
+        guard VisualMonitoringPreference.validRules(rules) else {
+            rulesIssue = VisualMonitoringSetupError.invalidRules.errorDescription
+            return nil
+        }
+        return rules
+    }
+
+    private func validatedVisualSettings() -> (rules: [VisualMonitoringRule], key: String?)? {
         credentialIssue = nil
-        let rules = rules
-        guard VisualMonitoringPreference.validPrompts(rules.map(\.prompt)) else {
-            rulesIssue = "Use up to \(VisualJevClient.maximumRules) short conditions, one per line."
+        guard let rules = validatedRules() else { return nil }
+        guard rules.contains(where: \.isActive) else {
+            rulesIssue = VisualMonitoringSetupError.noActiveRules.errorDescription
             return nil
         }
         let supplied = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)

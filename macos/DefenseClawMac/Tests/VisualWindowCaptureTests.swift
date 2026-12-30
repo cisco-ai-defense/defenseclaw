@@ -20,12 +20,36 @@ import Foundation
 
 @main
 struct VisualDisplayCaptureTests {
-    static func main() {
+    static func main() throws {
         selectsDisplayInGlobalPointerCoordinates()
         copiesPaddedBGRAIntoOwnedRGBAImage()
         expect(VisualFrame(rgba: Data(count: 15), width: 2, height: 2).makeImage() == nil,
                "truncated RGBA does not produce a CGImage")
+        try visualRulesPreserveActivationAcrossSaves()
         print("Visual display capture tests passed")
+    }
+
+    private static func visualRulesPreserveActivationAcrossSaves() throws {
+        let legacy = Data(#"{"skydiveProcessMonitoringEnabled":true,"prompts":["First","Second","Third"]}"#.utf8)
+        let decoder = JSONDecoder()
+        let oldPreference = try decoder.decode(VisualMonitoringPreference.self, from: legacy)
+        expect(oldPreference.enabled && oldPreference.rules.allSatisfy(\.isActive),
+               "old preferences retain consent and migrate all saved rules as active")
+        var rules = oldPreference.rules
+        rules[1].isActive = false
+        let preference = VisualMonitoringPreference(enabled: true, rules: rules)
+        let encoded = try JSONEncoder().encode(preference)
+        let saved = try decoder.decode(VisualMonitoringPreference.self, from: encoded)
+        expect(saved.rules == rules && saved.enabled, "the rule order, identities and switches survive saving")
+        expect(saved.activeRules.map(\.prompt) == ["First", "Third"] && saved.activeRules.map(\.id) == ["rule_1", "rule_3"],
+               "simultaneously active rules are projected together and an inactive one is omitted")
+        let encodedObject = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        expect(encodedObject?["prompts"] as? [String] == ["First", "Third"],
+               "older readers see only the active conditions after a save")
+        for index in rules.indices { rules[index].isActive = false }
+        let inactive = VisualMonitoringPreference(enabled: true, rules: rules)
+        expect(!inactive.enabled && inactive.activeRules.isEmpty && VisualMonitoringPreference.validRules(rules),
+               "all rules can be saved inactive without authorizing capture")
     }
 
     private static func selectsDisplayInGlobalPointerCoordinates() {

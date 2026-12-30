@@ -65,7 +65,9 @@ This control is available independently of Screen Monitoring, rules, and TypeSaf
 
 ## Screen Monitoring (Preview)
 
-Enter a TypeSafe API key and one condition per line in **Screen Monitoring**. Select **Enable Skydive Monitoring and Send to TypeSafe** and allow screen recording in macOS. DefenseClaw stores your key in macOS Keychain.
+Under **Visual Rules**, select **Add rule** and write a condition in natural language. Use the **Active** switch to choose which rules to send to Jev. **Save rules** stores your choices without enabling monitoring. A running session shows its active rules and keeps them fixed until it stops. Saving a set with no active rules turns off automatic monitoring.
+
+Enter a TypeSafe API key, select **Enable Skydive Monitoring and Send to TypeSafe**, and allow screen recording in macOS. DefenseClaw stores your key in macOS Keychain.
 
 Automatic monitoring follows the entire display under the pointer while the signed OpenAI Skydive app is running, including when it is idle. It can capture your activity in Chrome or any other app on that display. Quit Skydive or turn off automatic monitoring to stop. Outside a desktop hold, automatic monitoring continues after a Stop request while the app stays open. Check the monitoring status after an interruption and select **Resume Monitoring** when available. Turn off automatic monitoring before starting a manual session for Codex Computer Use.
 
@@ -73,14 +75,14 @@ To open a desktop hold when an automatic rule matches, select **Hold foreground 
 
 1. In **Settings** → **Screen Monitoring**, select **Preview Display**. Allow screen recording in macOS if prompted.
 2. Move the pointer to the display you want to preview before the countdown ends and review the local image.
-3. Enter a TypeSafe API key and add one condition per line. The app stores the key in macOS Keychain.
+3. Enter a TypeSafe API key and make at least one visual rule active. The app stores the key in macOS Keychain.
 4. Start the session using the explicit TypeSafe consent button. End the session when the task completes. The manual session can see both agent and user activity.
 
 For a manual session that requires intervention, select **Hold foreground clicks when a manual rule matches** before starting the session.
 
 ### Respond to a desktop hold
 
-When a rule matches, DefenseClaw pauses capture and uploads, covers the connected displays to intercept ordinary clicks, and requests keyboard focus for the review. Direct Accessibility actions, background automation, and actions already sent to an app can continue.
+When a rule matches, DefenseClaw pauses capture and uploads, covers the connected displays to intercept ordinary clicks, and requests keyboard focus for the review. Rules that match the same image appear together in one review. Direct Accessibility actions, background automation, and actions already sent to an app can continue.
 
 The **Matched screen** preview shows the screenshot that triggered the hold and stays in memory until the hold closes.
 
@@ -93,7 +95,7 @@ Authenticate with macOS to use the hold controls. A hold from automatic Skydive 
 
 In any hold, **Stop monitoring** ends the monitoring session and releases the hold. A manual hold offers **Resume desktop clicks** to release the hold and continue monitoring.
 
-The app compares frames locally and sends changed screenshots and your conditions to `api.typesafe.ai` over HTTPS. When a request is in flight, it keeps the latest change. Brief intermediate changes can be missed. Visible content can contain personal information. Requests use your TypeSafe account. [TypeSafe data handling](https://help.typesafe.ai/articles/5974925716) · [TypeSafe pricing](https://typesafe.ai/pricing)
+The app compares frames locally and sends each changed screenshot with its active conditions in one request to `api.typesafe.ai` over HTTPS. When a request is in flight, it keeps the latest change. Brief intermediate changes can be missed. Visible content can contain personal information. Requests use your TypeSafe account. [TypeSafe data handling](https://help.typesafe.ai/articles/5974925716) · [TypeSafe pricing](https://typesafe.ai/pricing)
 
 ## Root-owned files
 

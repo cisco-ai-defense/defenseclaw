@@ -29,6 +29,7 @@ final class VisualMonitor {
 
     var holdingDesktop: Bool { desktopReviewIntent != nil }
     var isAutomatic: Bool { automaticSkydive != nil }
+    var activeRules: [VisualJevRule] { rules }
     private var allowsCapture: Bool { !isAutomatic || automaticSkydive?() != nil }
 
     private let capture = VisualDisplayCapture()
@@ -71,7 +72,7 @@ final class VisualMonitor {
         onAutomaticResume: (() -> Void)? = nil,
         alert: @escaping (String) -> Void
     ) async {
-        guard !active, !busy else { return }
+        guard !active, !busy, !rules.isEmpty else { return }
         if let automaticSkydive, automaticSkydive() == nil { return }
         self.automaticSkydive = automaticSkydive
         self.onAutomaticResume = onAutomaticResume
@@ -420,62 +421,14 @@ final class VisualMonitor {
     }
 }
 
-struct VisualMonitoringPreference: Codable {
-    private static let key = "automaticVisualMonitoring"
-    private enum CodingKeys: String, CodingKey {
-        // The earlier setup saved rules but did not grant process-based capture.
-        case enabled = "skydiveProcessMonitoringEnabled"
-        case prompts, holdDesktopOnMatch
-    }
-
-    var enabled: Bool
-    var prompts: [String]
-    var holdDesktopOnMatch: Bool
-
-    init(enabled: Bool = false, prompts: [String] = [], holdDesktopOnMatch: Bool = false) {
-        self.enabled = enabled
-        self.prompts = prompts
-        self.holdDesktopOnMatch = holdDesktopOnMatch
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        prompts = try container.decode([String].self, forKey: .prompts)
-        holdDesktopOnMatch = try container.decodeIfPresent(Bool.self, forKey: .holdDesktopOnMatch) ?? false
-    }
-
-    var rules: [VisualJevRule] {
-        prompts.enumerated().map { VisualJevRule(id: "rule_\($0.offset + 1)", prompt: $0.element) }
-    }
-
-    static func validPrompts(_ prompts: [String]) -> Bool {
-        (1...VisualJevClient.maximumRules).contains(prompts.count) && prompts.allSatisfy {
-            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && $0.utf8.count <= VisualJevClient.maximumPromptBytes
-        }
-    }
-
-    static func load(from defaults: UserDefaults = .standard) -> Self {
-        guard let data = defaults.data(forKey: key), data.count <= 64 * 1024,
-              let preference = try? JSONDecoder().decode(Self.self, from: data), validPrompts(preference.prompts)
-        else { return Self() }
-        return preference
-    }
-
-    func save(to defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(self) else { return }
-        defaults.set(data, forKey: Self.key)
-    }
-}
-
 enum VisualMonitoringSetupError: LocalizedError {
-    case settingsUnavailable, invalidRules, missingKey, invalidKey, keychainUnavailable
+    case settingsUnavailable, invalidRules, noActiveRules, missingKey, invalidKey, keychainUnavailable
 
     var errorDescription: String? {
         switch self {
         case .settingsUnavailable: "Screen Monitoring settings are unavailable during an active session."
-        case .invalidRules: "Enter up to \(VisualJevClient.maximumRules) short conditions, one per line."
+        case .invalidRules: "Enter a condition for each rule. Use up to \(VisualJevClient.maximumRules) short conditions."
+        case .noActiveRules: "Turn on at least one visual rule to start monitoring."
         case .missingKey: "Enter your TypeSafe API key."
         case .invalidKey: "Enter a valid TypeSafe API key."
         case .keychainUnavailable: "Could not use the TypeSafe key in macOS Keychain."
