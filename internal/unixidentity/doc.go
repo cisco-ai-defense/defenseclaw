@@ -23,5 +23,5 @@
 // is absent; every other error is a transient directory failure that callers
 // must treat as "unknown, retry later".
 //
-// The package is Unix-only; on Windows it contains no code.
+// Passwd records can be parsed on any platform. Account lookup is Unix-only.
 package unixidentity
