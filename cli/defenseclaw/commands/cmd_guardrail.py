@@ -6001,6 +6001,7 @@ def steer_list_cmd(
     """Show the steering entries and session note of a scope, or the exact text of ENTRY_ID.
 
     Read-only. The text is the gateway's own, also while steering is off.
+    The session note applies to eligible new sessions where steering is on.
     """
     sid = (entry_id or "").strip().upper()
 
@@ -6029,6 +6030,13 @@ def steer_list_cmd(
         return
     _refuse_unsteered(connector_key, report, _fail)
 
+    note_label = "Session note preview (depends on agent and profile)"
+    if report.connector and report.session_note:
+        note_label = (
+            "Session note for eligible new sessions"
+            if report.inside[0].on
+            else "Session note preview (steering is off in this scope)"
+        )
     if not sid:
         ux.section(f"Steering for {where}", indent="  ")
         active = app.cfg.active_connectors()
@@ -6051,7 +6059,12 @@ def steer_list_cmd(
             origin += f" · rules {entry.finding_pattern}"
         ux.echo(f"  {ux.accent(entry.id)}  {_style_on_off('on' if entry.on else 'off')}{ux.dim(origin)}")
         if sid:
-            for line in report.told(entry) if entry.on else ["An agent is told nothing by this entry."]:
+            lines = (
+                report.told(entry, note_label=note_label)
+                if entry.on
+                else ["An agent is told nothing by this entry."]
+            )
+            for line in lines:
                 ux.echo(f"    {line}")
             if apart := _named(report, entry.apart):
                 ux.echo(f"    Set separately for: {', '.join(apart)}.")
@@ -6061,12 +6074,15 @@ def steer_list_cmd(
         # Without an ID the reason names the place in the list.
         ux.warn(f"{notice.id}: {notice.reason}" if notice.id else notice.reason, indent="  ")
     if not sid:
+        click.echo()
         if report.session_note:
-            click.echo()
-            ux.echo(f"  What a new {report.new_session} is told:")
+            ux.echo(f"  {note_label}:")
             for line in report.session_note.splitlines():
                 ux.echo(f"    {line}")
-        click.echo()
+        elif report.connector:
+            ux.echo("  No session note in this scope.")
+        if report.session_note or report.connector:
+            click.echo()
         ux.subhead(f"Exact text of one entry: defenseclaw guardrail steer list ID{flags}")
     if (state := _steering_state(report)) and (sid or not report.inside[0].on):
         ux.subhead(state)

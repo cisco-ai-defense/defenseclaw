@@ -438,7 +438,7 @@ class SteeringReport:
                 named.append(words(connector, profile) + left_out)
         return named
 
-    def told(self, entry: SteeringEntryView) -> list[str]:
+    def told(self, entry: SteeringEntryView, *, note_label: str | None = None) -> list[str]:
         """Who is told what by an entry that is on."""
         said = []
         if entry.block_text:
@@ -446,7 +446,8 @@ class SteeringReport:
             warned = any(notice.id == entry.id for notice in self.warnings)
             said.append(f"{'Its text' if warned else 'A blocked agent is told'}: {entry.block_text}")
         if entry.note_text:
-            said.append(f"A new {self.new_session} is told: {entry.note_text}")
+            label = note_label or f"A new {self.new_session} is told"
+            said.append(f"{label}: {entry.note_text}")
         if not said and not self.session_note:
             said.append("This agent's sessions get no note, so this entry does nothing.")
         return said
