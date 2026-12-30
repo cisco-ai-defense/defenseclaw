@@ -601,9 +601,11 @@ func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEnt
 	}
 	result := steeringResult{outcome: outcome}
 	var whys, insteads []string
+	var afterToolWhys, afterToolInsteads []string
 	for _, entry := range entries {
 		nextWhys, nextInsteads := whys, insteads
-		if why := steeringClause(entry.Why); why != "" {
+		why := steeringClause(entry.Why)
+		if why != "" {
 			nextWhys = append(nextWhys, why)
 		}
 		if !wording.toPerson {
@@ -613,10 +615,27 @@ func steeringWordingFor(outcome steeringOutcome, entries []guardrail.SteeringEnt
 		if len(sentence) > steeringMaxBytes {
 			continue
 		}
-		whys, insteads, result.Sentence = nextWhys, nextInsteads, sentence
+		whys, insteads = nextWhys, nextInsteads
+		if outcome == steerBlockAfterTool {
+			// Shorter wording may change the text only for entries that fit.
+			instead := steeringClause(entry.InsteadAfterTool())
+			if instead == "" {
+				continue
+			}
+			if why != "" {
+				afterToolWhys = append(afterToolWhys, why)
+			}
+			afterToolInsteads = append(afterToolInsteads, instead)
+		} else {
+			result.Sentence = sentence
+		}
 		result.EntryIDs = append(result.EntryIDs, entry.ID)
 	}
-	if len(insteads) > 0 {
+	if outcome == steerBlockAfterTool && len(afterToolInsteads) > 0 {
+		result.Sentence = strings.Join(slices.Concat(afterToolWhys, []string{lead}, afterToolInsteads), " ")
+		insteads = afterToolInsteads
+	}
+	if len(result.EntryIDs) > 0 && len(insteads) > 0 {
 		result.instead = insteads[0]
 	}
 	return result

@@ -81,6 +81,20 @@ func TestCustomPackSteeringFileReplacesTheBuiltinText(t *testing.T) {
 	}
 }
 
+func TestCustomPackKeepsItsOwnPostToolWording(t *testing.T) {
+	const instead = "None of a stopped command ran; do every other step on its own."
+	steering := strings.ReplaceAll(customSteeringFile, "STEER-CUSTOM-DELETE", "STEER-CREDENTIAL-FILE")
+	steering = strings.Replace(steering, "Move the files to a trash folder the user can empty.", instead, 1)
+	pack, err := LoadRulePack(customPackDir(t, steering))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := pack.SteeringIndex().Corrective([]string{"CMD-RM-RF"})
+	if len(entries) != 1 || entries[0].Instead != instead || entries[0].InsteadAfterTool() != instead {
+		t.Fatalf("custom pack text changed: %+v", entries)
+	}
+}
+
 // A steering.yaml the gateway cannot use never fails the pack, which would
 // fall back to a built-in pack: the pack keeps its rules, steers nothing
 // itself (not even the built-in text), and reports one steering_invalid
