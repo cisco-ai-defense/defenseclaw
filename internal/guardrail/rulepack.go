@@ -660,9 +660,14 @@ func loadEmbeddedRulePack() (*RulePack, error) {
 		return nil, err
 	}
 	rp.Steering = steering
+	const beforeToolClause = "None of a stopped command ran; do every other step on its own."
 	for i := range steering.Entries {
 		entry := &steering.Entries[i]
 		entry.defaultPasswdAccountMatch = entry.ID == "STEER-SYSTEM-CONFIG" || entry.ID == "STEER-PERSISTENCE"
+		if before, after, ok := strings.Cut(entry.Instead, beforeToolClause); ok {
+			text := before + "Do every other step on its own." + after
+			entry.insteadAfterTool = &text
+		}
 	}
 
 	suppressions, err := decodeEmbeddedYAML[SuppressionsConfig]("suppressions.yaml")

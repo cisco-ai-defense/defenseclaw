@@ -64,6 +64,17 @@ type SteeringEntry struct {
 	defaultPasswdAccountMatch bool
 	// customPack marks an entry of a custom pack's own steering.yaml.
 	customPack bool
+	// A bundled alternative for a tool that already ran. A nil value uses
+	// Instead. An empty alternative was rejected by the text checks.
+	insteadAfterTool *string
+}
+
+// InsteadAfterTool returns the guidance for a block after the tool ran.
+func (e SteeringEntry) InsteadAfterTool() string {
+	if e.insteadAfterTool != nil {
+		return *e.insteadAfterTool
+	}
+	return e.Instead
 }
 
 // SteeringSource is where a block that carries no rule ID comes from.
@@ -349,6 +360,9 @@ func (x *SteeringIndex) EchoTexts() []string {
 				continue // advice the note left out for size is sent to no agent
 			}
 			texts = append(texts, matcher.entry.Instead, matcher.entry.Why, matcher.entry.Note)
+			if matcher.entry.insteadAfterTool != nil {
+				texts = append(texts, *matcher.entry.insteadAfterTool)
+			}
 		}
 		for _, source := range x.sources {
 			texts = append(texts, source.Instead, source.Why)
@@ -445,6 +459,14 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 			continue
 		}
 		seen[entry.ID] = true
+		if entry.insteadAfterTool != nil {
+			text := strings.TrimSpace(*entry.insteadAfterTool)
+			if reason := checkSteeringTexts(rules, steeringField{"instead after the tool ran", text}); reason != "" {
+				index.Invalid = append(index.Invalid, SteeringIssue{Index: entry.position, ID: entry.ID, Reason: reason})
+				text = ""
+			}
+			entry.insteadAfterTool = &text
+		}
 		index.entries = append(index.entries, steeringMatcher{entry: entry, pattern: pattern})
 		if entry.Preventive {
 			lines = append(lines, sessionNoteLine{position: entry.position, id: entry.ID, text: "- " + cmp.Or(entry.Note, entry.Instead), advice: pattern == nil})
