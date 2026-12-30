@@ -329,6 +329,7 @@ func (factory *Factory) prepareManagedAID(
 			DroppedAttributesCount: resourceContext.ResourceDroppedAttributesCount(),
 		},
 		DeploymentAliases: config.ObservabilityV8ManagedAIDDeploymentAliases(destination),
+		DiscoveryV2:       config.ObservabilityV8ManagedAIDDiscoveryV2(destination),
 		Network:           push.NetworkOptions{Resolver: factory.resolver, Dialer: factory.dialer},
 		Warnings:          factory.warnings,
 	}, factory.managedProvider)

@@ -26,6 +26,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
 	"github.com/defenseclaw/defenseclaw/internal/managed/cloudreg"
+	"github.com/defenseclaw/defenseclaw/internal/observability/destinations/managedaid"
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
 )
 
@@ -43,6 +44,43 @@ type aidEndpointConfig struct {
 	aoProxy           string
 	unknownGeneration bool
 	invalidAOProxy    bool
+}
+
+// The sources of the committed AI Defense generation that /health reports.
+const (
+	aidGenerationSourceAVC     = "avc"
+	aidGenerationSourceAPI     = "api"
+	aidGenerationSourceDefault = "default"
+)
+
+// aidEndpointPollResult is the outcome of one endpoint config poll: "accepted"
+// once the response is applied or matched the active config, "failed" when it
+// could not be fetched or applied.
+type aidEndpointPollResult struct {
+	outcome string
+	at      time.Time
+}
+
+func (m *ConfigManager) recordAIDEndpointPoll(outcome string) {
+	m.aidEndpointLastPoll.Store(&aidEndpointPollResult{outcome: outcome, at: time.Now()})
+}
+
+// aidEndpointHealthState returns the committed generation source and the last
+// endpoint config poll, or nil before the first poll.
+func (m *ConfigManager) aidEndpointHealthState() (string, *aidEndpointPollResult) {
+	source := aidGenerationSourceDefault
+	if stored := m.aidGenerationSource.Load(); stored != nil {
+		source = *stored
+	}
+	return source, m.aidEndpointLastPoll.Load()
+}
+
+// acceptedAIDEndpointPoll records an accepted response. It also returns
+// ai.discovery to the v2 route after a refusal: an unchanged response does not
+// reload, so the active adapter would otherwise keep v1 until the next change.
+func (m *ConfigManager) acceptedAIDEndpointPoll() {
+	m.recordAIDEndpointPoll("accepted")
+	managedaid.ClearDiscoveryFallback()
 }
 
 type aidEndpointGenerationState struct {
@@ -81,6 +119,10 @@ func (m *ConfigManager) restoreAIDEndpointGeneration(dataDir string) {
 	m.aidEndpointConfig.Store(&aidEndpointConfig{origin: state.Origin, generation: state.Generation})
 }
 
+// errAIDEndpointGenerationSave marks a response that was accepted at runtime
+// but whose tenant generation could not be written.
+var errAIDEndpointGenerationSave = errors.New("could not save AI Defense tenant generation")
+
 // saveAIDEndpointGeneration is called with m.mu held after runtime acceptance.
 // A failed write can be retried by the next poll without reloading the runtime.
 func (m *ConfigManager) saveAIDEndpointGeneration(snapshot *aidEndpointConfig) error {
@@ -93,10 +135,10 @@ func (m *ConfigManager) saveAIDEndpointGeneration(snapshot *aidEndpointConfig) e
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errAIDEndpointGenerationSave, err)
 	}
 	if err := safefile.WritePrivate(m.aidEndpointGenerationPath, raw); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errAIDEndpointGenerationSave, err)
 	}
 	m.aidEndpointGeneration = &state
 	return nil
@@ -183,18 +225,21 @@ func fetchAIDEndpointConfig(ctx context.Context, client *http.Client, provider c
 	return result, nil
 }
 
-func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.EnvConfig) {
+// applyAIDEndpointConfig reports whether the API response set the generation.
+func (m *ConfigManager) applyAIDEndpointConfig(next *config.Config, env config.EnvConfig) bool {
 	remote := m.aidEndpointConfig.Load()
 	if remote == nil || !next.SecureClientIntegration() ||
 		next.CiscoAIDefense.ConfigPollInterval() <= 0 || remote.origin != next.CiscoAIDefense.Endpoint {
-		return
+		return false
 	}
-	if !env.AIDefenseGenerationSet && !remote.unknownGeneration {
+	generationFromAPI := !env.AIDefenseGenerationSet && !remote.unknownGeneration
+	if generationFromAPI {
 		next.CiscoAIDefense.SetAIDefenseGeneration(remote.generation)
 	}
 	if !env.AOProxyEndpointSet {
 		next.CiscoAIDefense.SetAOProxyEndpoint(remote.aoProxy)
 	}
+	return generationFromAPI
 }
 
 func (s *Sidecar) runAIDEndpointConfigPoller(ctx context.Context) {
@@ -257,11 +302,15 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 	defer cancel()
 	provider, err := s.ensureCMIDProvider(requestCtx)
 	if err != nil {
+		if ctx.Err() == nil {
+			m.recordAIDEndpointPoll("failed")
+		}
 		return false
 	}
 	result, err := fetchAIDEndpointConfig(requestCtx, client, provider, origin)
 	if err != nil {
 		if ctx.Err() == nil {
+			m.recordAIDEndpointPoll("failed")
 			fmt.Fprintf(os.Stderr, "[config] AI Defense endpoint config poll failed: %v\n", err)
 		}
 		return false
@@ -271,7 +320,14 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 	}
 	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
 	if err != nil && ctx.Err() == nil {
-		fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
+		if errors.Is(err, errAIDEndpointGenerationSave) {
+			// The response is active, so the poll stays accepted; returning
+			// false retries the write.
+			fmt.Fprintf(os.Stderr, "[config] AI Defense endpoint config applied; %v\n", err)
+		} else {
+			m.recordAIDEndpointPoll("failed")
+			fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
+		}
 	}
 	if activated {
 		// The provider observes device identity only after the 2.0 gate is active.
@@ -306,6 +362,7 @@ func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidE
 	}
 	result.invalidAOProxy = false
 	if previous != nil && *previous == result {
+		m.acceptedAIDEndpointPoll()
 		return false, m.saveAIDEndpointGeneration(previous)
 	}
 	m.aidEndpointConfig.Store(&result)
@@ -313,6 +370,7 @@ func (m *ConfigManager) acceptAIDEndpointConfig(ctx context.Context, result aidE
 		m.aidEndpointConfig.Store(previous)
 		return false, err
 	}
+	m.acceptedAIDEndpointPoll()
 	activated := !current.AIDefense2() && m.Current().AIDefense2()
 	return activated, m.saveAIDEndpointGeneration(m.aidEndpointConfig.Load())
 }

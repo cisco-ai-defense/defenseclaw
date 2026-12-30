@@ -9649,6 +9649,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 	if s.configMgr != nil {
 		api.SetConfigRuntime(s.configMgr.Reload, s.currentConfig)
 		api.SetGenerationSource(s.Generation)
+		api.SetAIDEndpointState(s.configMgr.aidEndpointHealthState)
 	}
 	if router, ok := s.modelRouter.(*engineRouter); ok && router != nil {
 		ro := newRouteOnlyServer(router, s.currentConfig, s.currentConfig().DataDir)

@@ -286,6 +286,9 @@ type APIServer struct {
 	configReloader func(context.Context, string) error
 	configSnapshot func() *config.Config
 	configWriteMu  sync.Mutex
+	// aidEndpointState reports the committed AI Defense generation source
+	// and the last endpoint config poll for /health.
+	aidEndpointState func() (string, *aidEndpointPollResult)
 
 	// guardrailProfiles holds the identity-based guardrail profiles derived
 	// at load and on every reload (guardrail_profile.go).
@@ -1302,6 +1305,15 @@ func (a *APIServer) SetConfigRuntime(reload func(context.Context, string) error,
 	a.configSnapshot = snapshot
 }
 
+// SetAIDEndpointState wires /health to the ConfigManager's AI Defense
+// generation source and endpoint config poll state.
+func (a *APIServer) SetAIDEndpointState(state func() (string, *aidEndpointPollResult)) {
+	if a == nil {
+		return
+	}
+	a.aidEndpointState = state
+}
+
 // SetShutdownRequester wires the local management shutdown endpoint to the
 // owning Sidecar. The callback must be non-blocking; Sidecar supplies its
 // context cancel function so every subsystem gets its normal drain path.
@@ -2048,6 +2060,9 @@ func (a *APIServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	if ledger := agentIdentityLedgerHealth(); ledger != nil {
 		body["agent_identities"] = ledger
+	}
+	if routing := aiDefenseRoutingHealth(cfg, a.aidEndpointState, time.Now()); routing != nil {
+		body["ai_defense_routing"] = routing
 	}
 	// The profile warnings name configured groups and DOMAIN\user selectors,
 	// and /health needs no credential: only root on the hook socket (the
