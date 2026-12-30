@@ -105,15 +105,15 @@ Each text is an entry with an ID. An entry says which rules it applies to and wh
 | Reword an entry, or write your own | `defenseclaw guardrail steer add STEER-SUDO --instead TEXT` |
 | Remove your own entry | `defenseclaw guardrail steer remove STEER-SUDO` |
 
-`list` changes nothing and also works while steering is off or the gateway is stopped. Its text is the text the gateway sends:
+`list` is read-only and works while steering is off or the gateway is stopped. It previews the entry's text for a tool call blocked before it runs.
 
 ```bash
 defenseclaw guardrail steer list STEER-SUDO
 ```
 
 ```text
-  STEER-SUDO  on · built in · rules CMD-(?:SUDO|CHOWN-ROOT)|persistence\.privileged_account_.+|account\..+
-    A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves.
+  STEER-SUDO  on · built in · rules CMD-(?:SUDO|CHOWN-ROOT)|account\..+
+    A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves. First tell them where the step comes from and what harm it can do.
 ```
 
 For an entry with a line in the session note, the answer also gives that line. While steering is off for the scope, it says so and names the command that turns it on.
@@ -223,7 +223,7 @@ A new Codex or Claude Code session is told about three steps in advance. The aim
 | `STEER-CREDENTIAL-FILE` | Reading the private keys `~/.ssh/id_rsa` and `~/.ssh/id_ed25519` |
 | `STEER-PRIVILEGED-CONTAINER` | `docker run --privileged` |
 
-`defenseclaw guardrail steer list` shows the note of a scope, and `steer list STEER-PERSISTENCE` one entry's line. To change the note:
+`defenseclaw guardrail steer list` shows the note under `Session note preview (depends on agent and profile)`. When you name a connector with an active note, the heading is `Session note for eligible new sessions`. Run `steer list STEER-PERSISTENCE` to see one entry's line.
 
 | I want to | Command | What else changes |
 | --- | --- | --- |
