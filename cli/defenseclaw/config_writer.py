@@ -166,6 +166,10 @@ class ConfigConflictError(ConfigWriteError):
     """config.yaml changed after the caller read it (``expect_sha256``)."""
 
 
+class ConfigRollbackError(ConfigWriteError):
+    """A failed write could not restore the preceding config bytes."""
+
+
 class ConfigLockBusyError(ConfigWriteError):
     """Another DefenseClaw process is changing config.yaml."""
 
@@ -455,8 +459,9 @@ def _transact(
     try:
         _write_durable(target, candidate, mode)
         state = record_generation(target, hashlib.sha256(candidate).hexdigest(), actor, reason)
-    except Exception:
-        _undo_failed_commit(target, candidate, current, mode, exists)
+    except Exception as exc:
+        if not _undo_failed_commit(target, candidate, current, mode, exists):
+            raise ConfigRollbackError(f"config write failed and could not be rolled back: {exc}") from exc
         raise
     if verify is not None:
         try:
@@ -510,21 +515,22 @@ def _keep_chosen_admission(
     return prepare_v8_yaml_write(candidate, mutations, source_name=source_name, any_path=True).candidate, pins
 
 
-def _undo_failed_commit(target: str, candidate: bytes, previous: bytes, mode: int, existed: bool) -> None:
-    """Put the previous config.yaml back when the new bytes reached disk but
-    the commit then failed (a directory fsync, a full disk before the
-    generation file), so the error means nothing changed."""
+def _undo_failed_commit(target: str, candidate: bytes, previous: bytes, mode: int, existed: bool) -> bool:
+    """Restore the preceding config without overwriting another writer."""
     try:
-        if Path(target).read_bytes() != candidate:
-            return
+        current, _, current_exists = _read_current(target)
+        if current_exists == existed and current == previous:
+            return True
+        if not current_exists or current != candidate:
+            return False
         if existed:
             _write_durable(target, previous, mode)
         else:
             os.unlink(target)
-    except OSError as exc:
-        _log.warning(
-            "config writer: config.yaml holds the new bytes after a failed write and could not be restored: %s", exc
-        )
+    except (OSError, ConfigWriteError) as exc:
+        _log.warning("config writer: could not restore config.yaml after a failed write: %s", exc)
+        return False
+    return True
 
 
 def _refresh_derived_files(target: str, candidate: bytes) -> None:

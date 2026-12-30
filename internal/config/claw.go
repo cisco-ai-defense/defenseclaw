@@ -1269,8 +1269,17 @@ func CodexHomeRelocated() bool {
 }
 
 func connectorEnvHome(variable, defaultDir string) string {
+	home, _ := os.UserHomeDir()
+	return connectorEnvHomeForAccount(variable, defaultDir, home)
+}
+
+// connectorEnvHomeForAccount uses the account home captured before a
+// Secure Client shell hook replaces its environment's HOME with scratch space.
+func connectorEnvHomeForAccount(variable, defaultDir, accountHome string) string {
 	if configured := strings.TrimSpace(os.Getenv(variable)); configured != "" {
-		configured = expandPath(configured)
+		if relative, ok := strings.CutPrefix(configured, "~/"); ok && accountHome != "" {
+			configured = filepath.Join(accountHome, relative)
+		}
 		if !filepath.IsAbs(configured) {
 			if absolute, err := filepath.Abs(configured); err == nil {
 				configured = absolute
@@ -1278,8 +1287,7 @@ func connectorEnvHome(variable, defaultDir string) string {
 		}
 		return filepath.Clean(configured)
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, defaultDir)
+	return filepath.Join(accountHome, defaultDir)
 }
 
 // ConnectorWorkspaceDir returns the explicitly pinned project/workspace root
@@ -1613,7 +1621,7 @@ func claudeCodeMCPStatePath() string {
 }
 
 func readMCPFromClaudeState(path, workspaceDir string) (local, user []MCPServerEntry, err error) {
-	data, err := readGatewayMCPFile(path)
+	data, err := readMCPConfigFile(path, maxClaudeJSONConfigBytes)
 	if err != nil {
 		return nil, nil, err
 	}
