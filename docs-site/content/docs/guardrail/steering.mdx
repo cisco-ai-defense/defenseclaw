@@ -85,7 +85,7 @@ These events carry steering. Blocks of an agent's other events keep their text.
 - **Kiro prompts.** A prompt that Kiro's hook blocks keeps its text, because the person reads it in Kiro IDE and the model reads it in `kiro-cli --v3`.
 - **Amp results.** A rule or judge finding in a result is `HIGH` at most, so these findings withhold it only when [`block_at`](/docs/guardrail/thresholds) is `HIGH` or lower. A Cisco AI Defense block or an [emergency stop](/docs/guardrail/emergency-stop) withholds it at any level.
 - **Audit records.** Amp, Claude Code and Cursor report a refused call back to DefenseClaw with the text the agent got. DefenseClaw records it like any other tool result, so the record holds the steering text.
-- **OpenClaw.** DefenseClaw's plugin gives OpenClaw the text as the reason for the block, and OpenClaw decides what the agent sees. Blocks by the [guardrail proxy](/docs/connectors/openclaw#hook-modes) or the prompt gate carry no steering. On an OpenClaw install, a direct call to [`/api/v1/inspect/tool`](/docs/reference/gateway-api#inspection-rate-limited) with the gateway token gets the text too, unless it asks for the raw evidence.
+- **OpenClaw.** DefenseClaw's plugin gives OpenClaw the text as the reason for the block, and OpenClaw decides what the agent sees. Blocks by the [guardrail proxy](/docs/connectors/openclaw#hook-modes) or the prompt gate carry no steering. On an OpenClaw install, a direct call to [`/api/v1/inspect/tool`](/docs/reference/gateway-api#inspection-rate-limited) with the gateway token can get steering when the policy verdict is a block. Requests for raw evidence omit steering.
 - **ACP prompts.** Your editor shows the text. The guard shows at most 512 bytes of a reason, so a prompt whose reason would be longer with steering keeps its text without it. So does a prompt that an emergency stop blocks. Other ACP blocks carry no steering.
 
 DefenseClaw doesn't steer other agents, such as ZeptoClaw. It refuses to turn steering on for one of them alone, and `defenseclaw guardrail status` shows `off` for it in the **Steer** column.
@@ -296,7 +296,7 @@ source_steering:
 | `malformed` | A prompt, call or tool result in a format DefenseClaw cannot read. Only the native hook shows this text (see below). |
 | `evaluation_fault` | A check that failed with an internal error |
 | `judge_unavailable` | A model review the policy requires that gave no answer |
-| `approval_unavailable` | A call that needs your approval, in Claude Code outside Manual mode or in Copilot CLI, or sent directly to `/api/v1/inspect/tool` on an OpenClaw install |
+| `approval_unavailable` | A call that needs your approval, in Claude Code outside Manual mode or in Copilot CLI |
 | `cascade_review` | An action the layered review could not confirm is safe |
 
 On Windows, every steered agent uses the native hook except Amp, OpenCode and OpenClaw. On macOS and Linux, only Claude Code does, in a release install that keeps its data in `~/.defenseclaw`. The other macOS and Linux hooks are shell scripts. They refuse a malformed event without steering, and so do the Amp, OpenCode and OpenClaw plugins on every system.
