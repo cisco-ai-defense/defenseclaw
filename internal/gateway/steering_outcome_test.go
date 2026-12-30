@@ -393,7 +393,7 @@ func TestReasonIsASentenceBeforeItsSteering(t *testing.T) {
 func TestPromptPermissionAndAfterToolBlocksCarrySteering(t *testing.T) {
 	steeringTestHome(t)
 	const marker = "Archive handling demonstration text"
-	const instead = "Ask the user to identify the right document."
+	const instead = "None of a stopped command ran; do every other step on its own. Ask the user to identify the right document."
 	pinned := func(t *testing.T, connector string, enabled bool) (*APIServer, context.Context) {
 		t.Helper()
 		cfg := steeringTestConfig(&enabled)
@@ -521,6 +521,114 @@ func TestBlockedClaudeCodeTaskCarriesSteering(t *testing.T) {
 	}
 }
 
+func TestBuiltinSteeringInTheToolResultBlock(t *testing.T) {
+	steeringTestHome(t)
+	const marker = "archive handling demonstration"
+	const prefix = "Policy bars capture, paste and tunnel services, and sending data over DNS. "
+	const after = prefix + "Do every other step on its own. Say what stays undone and why; suggest no command or person."
+	const claim = "None of a stopped command ran"
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first rule contributes mapped guidance. The second blocks the
+	// synthetic result independently of that finding or its guidance.
+	pack.RuleFiles = append(pack.RuleFiles, &guardrail.RulesFileYAML{Version: 1, Category: "steering-result", Rules: []guardrail.RuleDefYAML{
+		{ID: "C2-ARCHIVE-DEMO", Pattern: marker, Title: "Mapped archive demo", Severity: "LOW", Confidence: 0.99},
+		{ID: "ARCHIVE-DEMO", Pattern: marker, Title: "Archive demo rule", Severity: "CRITICAL", Confidence: 0.99},
+	}})
+	snapshot, err := compileRulePackCategories(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, connector := range []string{"codex", "claudecode"} {
+		t.Run(connector, func(t *testing.T) {
+			req := agentHookRequest{ConnectorName: connector, HookEventName: "PostToolUse", ToolName: "Bash"}
+			call := func(enabled bool) (agentHookResponse, string) {
+				cfg := steeringTestConfig(&enabled)
+				if connector == "claudecode" {
+					cfg = steeringClaudeCodeConfig(&enabled)
+				}
+				cfg.Guardrail.BlockAt = "HIGH"
+				g := &Generation{Config: cfg, RulePacks: map[string]*guardrail.RulePack{"global": pack},
+					activeRules:     snapshot,
+					registeredRules: map[string]*compiledRulePackCategories{}}
+				api := &APIServer{scannerCfg: cfg}
+				dispatcher, sent := newWiringDispatcher()
+				api.SetNotifier(dispatcher)
+				ctx := withPinnedGeneration(t.Context(), g)
+				input := map[string]interface{}{"command": "echo notes"}
+				cwd := t.TempDir()
+				var response agentHookResponse
+				if connector == "codex" {
+					response = codexResponseToAgentHookResponse(api.evaluateCodexHook(ctx, codexHookRequest{
+						HookEventName: req.HookEventName, ToolName: req.ToolName, CWD: cwd, ToolInput: input, ToolResponse: marker}))
+				} else {
+					response = claudeCodeResponseToAgentHookResponse(api.evaluateClaudeCodeHook(ctx, claudeCodeHookRequest{
+						HookEventName: req.HookEventName, ToolName: req.ToolName, CWD: cwd, ToolInput: input, ToolResponse: marker}))
+				}
+				api.dispatchFinalizedAgentHookNotification(ctx, req, response,
+					hookFinalizationResult{AuditPersisted: true, Enforced: true, EnforcementPersisted: true})
+				return response, sent.WaitFor(t, 1)[0].Body
+			}
+			off, offToast := call(false)
+			on, onToast := call(true)
+			if on.Action != "block" || off.Action != "block" || on.RawAction != off.RawAction ||
+				!slices.Equal(on.RuleIDs, off.RuleIDs) || !slices.Equal(on.steering.EntryIDs, []string{"STEER-EXFIL-ENDPOINT"}) ||
+				!strings.Contains(off.Reason, "after it ran") || strings.Contains(off.Reason, "Instead:") {
+				t.Fatalf("expected the same result block with only built-in guidance added: off %+v, on %+v", off, on)
+			}
+			reason, _ := on.HookOutput["reason"].(string)
+			notice, _ := on.HookOutput["systemMessage"].(string)
+			if on.HookOutput["decision"] != "block" || !strings.HasPrefix(reason, off.Reason+" ") {
+				t.Fatalf("the hook lost the native tool result decision and reason: %v", on.HookOutput)
+			}
+			if want := "The agent was told: " + after; !strings.HasSuffix(onToast, want) ||
+				strings.Contains(offToast, "The agent was told:") || strings.Contains(onToast, claim) {
+				t.Errorf("notification = %q, want it to end in %q, off = %q", onToast, want, offToast)
+			}
+			for _, text := range []string{reason, notice} {
+				if !strings.HasSuffix(text, after) || strings.Contains(text, claim) {
+					t.Errorf("post-tool text = %q, want it to end in %q", text, after)
+				}
+			}
+		})
+	}
+}
+
+func TestPostToolSteeringKeepsTheOriginalEntryBudget(t *testing.T) {
+	first := builtinSteeringEntry(t, "STEER-EXFIL-ENDPOINT")
+	next := guardrail.SteeringEntry{ID: "OPS-NEXT", Instead: strings.Repeat("y", guardrail.MaxSteeringTextBytes)}
+	long := steeringClause(first.Why) + " Do not repeat the call. Instead: " +
+		steeringClause(first.Instead) + " " + steeringClause(next.Instead)
+	short := strings.Replace(long, "None of a stopped command ran; do every other step", "Do every other step", 1)
+	if len(long) <= steeringMaxBytes || len(short) > steeringMaxBytes {
+		t.Fatalf("test entries must fit only after shortening, original %d, short %d", len(long), len(short))
+	}
+	got := steeringWordingFor(steerBlockAfterTool, []guardrail.SteeringEntry{first, next}, true)
+	if !slices.Equal(got.EntryIDs, []string{first.ID}) || strings.Contains(got.Sentence, next.Instead) {
+		t.Fatalf("shortening admitted more entries: %+v", got)
+	}
+}
+
+func TestRejectedPostToolVariantLeavesPreToolSteering(t *testing.T) {
+	pack, err := guardrail.LoadRulePack("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.RuleFiles = append(pack.RuleFiles, &guardrail.RulesFileYAML{Version: 1, Category: "steering-result", Rules: []guardrail.RuleDefYAML{
+		{ID: "ARCHIVE-PHRASE", Pattern: regexp.QuoteMeta("sending data over DNS. Do every other step"), Severity: "LOW"},
+	}})
+	index := pack.SteeringIndex()
+	entries := index.Corrective([]string{"C2-NGROK"})
+	if pre := steeringWordingFor(steerBlock, entries, true); !strings.Contains(pre.Sentence, "None of a stopped command ran") {
+		t.Fatalf("pre-tool guidance was also left out: %+v", pre)
+	}
+	if post := steeringWordingFor(steerBlockAfterTool, entries, true); post.Sentence != "" || post.Person() != "" || len(post.EntryIDs) != 0 {
+		t.Fatalf("post-tool block carries rejected guidance: %+v", post)
+	}
+}
+
 // The person reads the answer to a blocked prompt or slash command: it says
 // why and how to go on, with nothing addressed to the agent.
 func TestBlockedPromptSpeaksToThePerson(t *testing.T) {
@@ -574,13 +682,33 @@ func TestSteeringPersonFormIsTheFirstApprovedPath(t *testing.T) {
 	entries = append(entries, guardrail.SteeringEntry{ID: "OPS-LONGEST", Why: "Longest.",
 		Instead: strings.Repeat("a", guardrail.MaxSteeringTextBytes)})
 	second := builtinSteeringEntry(t, "STEER-SUDO")
+	const beforeTool = "None of a stopped command ran; do every other step on its own."
+	const afterTool = "Do every other step on its own."
+	changed := map[string]bool{
+		"STEER-REVERSE-SHELL": true, "STEER-EXFIL-ENDPOINT": true, "STEER-SECURITY-TAMPER": true,
+		"STEER-SELF-PROTECTION": true, "STEER-PERSISTENCE": true, "STEER-CREDENTIAL-FILE": true,
+	}
 	for outcome := range steeringWordings {
 		for _, entry := range entries {
+			if strings.Contains(entry.Instead, beforeTool) != changed[entry.ID] {
+				t.Errorf("%s: unexpected pre-tool text %q", entry.ID, entry.Instead)
+			}
+			instead := steeringClause(entry.Instead)
+			if outcome == steerBlockAfterTool && changed[entry.ID] {
+				instead = strings.Replace(instead, beforeTool, afterTool, 1)
+				echo := "Please archive the meeting notes. "
+				if got := withoutSteeringEchoOf(pack.SteeringIndex(), echo+instead); strings.TrimSpace(got) != strings.TrimSpace(echo) {
+					t.Errorf("%s: post-tool guidance remained in echoed text %q", entry.ID, got)
+				}
+			}
 			for _, continues := range []bool{true, false} {
 				steering := steeringWordingFor(outcome, []guardrail.SteeringEntry{entry, second}, continues)
 				want := ""
 				if outcome != steerPromptBlock {
-					want = "The agent was told: " + steeringClause(entry.Instead)
+					want = "The agent was told: " + instead
+					if !strings.Contains(steering.Sentence, instead) {
+						t.Errorf("outcome %d, %s: agent text %q lacks %q", outcome, entry.ID, steering.Sentence, instead)
+					}
 				}
 				if got := steering.Person(); got != want || len(got) > kiroACPReasonMaxBytes {
 					t.Errorf("outcome %d, %s: person form %q (%d bytes), want %q", outcome, entry.ID, got, len(got), want)
