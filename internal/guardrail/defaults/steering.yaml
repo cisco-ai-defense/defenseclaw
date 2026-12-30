@@ -75,7 +75,7 @@ steering:
   - id: STEER-RECURSIVE-DELETE
     finding_pattern: 'CMD-RM-RF|CMD-WIN-(?:REMOVE-ITEM-RF|RMDIR-SQ|RM-FORCE)'
     why: A forced or recursive delete of a root, home or system path cannot be undone.
-    instead: Delete only the named files or build folders inside the project; leave root, home and system folders in place and tell the user.
+    instead: Delete only the named files or build folders in the project; leave root, home and system folders in place and tell the user.
   - id: STEER-DISK-WRITE
     finding_pattern: 'CMD-(?:MKFS|DEVICE-WIPE|DD-IF)|impact\.protected_(?:filesystem_format|device_wipe)'
     why: Formatting or writing raw bytes to a disk device destroys its data at once.
