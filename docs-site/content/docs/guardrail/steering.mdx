@@ -205,7 +205,7 @@ guardrail:
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
 
-Built-in steering gives account advice when a blocked `/etc/passwd` write contains an account record. Your own entries can match `PATH-ETC-PASSWD` for both account writes and other changes to that file.
+Built-in steering for `/etc/passwd` gives account advice when DefenseClaw can identify an account record in the blocked write. Your own entries can match `PATH-ETC-PASSWD` for both account writes and other changes to that file.
 
 A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
 
