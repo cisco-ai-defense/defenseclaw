@@ -251,7 +251,7 @@ final class AppState {
         }
     }
 
-    private var skydiveCaptureAuthorization: UUID? {
+    private var skydiveCaptureAuthorization: SkydiveProcessMonitor.CaptureAuthorization? {
         guard visualMonitoringEnabled, installationContext.permitsMutation else { return nil }
         return skydiveProcess.captureAuthorization()
     }
@@ -299,7 +299,9 @@ final class AppState {
         }
         await visualMonitor.start(
             rules: visualMonitoringRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
-            automaticWhile: { [weak self] in self?.skydiveCaptureAuthorization == authorization },
+            automaticSkydive: { [weak self] in
+                self?.skydiveCaptureAuthorization == authorization ? authorization.process : nil
+            },
             onAutomaticResume: { [weak self] in self?.reconcileSkydiveMonitoring() }
         ) { [weak self] message in
             self?.notify(title: "DefenseClaw Screen Monitoring", body: message, id: UUID().uuidString)

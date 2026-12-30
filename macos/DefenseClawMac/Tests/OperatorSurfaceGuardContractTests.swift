@@ -203,7 +203,7 @@ enum OperatorSurfaceGuardContractTests {
         }
         expect(waitForStop.upperBound <= hold.lowerBound && hold.upperBound <= endUnauthorized.lowerBound &&
                endUnauthorized.upperBound <= authorization.lowerBound &&
-               reconcile.contains("self?.skydiveCaptureAuthorization == authorization"),
+               reconcile.contains("self?.skydiveCaptureAuthorization == authorization ? authorization.process : nil"),
                "Skydive reconciliation must preserve the hold and bind capture to one verified process")
 
         let menu = try body(of: "func stopVisualMonitoring() async {", in: state)
@@ -224,13 +224,19 @@ enum OperatorSurfaceGuardContractTests {
         expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image)") &&
                monitor.contains("showDesktopHold(for: newMatches, image: image)") && monitor.contains("matchedImage: image"),
                "The hold must preview the same image that was classified")
+        let hold = try body(of: "private func showDesktopHold(for matches: Set<String>, image: CGImage) async -> Bool {", in: monitor)
+        expect(hold.contains("skydiveProcess: automaticSkydive?()"),
+               "Only a hold with an authorized Skydive process may offer Skydive task controls")
         let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)
-        guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop() }"),
+        guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop(for: skydiveProcess) }"),
               let authenticated = prepare.range(of: "self.authenticate(reason:") else {
             expect(false, "Skydive Stop must verify the process and require owner authentication")
             return
         }
-        expect(snapshot.upperBound < authenticated.lowerBound &&
+        let control = try source(root, "DefenseClawMac/DataLayer/SkydiveTaskControl.swift")
+        let inspection = try body(of: "nonisolated static func prepareStop(for expected: ProcessIdentity) -> StopPreparation {", in: control)
+        expect(prepare.contains("guard let skydiveProcess, !skydiveStopButton.isHidden else { return }") &&
+               inspection.contains("inspect(expected: expected)") && snapshot.upperBound < authenticated.lowerBound &&
                prepare.contains("case .ready(let process):") && prepare.contains("$0.sendSkydiveStop(for: process)") &&
                !prepare.contains("onDecision"),
                "Skydive Stop must capture the verified process before owner authentication and preserve the hold if unavailable")

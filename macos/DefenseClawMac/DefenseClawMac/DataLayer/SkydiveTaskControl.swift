@@ -54,8 +54,8 @@ enum SkydiveTaskControl {
         inspect().status
     }
 
-    nonisolated static func prepareStop() -> StopPreparation {
-        let observation = inspect()
+    nonisolated static func prepareStop(for expected: ProcessIdentity) -> StopPreparation {
+        let observation = inspect(expected: expected)
         if let stop = observation.stop { return .ready(stop.process) }
         return observation.status == .stopDisabled || observation.status == .skydiveClosed ? .noStopAvailable : .unavailable
     }

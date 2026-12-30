@@ -22,24 +22,33 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     enum Decision { case resume, stop, unavailable }
 
     private let window: NSWindow
+    private let preferredContentSize: NSSize
     private let status = NSTextField(wrappingLabelWithString: "Authenticate with macOS to continue.")
     private let resumeButton = NSButton()
     private let stopButton = NSButton()
     private let skydiveStopButton = NSButton()
+    private let actions = NSStackView()
+    private let actionSpacer = NSView()
+    private let skydiveProcess: SkydiveTaskControl.ProcessIdentity?
     private let onDecision: (Decision) -> Void
     private lazy var cover = DesktopReviewCover(keepsFocus: true) { [weak self] in self?.onDecision(.unavailable) }
+    private weak var matchedPreview: NSImageView?
     private var authentication: (id: UUID, context: LAContext)?
     private var skydiveStopTask: Task<Void, Never>?
 
-    init(conditions: [String], showSkydiveStop: Bool, matchedImage: CGImage? = nil, onDecision: @escaping (Decision) -> Void) {
+    init(conditions: [String], skydiveProcess: SkydiveTaskControl.ProcessIdentity?,
+         matchedImage: CGImage, onDecision: @escaping (Decision) -> Void) {
+        let showSkydiveStop = skydiveProcess != nil
+        let size = NSSize(width: 615, height: 516)
+        preferredContentSize = size
+        self.skydiveProcess = skydiveProcess
         self.onDecision = onDecision
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 615, height: matchedImage == nil ? 350 : 516),
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
         window.title = "DefenseClaw Desktop Hold"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
 
         let heading = NSTextField(labelWithString: "Foreground input held")
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
@@ -73,52 +82,108 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         if showSkydiveStop {
             stopButton.bezelStyle = .inline
             stopButton.controlSize = .small
-            window.initialFirstResponder = skydiveStopButton
         }
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let actions = NSStackView(views: showSkydiveStop
-            ? [stopButton, spacer, skydiveStopButton, resumeButton] : [spacer, stopButton, resumeButton])
+        actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let buttons = showSkydiveStop
+            ? [stopButton, actionSpacer, skydiveStopButton, resumeButton] : [actionSpacer, stopButton, resumeButton]
+        buttons.forEach(actions.addArrangedSubview)
         actions.alignment = .centerY
         actions.spacing = 10
-        var details: [NSView] = [heading, rule]
-        if let matchedImage {
-            let preview = NSImageView(image: NSImage(cgImage: matchedImage, size: .zero))
-            preview.imageScaling = .scaleProportionallyUpOrDown
-            preview.imageAlignment = .alignLeft
-            preview.setAccessibilityLabel("Screen when the rule matched")
-            preview.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                preview.widthAnchor.constraint(equalToConstant: 300),
-                preview.heightAnchor.constraint(equalToConstant: 142),
-            ])
-            details.append(NSTextField(labelWithString: "Matched screen"))
-            details.append(preview)
-        }
-        let stack = NSStackView(views: details + [scope, status, actions])
+        let preview = NSImageView(image: NSImage(cgImage: matchedImage, size: .zero))
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.imageAlignment = .alignLeft
+        preview.setAccessibilityLabel("Screen when the rule matched")
+        matchedPreview = preview
+        let stack = NSStackView(views: [heading, rule, NSTextField(labelWithString: "Matched screen"), preview, scope])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         if let content = window.contentView {
+            let footer = NSStackView(views: [status, actions])
+            footer.orientation = .vertical
+            footer.alignment = .leading
+            footer.spacing = 12
+            let scroll = NSScrollView()
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.scrollerStyle = .overlay
+            let document = ReviewDetailsView()
+            scroll.documentView = document
+            let clip = scroll.contentView
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            document.translatesAutoresizingMaskIntoConstraints = false
             stack.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(stack)
+            footer.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(scroll)
+            content.addSubview(footer)
+            document.addSubview(stack)
+            let previewWidth = preview.widthAnchor.constraint(equalToConstant: 300)
+            previewWidth.priority = .defaultHigh
             NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
-                stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-                stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-                stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -24),
-            ] + [rule, scope, status, actions].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor) })
+                scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
+                scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+                scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+                scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12),
+                footer.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+                footer.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+                footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24),
+                status.widthAnchor.constraint(equalTo: footer.widthAnchor),
+                actions.widthAnchor.constraint(equalTo: footer.widthAnchor),
+                document.topAnchor.constraint(equalTo: clip.topAnchor),
+                document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                document.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: document.topAnchor),
+                stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+                stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+                rule.widthAnchor.constraint(equalTo: stack.widthAnchor),
+                scope.widthAnchor.constraint(equalTo: stack.widthAnchor),
+                previewWidth,
+                preview.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+                preview.heightAnchor.constraint(equalToConstant: 142),
+            ])
+            if showSkydiveStop { window.initialFirstResponder = skydiveStopButton }
         }
+    }
+
+    private final class ReviewDetailsView: NSView {
+        override var isFlipped: Bool { true }
     }
 
     func show() -> Bool {
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        fitWindowToVisibleScreen()
         focus()
         guard cover.show(under: window) else {
             dismiss()
             return false
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(screenParametersChanged(_:)),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         return true
+    }
+
+    @objc private nonisolated func screenParametersChanged(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            guard let self, window.isVisible else { return }
+            fitWindowToVisibleScreen()
+        }
+    }
+
+    private func fitWindowToVisibleScreen() {
+        guard let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let available = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+        guard available.width > 0, available.height > 0 else { return }
+        let preferredFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: preferredContentSize))
+        let width = min(preferredFrame.width, available.width)
+        let height = min(preferredFrame.height, available.height)
+        let compact = width < 470
+        actionSpacer.isHidden = compact
+        actions.orientation = compact ? .vertical : .horizontal
+        actions.alignment = compact ? .trailing : .centerY
+        window.setFrame(NSRect(x: available.midX - width / 2, y: available.midY - height / 2,
+                               width: width, height: height), display: false)
     }
 
     func focus() {
@@ -128,10 +193,12 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     }
 
     func dismiss() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         authentication?.context.invalidate()
         authentication = nil
         skydiveStopTask?.cancel()
         skydiveStopTask = nil
+        matchedPreview?.image = nil
         cover.dismiss()
         window.orderOut(nil)
     }
@@ -141,7 +208,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     private var canStartDecision: Bool { authentication == nil && skydiveStopTask == nil && window.isVisible }
 
     @objc private func requestResume() {
-        authenticate(reason: "resume desktop clicks") { $0.onDecision(.resume) }
+        authenticate(reason: resumeButton.title.lowercased()) { $0.onDecision(.resume) }
     }
 
     @objc private func requestStop() {
@@ -150,9 +217,10 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
 
     @objc private func requestSkydiveStop() {
         guard canStartDecision else { return }
+        guard let skydiveProcess, !skydiveStopButton.isHidden else { return }
         setActionsEnabled(false)
         status.stringValue = "Checking whether Skydive can cancel the task…"
-        let worker = Task.detached { SkydiveTaskControl.prepareStop() }
+        let worker = Task.detached { SkydiveTaskControl.prepareStop(for: skydiveProcess) }
         skydiveStopTask = Task { [weak self] in
             let preparation = await withTaskCancellationHandler {
                 await worker.value
@@ -229,6 +297,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         switch result {
         case .requested:
             status.stringValue = "Cancellation requested in Skydive. Foreground input remains held."
+            skydiveStopButton.isHidden = true
             resumeButton.title = "Return to desktop"
             resumeButton.setAccessibilityLabel("Authenticate to return to desktop")
             resumeButton.toolTip = "Release the hold and return control to the desktop."

@@ -28,8 +28,8 @@ final class VisualMonitor {
     private(set) var holdsDesktopOnMatch = false
 
     var holdingDesktop: Bool { desktopReviewIntent != nil }
-    var isAutomatic: Bool { automaticWhile != nil }
-    private var allowsCapture: Bool { automaticWhile?() ?? true }
+    var isAutomatic: Bool { automaticSkydive != nil }
+    private var allowsCapture: Bool { !isAutomatic || automaticSkydive?() != nil }
 
     private let capture = VisualDisplayCapture()
     private var generation = UUID()
@@ -47,7 +47,7 @@ final class VisualMonitor {
     private var key = ""
     private var previousMatches: Set<String> = []
     private var alert: ((String) -> Void)?
-    private var automaticWhile: (() -> Bool)?
+    private var automaticSkydive: (() -> SkydiveTaskControl.ProcessIdentity?)?
     private var onAutomaticResume: (() -> Void)?
     private var desktopReview: VisualMatchReview?
     private var desktopReviewIntent: AuthenticatedActionReviewLock?
@@ -67,12 +67,13 @@ final class VisualMonitor {
     func start(
         rules: [VisualJevRule], key: String,
         holdDesktopOnMatch: Bool,
-        automaticWhile: (() -> Bool)? = nil,
+        automaticSkydive: (() -> SkydiveTaskControl.ProcessIdentity?)? = nil,
         onAutomaticResume: (() -> Void)? = nil,
         alert: @escaping (String) -> Void
     ) async {
-        guard !active, !busy, automaticWhile?() != false else { return }
-        self.automaticWhile = automaticWhile
+        guard !active, !busy else { return }
+        if let automaticSkydive, automaticSkydive() == nil { return }
+        self.automaticSkydive = automaticSkydive
         self.onAutomaticResume = onAutomaticResume
         busy = true
         active = true
@@ -227,7 +228,7 @@ final class VisualMonitor {
         key = ""
         rules = []
         alert = nil
-        automaticWhile = nil
+        automaticSkydive = nil
         onAutomaticResume = nil
         previousMatches = []
         let center = NSWorkspace.shared.notificationCenter
@@ -391,10 +392,7 @@ final class VisualMonitor {
         }.value
         guard generation == session, captureRevision == holdRevision, let barrier else { return false }
         desktopCaptureBarrier = barrier
-        let showSkydiveStop = isAutomatic || !NSRunningApplication.runningApplications(
-            withBundleIdentifier: SkydiveTaskControl.bundleIdentifier
-        ).isEmpty
-        let review = VisualMatchReview(conditions: conditions, showSkydiveStop: showSkydiveStop, matchedImage: image) { [weak self] decision in
+        let review = VisualMatchReview(conditions: conditions, skydiveProcess: automaticSkydive?(), matchedImage: image) { [weak self] decision in
             Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
         }
         guard review.show() else { return false }

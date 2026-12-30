@@ -19,6 +19,11 @@ import AppKit
 /// Observes the signed Skydive application. Presence does not indicate task activity.
 @MainActor
 final class SkydiveProcessMonitor {
+    struct CaptureAuthorization: Equatable {
+        let process: SkydiveTaskControl.ProcessIdentity
+        let verificationID: UUID
+    }
+
     private var observation: NSKeyValueObservation?
     private var observationID: UUID?
     private var onChange: (@MainActor (Bool) -> Void)?
@@ -53,9 +58,9 @@ final class SkydiveProcessMonitor {
     }
 
     /// Rejects a stale verification before a caller captures or uploads a frame.
-    func captureAuthorization() -> UUID? {
-        guard let verifiedProcess, runningProcess() == verifiedProcess else { return nil }
-        return verificationID
+    func captureAuthorization() -> CaptureAuthorization? {
+        guard let verifiedProcess, let verificationID, runningProcess() == verifiedProcess else { return nil }
+        return CaptureAuthorization(process: verifiedProcess, verificationID: verificationID)
     }
 
     private func runningProcess() -> SkydiveTaskControl.ProcessIdentity? {
