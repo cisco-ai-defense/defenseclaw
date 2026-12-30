@@ -72,6 +72,7 @@ func v2DispatchTrustedActionCore(ctx context.Context, request trustedActionReque
 		}
 	}
 	v2Req := v2RequestFromTrustedAction(request)
+	v2Req.captureExactWriteText = v2Req.Profile == "strict" && passwdAccountSteeringOn(ctx, request.Connector)
 	if v2Req.Login == "" {
 		v2Req.Login = v2ActiveLogin(ctx, request.Input)
 	}

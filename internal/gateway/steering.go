@@ -212,6 +212,17 @@ func steeringOn(cfg *config.Config, connector string) bool {
 	return steeredHookConnectors[connector] && steeringDeployment(cfg) && cfg.SteeringEnabledForConnector(connector)
 }
 
+func passwdAccountSteeringOn(ctx context.Context, connector string) bool {
+	g := pinnedGeneration(ctx)
+	if g == nil || g.Config == nil || g.Config.SecureClientIntegration() {
+		return false
+	}
+	if profile := resolvedGuardrailProfileFrom(ctx); profile != nil && profile.derived != nil {
+		return steeringOn(profile.derived, connector)
+	}
+	return steeringOn(g.Config, connector)
+}
+
 // steeringFor is the steering of a block on connector's call: the source
 // that decided it, else the entries of the rules that decided it. A sandbox
 // call carries steering only as a sandbox verdict.
@@ -232,7 +243,7 @@ func ruleSteeringFor(ctx context.Context, index *guardrail.SteeringIndex, outcom
 	if isSandboxHookRequest(ctx) != (outcome == steerSandboxBlock) {
 		return steeringResult{}
 	}
-	result := steeringWordingFor(outcome, index.Corrective(steeringRuleIDs(index, findings)), true)
+	result := steeringWordingFor(outcome, index.CorrectiveAt(steeringRulePlaces(index, findings)), true)
 	if result.Sentence != "" {
 		result.findings = findings
 	}
@@ -542,23 +553,33 @@ func steeringIndexOf(pack *guardrail.RulePack) *guardrail.SteeringIndex {
 	return index
 }
 
-// steeringRuleIDs are the rules of findings that may enforce, most severe
+// steeringRulePlaces are the entries for findings that may enforce, most severe
 // first. Rules of one severity follow the order of the entries that steer
 // them, whatever order they were found in: defaults/steering.yaml lists the
 // strictest advice first, and an operator's own entries go ahead of a pack's.
 // A scan lane's finding (the judge, judge triage, Cisco AI Defense, the
 // task-scope floor) names its rule before a ":".
-func steeringRuleIDs(index *guardrail.SteeringIndex, findings []RuleFinding) []string {
+func steeringRulePlaces(index *guardrail.SteeringIndex, findings []RuleFinding) []int {
 	severity, place := map[string]int{}, map[string]int{}
+	passwdAccountWrite := false
 	for _, finding := range findings {
 		if id := steeringRuleID(finding.RuleID); id != "" && finding.contributesToEnforcement() {
 			severity[id] = max(severity[id], guardrailSeverityRank(finding.Severity))
 			place[id] = index.Place(id)
+			passwdAccountWrite = passwdAccountWrite || finding.passwdAccountWrite
 		}
 	}
-	return slices.SortedFunc(maps.Keys(severity), func(x, y string) int {
+	if passwdAccountWrite {
+		place["PATH-ETC-PASSWD"] = index.PasswdAccountWritePlace()
+	}
+	ordered := slices.SortedFunc(maps.Keys(severity), func(x, y string) int {
 		return cmp.Or(severity[y]-severity[x], place[x]-place[y], strings.Compare(x, y))
 	})
+	places := make([]int, 0, len(ordered))
+	for _, id := range ordered {
+		places = append(places, place[id])
+	}
+	return places
 }
 
 // steeringRuleID is the rule ID of a finding, without the detail a scan lane

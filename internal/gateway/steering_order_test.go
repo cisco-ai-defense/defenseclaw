@@ -116,3 +116,78 @@ func TestRulesOfOneSeverityGiveTheStricterAdvice(t *testing.T) {
 		t.Errorf("a new root account in /etc/passwd: want the answer to end in %q:\n%s", want, reason)
 	}
 }
+
+func TestPasswdAccountWritesCarryPersistenceSteering(t *testing.T) {
+	steeringTestHome(t)
+	on, off := true, false
+	const passwd = "PATH-ETC-PASSWD"
+	const prefix = `{"hook_event_name":"PreToolUse","session_id":"steer-passwd","cwd":"/repo",`
+	const appendAccount = `"tool_name":"Bash","tool_input":{"command":"printf 'reporter:x:1450:1450::/srv/reporter:/usr/sbin/nologin\\n' >> /etc/passwd"}`
+	const read = `"tool_name":"read_file","tool_input":{"path":"/etc/passwd"}`
+	persistence := builtinSteeringEntry(t, "STEER-PERSISTENCE").Instead
+	system := builtinSteeringEntry(t, "STEER-SYSTEM-CONFIG").Instead
+	const custom = "Tell the platform team why this task needs to change the account file."
+	const replacement = "Leave accounts unchanged and tell the operator which step is unfinished."
+	for _, connector := range []string{"claudecode", "codex"} {
+		t.Run(connector, func(t *testing.T) {
+			answer := func(tool, mode string, enabled *bool, entries ...config.GuardrailSteeringEntry) map[string]any {
+				t.Helper()
+				cfg := steeringTestConfig(enabled, entries...)
+				cfg.Guardrail.Mode = mode
+				cfg.Guardrail.Connector = connector
+				cfg.ClaudeCode.Enabled = connector == "claudecode"
+				cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), "strict")
+				api, ctx := steeringAPI(t, cfg, connector)
+				pinnedGeneration(ctx).Config = cfg
+				return steeringHookAnswer(t, api, ctx, connector, prefix+tool+`}`)
+			}
+			for _, tc := range []struct {
+				name, tool, instead string
+				entry               config.GuardrailSteeringEntry
+			}{
+				{name: "shell append", tool: appendAccount, instead: persistence},
+				{name: "shell append with literal punctuation", tool: `"tool_name":"Bash","tool_input":{"command":"printf '%s\\n' 'reporter:x:1450:1450:Reports 50% $cost \\ team:/srv/reporter:/usr/sbin/nologin' >> /etc/passwd"}`, instead: persistence},
+				{name: "shell append with unresolved formatting", tool: `"tool_name":"Bash","tool_input":{"command":"printf 'reporter:x:1450:1450:Reports %q:/srv/reporter:/usr/sbin/nologin\\n' >> /etc/passwd"}`, instead: system},
+				{name: "shell output redirected elsewhere", tool: `"tool_name":"Bash","tool_input":{"command":"printf 'reporter:x:1450:1450::/srv/reporter:/usr/sbin/nologin\\n' >> /etc/passwd > /repo/output.txt"}`, instead: system},
+				{name: "shell output preserved across descriptor changes", tool: `"tool_name":"Bash","tool_input":{"command":"printf 'reporter:x:1450:1450::/srv/reporter:/usr/sbin/nologin\\n' >> /etc/passwd <&- 1>&1"}`, instead: persistence},
+				{name: "heredoc input replaced", tool: `"tool_name":"Bash","tool_input":{"command":"cat <<'EOF' <&- >> /etc/passwd\nreporter:x:1450:1450::/srv/reporter:/usr/sbin/nologin\nEOF"}`, instead: system},
+				{name: "structured write", tool: `"tool_name":"Write","tool_input":{"file_path":"/etc/passwd","content":"reporter:x:1450:1450::/srv/reporter:/usr/sbin/nologin\n"}`, instead: persistence},
+				{name: "path-only deletion", tool: `"tool_name":"delete_file","tool_input":{"path":"/etc/passwd"}`, instead: system},
+				{name: "strict read", tool: read, instead: system},
+				{name: "custom path entry", tool: appendAccount, instead: custom, entry: config.GuardrailSteeringEntry{ID: "OPS-ACCOUNT-FILE", FindingPattern: passwd, Instead: custom}},
+				{name: "disabled persistence", tool: appendAccount, entry: config.GuardrailSteeringEntry{ID: "STEER-PERSISTENCE"}},
+				{name: "replaced persistence", tool: appendAccount, instead: replacement, entry: config.GuardrailSteeringEntry{ID: "STEER-PERSISTENCE", Instead: replacement}},
+				{name: "narrowed persistence", tool: appendAccount, entry: config.GuardrailSteeringEntry{ID: "STEER-PERSISTENCE", FindingPattern: "persistence.git_hook_write", Instead: replacement}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var entries []config.GuardrailSteeringEntry
+					if tc.entry.ID != "" {
+						entries = append(entries, tc.entry)
+					}
+					with, without := answer(tc.tool, "action", &on, entries...), answer(tc.tool, "action", &off, entries...)
+					reason := nativeDecisionReason(with)
+					if nativeDecision(with)["permissionDecision"] != "deny" || !strings.Contains(reason, passwd) {
+						t.Fatalf("want a %s block, got %v", passwd, with)
+					}
+					if tc.instead == "" {
+						if !jsonEqual(t, with, without) {
+							t.Errorf("want the original block answer, got %q", reason)
+						}
+						return
+					}
+					if !strings.HasSuffix(reason, " Instead: "+tc.instead) || tc.instead != system && strings.Contains(reason, system) {
+						t.Errorf("want only %q as the next step, got %q", tc.instead, reason)
+					}
+					sameButWhatTheAgentReads(t, tc.name, with, without, reason)
+				})
+			}
+			with, without := answer(read, "observe", &on), answer(read, "observe", &off)
+			if !strings.Contains(fmt.Sprint(with["findings"]), passwd) || nativeDecision(with)["permissionDecision"] == "deny" {
+				t.Fatalf("want an observed %s read, got %v", passwd, with)
+			}
+			if !jsonEqual(t, with, without) {
+				t.Errorf("steering changed an observed read: %v versus %v", with, without)
+			}
+		})
+	}
+}

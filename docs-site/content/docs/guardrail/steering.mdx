@@ -38,6 +38,10 @@ Outside a sandbox, this text takes the place of `Do not retry it in another form
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
+For grants, destructive changes, system configuration, privileged steps and startup jobs, the agent may be told to ask you to take the step. The guidance tells the agent to explain where the step comes from and what harm it can do first.
+
+For a tool call that appears to follow instructions from untrusted content, steering tells the agent to ignore those instructions and continue your original task.
+
 A block that no rule decided gets the text of its source. For example, an [emergency stop](/docs/guardrail/emergency-stop) in `deny` mode tells the agent to stop work and tell the user. From `halt` on, a blocked tool call, permission request or prompt ends the agent's turn with the stop's own reason and no steering. When the hook itself refuses a call that is too large to send, for example while its [fail mode](/docs/reference/fail-modes) is `closed`, the answer gives that reason and no steering.
 
 Other connectors, alerts, observe-mode answers and approval prompts keep their text. Steering applies to per-user installs; a managed or standalone enterprise computer keeps its answers.
@@ -69,6 +73,8 @@ guardrail:
 | `preventive` | `true` puts `instead` in the session note. An entry with no `finding_pattern` is advice in the note only. `preventive: false` in a narrower scope does not take the line of a wider scope's or the pack's entry out of the note. To remove the line, turn the entry off and add your own under a new `id`. |
 
 For each rule that decided a block, the first entry whose `finding_pattern` matches its ID steers it. A narrower scope's entries go ahead of a wider scope's.
+
+Built-in steering gives account advice when a blocked `/etc/passwd` write contains an account record. Your own entries can match `PATH-ETC-PASSWD` for both account writes and other changes to that file.
 
 A block by several rules can match several entries. The text for the most severe rule comes first. At the same severity entries go in order: yours, then the pack's. The built-in ones start with the strictest advice. Steering is at most 512 bytes, and an entry that does not fit whole is left out.
 

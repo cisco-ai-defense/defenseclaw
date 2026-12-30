@@ -35,9 +35,8 @@ import (
 )
 
 // Corrective steering is advice a block answer carries: why the agent was
-// stopped and the approved way to finish its task. An entry never looks at
-// the blocked action, only at the ID of the rule that fired, and never
-// changes a verdict.
+// stopped and the approved way to finish its task. An entry never changes
+// a verdict.
 
 // SteeringEntry is one entry of defaults/steering.yaml or of a
 // guardrail.rules.steering layer.
@@ -61,7 +60,8 @@ type SteeringEntry struct {
 	turnsOffNothing bool
 	// position is the entry's place in the list it was written in, a pack
 	// file's or one layer's.
-	position int
+	position                  int
+	defaultPasswdAccountMatch bool
 }
 
 // SteeringSource is where a block that carries no rule ID comes from.
@@ -253,16 +253,40 @@ func (x *SteeringIndex) Place(ruleID string) int {
 	return len(x.entries)
 }
 
+// PasswdAccountWritePlace selects the built-in advice for an account record
+// write. A custom entry for PATH-ETC-PASSWD keeps its existing match.
+func (x *SteeringIndex) PasswdAccountWritePlace() int {
+	place := x.Place("PATH-ETC-PASSWD")
+	if place == len(x.entries) || !x.entries[place].entry.defaultPasswdAccountMatch {
+		return place
+	}
+	for i, matcher := range x.entries {
+		if matcher.entry.ID == "STEER-PERSISTENCE" && matcher.entry.defaultPasswdAccountMatch {
+			return i
+		}
+	}
+	return len(x.entries)
+}
+
 // Corrective returns the entries a block by ruleIDs carries: for each rule ID
 // in order, the entry that steers it (Place), each entry once.
 func (x *SteeringIndex) Corrective(ruleIDs []string) []SteeringEntry {
 	if x == nil {
 		return nil
 	}
+	places := make([]int, 0, len(ruleIDs))
+	for _, ruleID := range ruleIDs {
+		places = append(places, x.Place(ruleID))
+	}
+	return x.CorrectiveAt(places)
+}
+
+// CorrectiveAt returns the entries at places, in order and at most once each.
+func (x *SteeringIndex) CorrectiveAt(places []int) []SteeringEntry {
 	var out []SteeringEntry
 	used := make(map[int]bool)
-	for _, ruleID := range ruleIDs {
-		if place := x.Place(ruleID); place < len(x.entries) && !used[place] {
+	for _, place := range places {
+		if place >= 0 && place < len(x.entries) && !used[place] {
 			used[place] = true
 			out = append(out, x.entries[place].entry)
 		}
@@ -684,6 +708,9 @@ func composeSteering(base *SteeringConfig, layers []Customization) *SteeringConf
 				front = slices.DeleteFunc(front, sameID)
 				optOuts = append(optOuts, entry)
 				continue
+			}
+			if entry.ID == "STEER-PERSISTENCE" && entry.FindingPattern == "" {
+				entry.defaultPasswdAccountMatch = known[entry.ID].defaultPasswdAccountMatch
 			}
 			entry.FindingPattern = cmp.Or(entry.FindingPattern, known[entry.ID].FindingPattern)
 			entry.Preventive = entry.Preventive || known[entry.ID].Preventive
