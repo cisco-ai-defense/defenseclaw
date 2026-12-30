@@ -461,7 +461,7 @@ func compileSteeringIndex(rp *RulePack) *SteeringIndex {
 		seen[entry.ID] = true
 		if entry.insteadAfterTool != nil {
 			text := strings.TrimSpace(*entry.insteadAfterTool)
-			if reason := checkSteeringTexts(rules, steeringField{"instead after the tool ran", text}); reason != "" {
+			if reason := checkSteeringTexts(lint, steeringField{"instead after the tool ran", text}); reason != "" {
 				index.Invalid = append(index.Invalid, SteeringIssue{Index: entry.position, ID: entry.ID, Reason: reason})
 				text = ""
 			}
