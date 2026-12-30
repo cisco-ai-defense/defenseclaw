@@ -416,8 +416,6 @@ final class VisualMonitor {
             rearm?()
         case .stop:
             await stop(message: "Off")
-        case .endSkydive:
-            await stop(message: "Skydive is idle. Monitoring stopped for this session.")
         case .unavailable:
             await stop(message: "Desktop hold became unavailable. Monitoring stopped.")
         }

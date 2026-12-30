@@ -19,20 +19,18 @@ import LocalAuthentication
 
 @MainActor
 final class VisualMatchReview: NSObject, NSWindowDelegate {
-    enum Decision { case resume, stop, endSkydive, unavailable }
-
-    private enum SkydiveEnd { case confirmed, noActiveTask, unavailable, unconfirmed }
+    enum Decision { case resume, stop, unavailable }
 
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 615, height: 350),
                                   styleMask: [.titled], backing: .buffered, defer: false)
     private let status = NSTextField(wrappingLabelWithString: "Authenticate with macOS to continue.")
     private let resumeButton = NSButton()
     private let stopButton = NSButton()
-    private let endSkydiveButton = NSButton()
+    private let skydiveStopButton = NSButton()
     private let onDecision: (Decision) -> Void
     private lazy var cover = DesktopReviewCover(keepsFocus: true) { [weak self] in self?.onDecision(.unavailable) }
     private var authentication: (id: UUID, context: LAContext)?
-    private var endTask: Task<Void, Never>?
+    private var skydiveStopTask: Task<Void, Never>?
 
     init(conditions: [String], showSkydiveStop: Bool, onDecision: @escaping (Decision) -> Void) {
         self.onDecision = onDecision
@@ -59,18 +57,19 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         stopButton.setAccessibilityIdentifier("visual-match-review.stop")
         stopButton.setAccessibilityLabel("Authenticate to stop monitoring")
         stopButton.action = #selector(requestStop)
-        endSkydiveButton.title = "End Skydive task"
-        endSkydiveButton.setAccessibilityIdentifier("visual-match-review.end-skydive")
-        endSkydiveButton.toolTip = "End the current Skydive task and stop this monitoring session."
-        endSkydiveButton.action = #selector(requestEndSkydive)
-        for button in [endSkydiveButton, stopButton, resumeButton] {
+        skydiveStopButton.title = "Request Skydive Stop"
+        skydiveStopButton.setAccessibilityIdentifier("visual-match-review.end-skydive")
+        skydiveStopButton.setAccessibilityLabel("Authenticate to request Skydive Stop")
+        skydiveStopButton.toolTip = "Request Skydive’s native Stop. Foreground input remains held."
+        skydiveStopButton.action = #selector(requestSkydiveStop)
+        for button in [skydiveStopButton, stopButton, resumeButton] {
             button.target = self
             button.bezelStyle = .rounded
         }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let actions = NSStackView(views: showSkydiveStop
-            ? [spacer, endSkydiveButton, stopButton, resumeButton] : [spacer, stopButton, resumeButton])
+            ? [spacer, skydiveStopButton, stopButton, resumeButton] : [spacer, stopButton, resumeButton])
         actions.alignment = .centerY
         actions.spacing = 10
         let stack = NSStackView(views: [heading, rule, scope, status, actions])
@@ -108,15 +107,15 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     func dismiss() {
         authentication?.context.invalidate()
         authentication = nil
-        endTask?.cancel()
-        endTask = nil
+        skydiveStopTask?.cancel()
+        skydiveStopTask = nil
         cover.dismiss()
         window.orderOut(nil)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { false }
 
-    private var canStartDecision: Bool { authentication == nil && endTask == nil && window.isVisible }
+    private var canStartDecision: Bool { authentication == nil && skydiveStopTask == nil && window.isVisible }
 
     @objc private func requestResume() {
         authenticate(reason: "resume desktop clicks") { $0.onDecision(.resume) }
@@ -126,28 +125,28 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         authenticate(reason: "stop monitoring and resume desktop clicks") { $0.onDecision(.stop) }
     }
 
-    @objc private func requestEndSkydive() {
+    @objc private func requestSkydiveStop() {
         guard canStartDecision else { return }
         setActionsEnabled(false)
-        status.stringValue = "Checking for an active Skydive task…"
+        status.stringValue = "Checking Skydive’s Stop control…"
         let worker = Task.detached { SkydiveTaskControl.prepareStop() }
-        endTask = Task { [weak self] in
+        skydiveStopTask = Task { [weak self] in
             let preparation = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
                 worker.cancel()
             }
             guard let self, !Task.isCancelled else { return }
-            self.endTask = nil
+            self.skydiveStopTask = nil
             switch preparation {
             case .ready(let process):
-                self.authenticate(reason: "end the current Skydive task and stop monitoring") {
-                    $0.requestSkydiveStop(for: process)
+                self.authenticate(reason: "request Stop in Skydive") {
+                    $0.sendSkydiveStop(for: process)
                 }
-            case .noActiveTask:
-                self.showSkydiveStopFailure(.noActiveTask)
+            case .noStopAvailable:
+                self.showSkydiveStopResult(.noStopAvailable)
             case .unavailable:
-                self.showSkydiveStopFailure(.unavailable)
+                self.showSkydiveStopResult(.unavailable)
             }
         }
     }
@@ -183,58 +182,35 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     }
 
     private func setActionsEnabled(_ enabled: Bool) {
-        for button in [endSkydiveButton, stopButton, resumeButton] { button.isEnabled = enabled }
+        for button in [skydiveStopButton, stopButton, resumeButton] { button.isEnabled = enabled }
     }
 
-    private func requestSkydiveStop(for process: SkydiveTaskControl.ProcessIdentity) {
+    private func sendSkydiveStop(for process: SkydiveTaskControl.ProcessIdentity) {
         cover.setAuthenticating(false)
         status.stringValue = "Requesting Stop in Skydive…"
         focus()
-        let worker = Task.detached { await Self.endCurrentSkydiveTask(for: process) }
-        endTask = Task { [weak self] in
+        let worker = Task.detached { SkydiveTaskControl.requestStop(for: process) }
+        skydiveStopTask = Task { [weak self] in
             let result = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
                 worker.cancel()
             }
             guard let self, !Task.isCancelled else { return }
-            self.endTask = nil
-            if result == .confirmed {
-                self.onDecision(.endSkydive)
-            } else {
-                self.showSkydiveStopFailure(result)
-            }
+            self.skydiveStopTask = nil
+            self.showSkydiveStopResult(result)
         }
     }
 
-    private func showSkydiveStopFailure(_ result: SkydiveEnd) {
+    private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {
         switch result {
-        case .noActiveTask:
-            status.stringValue = "Skydive has no active task. No Stop was sent. Foreground input remains held."
+        case .requested:
+            status.stringValue = "Stop requested in Skydive. Foreground input remains held."
+        case .noStopAvailable:
+            status.stringValue = "Skydive’s Stop control is unavailable. No request was sent. Foreground input remains held."
         case .unavailable:
             status.stringValue = "Could not request Stop from the verified Skydive app. Foreground input remains held."
-        case .unconfirmed:
-            status.stringValue = "Stop requested. Could not confirm Skydive is idle. Foreground input remains held."
-        case .confirmed:
-            return
         }
         setActionsEnabled(true)
-    }
-
-    private nonisolated static func endCurrentSkydiveTask(for process: SkydiveTaskControl.ProcessIdentity) async -> SkydiveEnd {
-        guard !Task.isCancelled else { return .unconfirmed }
-        switch SkydiveTaskControl.requestStop(for: process) {
-        case .noActiveTask: return .noActiveTask
-        case .unavailable: return .unavailable
-        case .requested: break
-        }
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
-        repeat {
-            let current = SkydiveTaskControl.status(for: process)
-            if current == .idle || current == .skydiveClosed { return .confirmed }
-            do { try await clock.sleep(for: .milliseconds(200)) } catch { return .unconfirmed }
-        } while clock.now < deadline
-        return .unconfirmed
     }
 }

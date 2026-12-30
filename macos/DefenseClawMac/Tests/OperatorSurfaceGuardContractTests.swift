@@ -213,21 +213,28 @@ enum OperatorSurfaceGuardContractTests {
     }
 
     private static func checkAuthenticatedSkydiveStop(in root: URL) throws {
+        let settings = try source(root, "DefenseClawMac/Features/SkydiveTaskControlView.swift")
+        expect(settings.contains("LabeledContent(\"Native Stop\"") && settings.contains("status != .stopAvailable"),
+               "Skydive settings must present Stop control availability")
         let review = try source(root, "DefenseClawMac/Features/VisualMatchReview.swift")
-        let prepare = try body(of: "@objc private func requestEndSkydive() {", in: review)
+        let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)
         guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop() }"),
               let authenticated = prepare.range(of: "self.authenticate(reason:") else {
-            expect(false, "Skydive Stop must capture the active process and require owner authentication")
+            expect(false, "Skydive Stop must verify the process and require owner authentication")
             return
         }
         expect(snapshot.upperBound < authenticated.lowerBound &&
-               prepare.contains("case .ready(let process):") && prepare.contains("$0.requestSkydiveStop(for: process)"),
-               "Skydive Stop must capture the active process before owner authentication")
-        let stop = try body(of: "private nonisolated static func endCurrentSkydiveTask(for process: SkydiveTaskControl.ProcessIdentity) async -> SkydiveEnd {", in: review)
+               prepare.contains("case .ready(let process):") && prepare.contains("$0.sendSkydiveStop(for: process)") &&
+               !prepare.contains("onDecision"),
+               "Skydive Stop must capture the verified process before owner authentication and preserve the hold if unavailable")
+        let stop = try body(of: "private func sendSkydiveStop(for process: SkydiveTaskControl.ProcessIdentity) {", in: review)
         expect(stop.contains("SkydiveTaskControl.requestStop(for: process)") &&
-               stop.contains("case .noActiveTask: return .noActiveTask") &&
-               stop.contains("SkydiveTaskControl.status(for: process)"),
-               "Skydive Stop must use the authenticated process and preserve the hold if no task was stopped")
+               stop.contains("self.showSkydiveStopResult(result)") && !stop.contains("onDecision"),
+               "Skydive Stop must use the authenticated process and leave the hold up even when accepted")
+        let feedback = try body(of: "private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {", in: review)
+        expect(feedback.contains("Stop requested in Skydive. Foreground input remains held.") &&
+               feedback.contains("setActionsEnabled(true)") && !feedback.contains("onDecision"),
+               "The Stop result must leave the authenticated Resume and Stop monitoring actions available")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {

@@ -24,12 +24,12 @@ struct SkydiveTaskControlView: View {
 
     var body: some View {
         Section("Skydive") {
-            LabeledContent("Task status", value: statusText)
+            LabeledContent("Native Stop", value: statusText)
                 .accessibilityIdentifier("skydive-task-status")
                 .task { await pollStatus() }
 
-            Button("End Skydive task", action: endTask)
-                .disabled(status != .active || isStopping)
+            Button("Request Skydive Stop", action: requestStop)
+                .disabled(status != .stopAvailable || isStopping)
                 .accessibilityIdentifier("skydive-end-task")
 
             if status == .permissionRequired {
@@ -51,16 +51,16 @@ struct SkydiveTaskControlView: View {
         case .none: "Checking…"
         case .skydiveClosed: "Skydive is closed"
         case .permissionRequired: "Accessibility permission needed"
-        case .idle: "No active task"
-        case .active: "Task active"
-        case .unavailable: "Task status unavailable"
+        case .stopDisabled: "Disabled"
+        case .stopAvailable: "Available"
+        case .unavailable: "Availability unknown"
         }
     }
 
     private func resultText(_ result: SkydiveTaskControl.StopResult) -> String {
         switch result {
         case .requested: "Stop requested in Skydive."
-        case .noActiveTask: "No active Skydive task to end."
+        case .noStopAvailable: "Skydive’s Stop control is unavailable. No request was sent."
         case .unavailable: "Could not request Stop. Use Skydive’s own Stop control."
         }
     }
@@ -83,8 +83,8 @@ struct SkydiveTaskControlView: View {
         }
     }
 
-    private func endTask() {
-        guard status == .active, !isStopping else { return }
+    private func requestStop() {
+        guard status == .stopAvailable, !isStopping else { return }
         isStopping = true
         statusRevision = UUID()
         stopResult = nil
