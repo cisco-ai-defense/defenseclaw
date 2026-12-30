@@ -196,12 +196,15 @@ enum OperatorSurfaceGuardContractTests {
         let reconcile = try body(of: "private func updateSkydiveCapture() async {", in: state)
         guard let waitForStop = reconcile.range(of: "await visualMonitor.waitForStop()"),
               let hold = reconcile.range(of: "guard !visualMonitor.holdingDesktop else { return }"),
-              let presence = reconcile.range(of: "guard shouldMonitorSkydive else {") else {
+              let endUnauthorized = reconcile.range(of: "await visualMonitor.stopIfAutomaticAuthorizationEnded()"),
+              let authorization = reconcile.range(of: "guard let authorization = skydiveCaptureAuthorization") else {
             expect(false, "Skydive reconciliation must await teardown and preserve a desktop hold")
             return
         }
-        expect(waitForStop.upperBound <= hold.lowerBound && hold.upperBound <= presence.lowerBound,
-               "Skydive reconciliation must check live presence after teardown and never stop a held monitor")
+        expect(waitForStop.upperBound <= hold.lowerBound && hold.upperBound <= endUnauthorized.lowerBound &&
+               endUnauthorized.upperBound <= authorization.lowerBound &&
+               reconcile.contains("self?.skydiveCaptureAuthorization == authorization"),
+               "Skydive reconciliation must preserve the hold and bind capture to one verified process")
 
         let menu = try body(of: "func stopVisualMonitoring() async {", in: state)
         let holdRoute = try body(of: "if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {", in: menu)

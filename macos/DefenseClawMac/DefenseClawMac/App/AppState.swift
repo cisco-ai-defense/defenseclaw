@@ -171,7 +171,7 @@ final class AppState {
     var visualMonitoringStatus: (title: String, detail: String?) {
         guard visualMonitoringEnabled else { return ("Off", nil) }
         if visualMonitor.holdingDesktop { return ("Desktop hold", visualMonitor.status) }
-        guard skydiveRunning else { return ("Waiting for Skydive to open", nil) }
+        guard skydiveRunning else { return ("Waiting for a verified Skydive app", nil) }
         if visualMonitor.active { return ("Monitoring display", visualMonitor.status) }
         return ("Skydive is open", automaticVisualIssue ?? (visualMonitor.status == "Off" ? nil : visualMonitor.status))
     }
@@ -244,12 +244,16 @@ final class AppState {
         skydiveProcess.start { [weak self] running in
             guard let self else { return }
             skydiveRunning = running
+            if !running {
+                Task { [weak self] in await self?.visualMonitor.stopIfAutomaticAuthorizationEnded() }
+            }
             reconcileSkydiveMonitoring()
         }
     }
 
-    private var shouldMonitorSkydive: Bool {
-        visualMonitoringEnabled && installationContext.permitsMutation && skydiveRunning && skydiveProcess.isApplicationRunning()
+    private var skydiveCaptureAuthorization: UUID? {
+        guard visualMonitoringEnabled, installationContext.permitsMutation else { return nil }
+        return skydiveProcess.captureAuthorization()
     }
 
     private func reconcileSkydiveMonitoring() {
@@ -269,10 +273,8 @@ final class AppState {
         automaticVisualIssue = nil
         await visualMonitor.waitForStop()
         guard !visualMonitor.holdingDesktop else { return }
-        guard shouldMonitorSkydive else {
-            if visualMonitor.isAutomatic { await visualMonitor.stop(message: "Off") }
-            return
-        }
+        await visualMonitor.stopIfAutomaticAuthorizationEnded()
+        guard let authorization = skydiveCaptureAuthorization else { return }
         guard !visualMonitor.active, !visualMonitor.busy else { return }
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
               session[kCGSessionOnConsoleKey as String] as? Bool == true,
@@ -297,7 +299,8 @@ final class AppState {
         }
         await visualMonitor.start(
             rules: visualMonitoringRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
-            automaticWhile: { [weak self] in self?.shouldMonitorSkydive == true }
+            automaticWhile: { [weak self] in self?.skydiveCaptureAuthorization == authorization },
+            onAutomaticResume: { [weak self] in self?.reconcileSkydiveMonitoring() }
         ) { [weak self] message in
             self?.notify(title: "DefenseClaw Screen Monitoring", body: message, id: UUID().uuidString)
         }

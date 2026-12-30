@@ -16,17 +16,17 @@
 
 import AppKit
 
-/// Observes the resident Skydive application. It has no signal for task activity.
+/// Observes the signed Skydive application. Presence does not indicate task activity.
 @MainActor
 final class SkydiveProcessMonitor {
-    static let bundleIdentifier = "com.openai.sky.dive"
-
     private var observation: NSKeyValueObservation?
     private var observationID: UUID?
     private var onChange: (@MainActor (Bool) -> Void)?
-    private var lastReported: Set<pid_t>?
+    private var observedProcess: SkydiveTaskControl.ProcessIdentity?
+    private var verifiedProcess: SkydiveTaskControl.ProcessIdentity?
+    private var verificationID: UUID?
 
-    /// Reports initial presence immediately and later changes on the main actor.
+    /// Reports presence once the live process has passed signature validation.
     func start(onChange: @escaping @MainActor (Bool) -> Void) {
         stop()
         let id = UUID()
@@ -39,7 +39,7 @@ final class SkydiveProcessMonitor {
                 self.refresh()
             }
         }
-        refresh()
+        refresh(initial: true)
     }
 
     func stop() {
@@ -47,23 +47,39 @@ final class SkydiveProcessMonitor {
         observation?.invalidate()
         observation = nil
         onChange = nil
-        lastReported = nil
+        observedProcess = nil
+        verifiedProcess = nil
+        verificationID = nil
     }
 
-    /// Reads the current workspace snapshot before a caller uses the presence signal.
-    func isApplicationRunning() -> Bool {
-        runningApplications().contains { !$0.isTerminated }
+    /// Rejects a stale verification before a caller captures or uploads a frame.
+    func captureAuthorization() -> UUID? {
+        guard let verifiedProcess, runningProcess() == verifiedProcess else { return nil }
+        return verificationID
     }
 
-    private func runningApplications() -> [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleIdentifier)
+    private func runningProcess() -> SkydiveTaskControl.ProcessIdentity? {
+        let applications = SkydiveTaskControl.runningApplications()
+        guard applications.count == 1 else { return nil }
+        return SkydiveTaskControl.ProcessIdentity(applications[0])
     }
 
-    private func refresh() {
-        // Workspace changes can arrive after a replacement process has already launched.
-        let processes = Set(runningApplications().filter { !$0.isTerminated }.map(\.processIdentifier))
-        guard lastReported != processes else { return }
-        lastReported = processes
-        onChange?(!processes.isEmpty)
+    private func refresh(initial: Bool = false) {
+        let process = runningProcess()
+        guard initial || process != observedProcess else { return }
+        observedProcess = process
+        verifiedProcess = nil
+        let verification = UUID()
+        verificationID = verification
+        onChange?(false)
+        guard let process else { return }
+
+        Task { [weak self] in
+            let trusted = await Task.detached(priority: .utility) { process.hasVendorSignature() }.value
+            guard trusted, let self, verificationID == verification,
+                  runningProcess() == process else { return }
+            verifiedProcess = process
+            onChange?(true)
+        }
     }
 }

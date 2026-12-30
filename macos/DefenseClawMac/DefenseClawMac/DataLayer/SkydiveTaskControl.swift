@@ -27,16 +27,26 @@ enum SkydiveTaskControl {
         case requested, noActiveTask, unavailable
     }
 
-    struct ProcessIdentity: Equatable, Sendable {
+    struct ProcessIdentity: Hashable, Sendable {
         fileprivate let pid: pid_t
         fileprivate let launchedAt: Date
+
+        init?(_ application: NSRunningApplication) {
+            guard !application.isTerminated, let launchDate = application.launchDate else { return nil }
+            pid = application.processIdentifier
+            launchedAt = launchDate
+        }
+
+        func hasVendorSignature() -> Bool {
+            SkydiveTaskControl.verifySignature(pid: pid)
+        }
     }
 
     enum StopPreparation: Sendable {
         case ready(ProcessIdentity), noActiveTask, unavailable
     }
 
-    private static let bundleID = "com.openai.sky.dive"
+    static let bundleIdentifier = "com.openai.sky.dive"
     private static let teamID = "2DC432GLL2"
     private static let stopLabel = "Stop Skydive"
 
@@ -66,8 +76,7 @@ enum SkydiveTaskControl {
             guard try stop.access.enabled(stop.menuItem) else { return .noActiveTask }
             guard try stop.access.enabled(stop.button) else { return .unavailable }
             let current = runningApplications()
-            guard current.count == 1, current[0].processIdentifier == stop.process.pid,
-                  current[0].launchDate == stop.process.launchedAt, verifySignature(pid: stop.process.pid),
+            guard current.count == 1, ProcessIdentity(current[0]) == stop.process, stop.process.hasVendorSignature(),
                   !current[0].isTerminated else { return .unavailable }
             try stop.access.prepare(stop.button)
             guard !Task.isCancelled else { return .unavailable }
@@ -87,10 +96,9 @@ enum SkydiveTaskControl {
     private static func inspect(expected: ProcessIdentity? = nil) -> (status: Status, stop: NativeStop?) {
         let applications = runningApplications()
         guard !applications.isEmpty else { return (.skydiveClosed, nil) }
-        guard applications.count == 1, let launchedAt = applications[0].launchDate else { return (.unavailable, nil) }
+        guard applications.count == 1, let process = ProcessIdentity(applications[0]) else { return (.unavailable, nil) }
         let pid = applications[0].processIdentifier
-        let process = ProcessIdentity(pid: pid, launchedAt: launchedAt)
-        guard expected == nil || expected == process, verifySignature(pid: pid) else { return (.unavailable, nil) }
+        guard expected == nil || expected == process, process.hasVendorSignature() else { return (.unavailable, nil) }
         guard AXIsProcessTrusted() else { return (.permissionRequired, nil) }
 
         let access = AXRead()
@@ -114,8 +122,8 @@ enum SkydiveTaskControl {
         }
     }
 
-    private static func runningApplications() -> [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter { !$0.isTerminated }
+    static func runningApplications() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).filter { !$0.isTerminated }
     }
 
     private static func belongsToApplication(_ element: AXUIElement, pid: pid_t) -> Bool {
@@ -124,7 +132,7 @@ enum SkydiveTaskControl {
     }
 
     private static func verifySignature(pid: pid_t) -> Bool {
-        let signingRequirement = #"anchor apple generic and identifier "\#(bundleID)" and certificate leaf[subject.OU] = "\#(teamID)""#
+        let signingRequirement = #"anchor apple generic and identifier "\#(bundleIdentifier)" and certificate leaf[subject.OU] = "\#(teamID)""#
         var requirement: SecRequirement?
         var code: SecCode?
         let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary

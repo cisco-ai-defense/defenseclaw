@@ -48,6 +48,7 @@ final class VisualMonitor {
     private var previousMatches: Set<String> = []
     private var alert: ((String) -> Void)?
     private var automaticWhile: (() -> Bool)?
+    private var onAutomaticResume: (() -> Void)?
     private var desktopReview: VisualMatchReview?
     private var desktopReviewIntent: AuthenticatedActionReviewLock?
     private var desktopCaptureBarrier: AuthenticatedActionReviewLock?
@@ -67,10 +68,12 @@ final class VisualMonitor {
         rules: [VisualJevRule], key: String,
         holdDesktopOnMatch: Bool,
         automaticWhile: (() -> Bool)? = nil,
+        onAutomaticResume: (() -> Void)? = nil,
         alert: @escaping (String) -> Void
     ) async {
         guard !active, !busy, automaticWhile?() != false else { return }
         self.automaticWhile = automaticWhile
+        self.onAutomaticResume = onAutomaticResume
         busy = true
         active = true
         generation = UUID()
@@ -170,6 +173,11 @@ final class VisualMonitor {
         }
     }
 
+    func stopIfAutomaticAuthorizationEnded() async {
+        guard isAutomatic, !allowsCapture, !holdingDesktop else { return }
+        await stop(message: "Off")
+    }
+
     private func captureFailed(display: CGDirectDisplayID, session: UUID, revision: UUID, message: String) async {
         guard generation == session, captureRevision == revision else { return }
         if isAutomatic && AuthenticatedActionReviewLock.reviewPending() {
@@ -220,6 +228,7 @@ final class VisualMonitor {
         rules = []
         alert = nil
         automaticWhile = nil
+        onAutomaticResume = nil
         previousMatches = []
         let center = NSWorkspace.shared.notificationCenter
         notifications.forEach { center.removeObserver($0) }
@@ -383,7 +392,7 @@ final class VisualMonitor {
         guard generation == session, captureRevision == holdRevision, let barrier else { return false }
         desktopCaptureBarrier = barrier
         let showSkydiveStop = isAutomatic || !NSRunningApplication.runningApplications(
-            withBundleIdentifier: SkydiveProcessMonitor.bundleIdentifier
+            withBundleIdentifier: SkydiveTaskControl.bundleIdentifier
         ).isEmpty
         let review = VisualMatchReview(conditions: conditions, showSkydiveStop: showSkydiveStop) { [weak self] decision in
             Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
@@ -398,11 +407,13 @@ final class VisualMonitor {
         guard generation == session, captureRevision == revision, let review = desktopReview else { return }
         switch decision {
         case .resume:
+            let rearm = allowsCapture ? nil : onAutomaticResume
             review.dismiss()
             desktopReview = nil
             desktopCaptureBarrier = nil
             desktopReviewIntent = nil
             await followPointer(session: session, restart: true)
+            rearm?()
         case .stop:
             await stop(message: "Off")
         case .endSkydive:

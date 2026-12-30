@@ -82,16 +82,23 @@ final class VisualDisplayCapture {
         let stream: SCStream
         let output: VisualCaptureOutput
         let permit: AuthenticatedActionReviewLock
-        let startup: Task<Void, Error>
+        let startup: Task<Bool, Error>
         var reader: Task<Void, Never>?
         var teardown: Task<Bool, Never>?
 
-        init(id: UUID, stream: SCStream, output: VisualCaptureOutput, permit: AuthenticatedActionReviewLock) {
+        init(
+            id: UUID, stream: SCStream, output: VisualCaptureOutput, permit: AuthenticatedActionReviewLock,
+            mayStart: @escaping @MainActor () -> Bool
+        ) {
             self.id = id
             self.stream = stream
             self.output = output
             self.permit = permit
-            startup = Task { try await stream.startCapture() }
+            startup = Task {
+                guard !Task.isCancelled, mayStart() else { return false }
+                try await stream.startCapture()
+                return true
+            }
         }
     }
 
@@ -132,7 +139,7 @@ final class VisualDisplayCapture {
 
     func start(
         display: VisualDisplay,
-        mayStart: @MainActor () -> Bool,
+        mayStart: @escaping @MainActor () -> Bool,
         onFrame: @escaping @MainActor (VisualFrame) -> Void,
         onError: @escaping @MainActor (Error) -> Void
     ) async throws {
@@ -164,11 +171,13 @@ final class VisualDisplayCapture {
         }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: sampleQueue)
-        let opened = Session(id: id, stream: stream, output: output, permit: permit)
+        let opened = Session(id: id, stream: stream, output: output, permit: permit) { [weak self] in
+            self?.generation == id && mayStart() && !AuthenticatedActionReviewLock.reviewPending()
+        }
         session = opened
 
         do {
-            try await opened.startup.value
+            guard try await opened.startup.value else { throw CancellationError() }
             try Task.checkCancellation()
             guard generation == id else { throw CancellationError() }
         } catch {
@@ -210,9 +219,14 @@ final class VisualDisplayCapture {
             let (stream, output, startup) = (session.stream, session.output, session.startup)
             session.teardown = Task { [sampleQueue] in
                 // A late start must settle before this one shared teardown runs.
-                _ = await startup.result
+                let result = await startup.result
                 let detached = (try? stream.removeStreamOutput(output, type: .screen)) != nil
-                let stopped = (try? await stream.stopCapture()) != nil
+                let stopped: Bool
+                if case .success(false) = result {
+                    stopped = true // The SDK start was never invoked.
+                } else {
+                    stopped = (try? await stream.stopCapture()) != nil
+                }
                 // A callback that already started can still be copying a frame.
                 await withCheckedContinuation { (drained: CheckedContinuation<Void, Never>) in
                     sampleQueue.async { drained.resume() }
