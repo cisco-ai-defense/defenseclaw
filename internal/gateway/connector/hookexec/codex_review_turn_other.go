@@ -10,10 +10,10 @@ import "errors"
 type codexReviewTurn struct{ stopped bool }
 
 func acquireCodexReviewTurn(string, CodexNativeReviewRequest) (*codexReviewTurn, error) {
-	return nil, errors.New("Codex review turn reservations require macOS")
+	return nil, errors.New("macOS is required for Codex review turn reservations")
 }
 
 func (*codexReviewTurn) stop() error {
-	return errors.New("Codex review turn reservations require macOS")
+	return errors.New("macOS is required for Codex review turn reservations")
 }
 func (*codexReviewTurn) close() {}

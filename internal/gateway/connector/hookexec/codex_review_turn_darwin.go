@@ -29,10 +29,10 @@ type codexReviewTurn struct {
 
 func acquireCodexReviewTurn(home string, request CodexNativeReviewRequest) (*codexReviewTurn, error) {
 	if !filepath.IsAbs(home) || filepath.Clean(home) != home || home == "/" {
-		return nil, errors.New("Codex review requires an absolute per-user data directory")
+		return nil, errors.New("an absolute per-user data directory is required for Codex review")
 	}
 	if !validCodexReviewTurnID(request.SessionID) || !validCodexReviewTurnID(request.TurnID) {
-		return nil, errors.New("Codex review requires valid session and turn identifiers")
+		return nil, errors.New("valid session and turn identifiers are required for Codex review")
 	}
 	homeDir, err := safefile.OpenDirectoryNoFollow(home)
 	if err != nil {
@@ -85,7 +85,7 @@ func verifyCodexReviewDirectory(dir *os.File, forbidden uint16) error {
 		return fmt.Errorf("inspect Codex review directory: %w", err)
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uint32(os.Geteuid()) || stat.Mode&forbidden != 0 {
-		return errors.New("Codex review directory must be protected and owned by the current account")
+		return errors.New("the Codex review directory must be protected and owned by the current account")
 	}
 	return nil
 }

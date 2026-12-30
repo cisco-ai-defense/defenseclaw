@@ -139,15 +139,15 @@ func validateCodexNativeReviewSetup(opts SetupOpts, contract HookContract) error
 		return nil
 	}
 	if runtime.GOOS != "darwin" || opts.ManagedEnterprise || opts.SecureClientHookDelivery || opts.sandboxNativeOTLP {
-		return errors.New("Codex native review requires a per-user macOS connector")
+		return errors.New("native review requires a per-user macOS Codex connector")
 	}
 	if contract.ContractID != codexNativeReviewContract {
-		return fmt.Errorf("Codex native review requires hook contract %s", codexNativeReviewContract)
+		return fmt.Errorf("native review requires Codex hook contract %s", codexNativeReviewContract)
 	}
 	setup := opts.CodexNativeReview
 	team, dataDir, apiAddr, ok := codexNativeReviewCommandPins(setup.HookCommand)
 	if !ok || team != setup.TeamID || dataDir != opts.DataDir || apiAddr != opts.APIAddr {
-		return errors.New("Codex native review launcher command does not match the pinned signing team and gateway")
+		return errors.New("native Codex review launcher command does not match the pinned signing team and gateway")
 	}
 	return nil
 }
