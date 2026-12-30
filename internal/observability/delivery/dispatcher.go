@@ -198,6 +198,9 @@ func (dispatcher *Dispatcher) Activate() {
 	dispatcher.workerStarted = true
 	dispatcher.observerStarted = true
 	dispatcher.lifecycleMu.Unlock()
+	if activated, ok := dispatcher.adapter.(ActivatedAdapter); ok {
+		activated.AdapterActivated()
+	}
 
 	// Publish the initial state before either worker can observe queued work.
 	// Otherwise an immediate delivery failure can transition to failing and then
@@ -618,6 +621,9 @@ func (dispatcher *Dispatcher) recordCircuitFailure(class FailureClass, at time.T
 
 func (dispatcher *Dispatcher) run() {
 	defer dispatcher.finishWorker()
+	// laneBacklog is set when the previous batch ended at a lane boundary, so
+	// the rest of its candidate window has already waited the scheduled delay.
+	laneBacklog := false
 	for {
 		if dispatcher.rootContext.Err() != nil {
 			dispatcher.abortCircuitProbe()
@@ -646,11 +652,15 @@ func (dispatcher *Dispatcher) run() {
 			}
 			continue
 		}
-		if mode == circuitDeliveryNormal && !dispatcher.waitScheduledDelay() {
+		if mode == circuitDeliveryNormal && !laneBacklog && !dispatcher.waitScheduledDelay() {
 			dispatcher.abandonPending()
 			return
 		}
-		payloads, encodedSize, oversized, sizeFailure := dispatcher.takeBatch()
+		var payloads []Payload
+		var encodedSize int
+		var oversized bool
+		var sizeFailure FailureCode
+		payloads, encodedSize, oversized, sizeFailure, laneBacklog = dispatcher.takeBatch()
 		if len(payloads) == 0 {
 			if mode == circuitDeliveryProbe {
 				dispatcher.abortCircuitProbe()
@@ -781,6 +791,7 @@ func (dispatcher *Dispatcher) takeBatch() (
 	encodedSize int,
 	oversized bool,
 	failureCode FailureCode,
+	laneBacklog bool,
 ) {
 	dispatcher.queueMu.Lock()
 	limit := len(dispatcher.pending)
@@ -790,6 +801,7 @@ func (dispatcher *Dispatcher) takeBatch() (
 	candidates := append([]Payload(nil), dispatcher.pending[:limit]...)
 	dispatcher.queueMu.Unlock()
 	candidates = dispatcher.sameLane(candidates)
+	laneBacklog = len(candidates) < limit
 	limit = len(candidates)
 
 	sizes := make([]int, 0, limit)
@@ -823,7 +835,7 @@ func (dispatcher *Dispatcher) takeBatch() (
 		selected++
 	}
 	if selected == 0 {
-		return nil, 0, false, ""
+		return nil, 0, false, "", false
 	}
 	payloads = append([]Payload(nil), candidates[:selected]...)
 	dispatcher.queueMu.Lock()
@@ -839,7 +851,7 @@ func (dispatcher *Dispatcher) takeBatch() (
 		dispatcher.inFlightBytes += payload.Size()
 	}
 	dispatcher.queueMu.Unlock()
-	return payloads, encodedSize, oversized, failureCode
+	return payloads, encodedSize, oversized, failureCode, laneBacklog
 }
 
 func (dispatcher *Dispatcher) deliver(payloads []Payload, encodedSize int, halfOpen bool) bool {

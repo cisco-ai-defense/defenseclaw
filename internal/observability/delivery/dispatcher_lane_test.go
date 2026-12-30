@@ -13,6 +13,7 @@ package delivery_test
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/observability/delivery"
 )
@@ -87,6 +88,44 @@ func TestDispatcherWithoutLanesKeepsMixedBatches(t *testing.T) {
 	want := [][]string{{"gate"}, {"a1", "a2", "m1", "a3"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("batches = %v, want %v", got, want)
+	}
+}
+
+// TestDispatcherLaneFragmentsShareOneScheduledDelay sends the fragments of one
+// collected window without restarting the scheduled delay for each lane.
+func TestDispatcherLaneFragmentsShareOneScheduledDelay(t *testing.T) {
+	const delay = 500 * time.Millisecond
+	adapter := &laneAdapter{}
+	config := testConfig("lane-delay")
+	config.ScheduledDelay = delay
+	dispatcher, err := delivery.NewDispatcher(config, adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher.Activate()
+	start := time.Now()
+	for _, item := range [][2]string{
+		{"a1", "ai.discovery"}, {"m1", "model.io"}, {"a2", "ai.discovery"}, {"m2", "model.io"},
+	} {
+		if result := dispatcher.Enqueue(bucketPayload(t, item[0], item[1])); !result.Accepted() {
+			t.Fatalf("enqueue %s = %+v", item[0], result)
+		}
+	}
+	deadline := start.Add(3 * delay)
+	for len(adapter.snapshot()) < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	closeDispatcher(t, dispatcher)
+	var got [][]string
+	for _, attempt := range adapter.snapshot() {
+		got = append(got, attempt.ids)
+	}
+	if want := [][]string{{"a1"}, {"m1"}, {"a2"}, {"m2"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("batches after %s = %v, want %v", elapsed, got, want)
+	}
+	if elapsed >= 3*delay {
+		t.Fatalf("four lane fragments took %s, want one scheduled delay (%s)", elapsed, delay)
 	}
 }
 

@@ -119,6 +119,10 @@ func (m *ConfigManager) restoreAIDEndpointGeneration(dataDir string) {
 	m.aidEndpointConfig.Store(&aidEndpointConfig{origin: state.Origin, generation: state.Generation})
 }
 
+// errAIDEndpointGenerationSave marks a response that was accepted at runtime
+// but whose tenant generation could not be written.
+var errAIDEndpointGenerationSave = errors.New("could not save AI Defense tenant generation")
+
 // saveAIDEndpointGeneration is called with m.mu held after runtime acceptance.
 // A failed write can be retried by the next poll without reloading the runtime.
 func (m *ConfigManager) saveAIDEndpointGeneration(snapshot *aidEndpointConfig) error {
@@ -131,10 +135,10 @@ func (m *ConfigManager) saveAIDEndpointGeneration(snapshot *aidEndpointConfig) e
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errAIDEndpointGenerationSave, err)
 	}
 	if err := safefile.WritePrivate(m.aidEndpointGenerationPath, raw); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errAIDEndpointGenerationSave, err)
 	}
 	m.aidEndpointGeneration = &state
 	return nil
@@ -316,8 +320,14 @@ func (s *Sidecar) pollAIDEndpointConfig(ctx context.Context, client *http.Client
 	}
 	activated, err := m.acceptAIDEndpointConfig(ctx, result, epoch)
 	if err != nil && ctx.Err() == nil {
-		m.recordAIDEndpointPoll("failed")
-		fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
+		if errors.Is(err, errAIDEndpointGenerationSave) {
+			// The response is active, so the poll stays accepted; returning
+			// false retries the write.
+			fmt.Fprintf(os.Stderr, "[config] AI Defense endpoint config applied; %v\n", err)
+		} else {
+			m.recordAIDEndpointPoll("failed")
+			fmt.Fprintf(os.Stderr, "[config] could not apply AI Defense endpoint config: %v\n", err)
+		}
 	}
 	if activated {
 		// The provider observes device identity only after the 2.0 gate is active.

@@ -210,6 +210,14 @@ type BatchLaner interface {
 	BatchLane(RoutingIdentity) string
 }
 
+// ActivatedAdapter is an optional Adapter capability. The dispatcher calls
+// AdapterActivated once, when its runtime graph becomes active, so an adapter
+// prepared for a candidate that is rejected is never published.
+// AdapterActivated must be infallible and nonblocking.
+type ActivatedAdapter interface {
+	AdapterActivated()
+}
+
 // DelimitedEncodedSize is a safe estimator for a prefix, suffix, and fixed
 // separator around exact projected bytes. It allocates no encoded request.
 func DelimitedEncodedSize(projectedSizes []int, prefix, separator, suffix int) (int, bool) {

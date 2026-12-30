@@ -102,6 +102,9 @@ func deliverEach(t *testing.T, adapter *Adapter, payloads ...delivery.Payload) {
 		}
 	}
 	flushAndClose(t, dispatcher)
+	if counters := dispatcher.Counters(); counters.Delivered != uint64(len(payloads)) {
+		t.Fatalf("delivered = %d, want %d", counters.Delivered, len(payloads))
+	}
 }
 
 func TestDiscoveryV2SendsOnlyDiscoveryBatchesToV2(t *testing.T) {
@@ -174,11 +177,91 @@ func TestDiscoveryV2AuthenticationRefusalDoesNotFallBack(t *testing.T) {
 		t.Fatalf("enqueue = %+v", result)
 	}
 	flushAndClose(t, dispatcher)
+	if counters := dispatcher.Counters(); counters.Delivered != 0 {
+		t.Fatalf("delivered = %d, want 0", counters.Delivered)
+	}
 	if got, want := server.snapshot(), []string{v2Path}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("paths = %v, want %v", got, want)
 	}
 	if adapter.discoveryFallback.Load() {
 		t.Fatal("an authentication 403 switched discovery to v1")
+	}
+}
+
+func TestDiscoveryV2NotFoundWithUnreadableBodyFallsBack(t *testing.T) {
+	for name, handler := range map[string]http.HandlerFunc{
+		"body over the response cap": func(writer http.ResponseWriter, _ *http.Request) {
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(strings.Repeat("x", maxResponseBytes+1)))
+		},
+		"connection cut mid-body": func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Content-Length", "1024")
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"code":5`))
+			writer.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths []string
+			httpServer := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				mu.Lock()
+				paths = append(paths, request.URL.Path)
+				mu.Unlock()
+				if request.URL.Path == v2Path {
+					handler(writer, request)
+					return
+				}
+				writer.WriteHeader(http.StatusAccepted)
+			}))
+			t.Cleanup(httpServer.Close)
+			adapter := discoveryTestAdapter(t, httpServer, true)
+			deliverEach(t, adapter, discoveryTestPayload(t, "discovery-1"))
+			mu.Lock()
+			defer mu.Unlock()
+			if want := []string{v2Path, v1Path}; !reflect.DeepEqual(paths, want) {
+				t.Fatalf("paths = %v, want %v", paths, want)
+			}
+			if !adapter.discoveryFallback.Load() {
+				t.Fatal("an unreadable 404 did not set the fallback")
+			}
+		})
+	}
+}
+
+func TestDiscoveryRouteHealthIgnoresUnactivatedCandidate(t *testing.T) {
+	server := &routeServer{}
+	httpServer := server.start(t, http.StatusAccepted, "")
+	active := discoveryTestAdapter(t, httpServer, true)
+	active.AdapterActivated()
+	candidate := discoveryTestAdapter(t, httpServer, false)
+	if route, ok := CurrentDiscoveryIngestRoute(); !ok || route != (DiscoveryIngestRoute{Path: v2Path}) {
+		t.Fatalf("route while a candidate is prepared = %+v, %t", route, ok)
+	}
+	candidate.CloseIdleConnections()
+	if route, ok := CurrentDiscoveryIngestRoute(); !ok || route != (DiscoveryIngestRoute{Path: v2Path}) {
+		t.Fatalf("route after a rejected candidate = %+v, %t", route, ok)
+	}
+	active.CloseIdleConnections()
+	if route, ok := CurrentDiscoveryIngestRoute(); ok {
+		t.Fatalf("route after the active adapter closed = %+v", route)
+	}
+}
+
+func TestClearDiscoveryFallbackReachesDrainingAdapters(t *testing.T) {
+	server := &routeServer{}
+	httpServer := server.start(t, http.StatusAccepted, "")
+	draining := discoveryTestAdapter(t, httpServer, true)
+	draining.AdapterActivated()
+	draining.discoveryFallback.Store(true)
+	replacement := discoveryTestAdapter(t, httpServer, true)
+	replacement.AdapterActivated()
+	replacement.discoveryFallback.Store(true)
+	ClearDiscoveryFallback()
+	if draining.discoveryFallback.Load() || replacement.discoveryFallback.Load() {
+		t.Fatalf("fallback after accepted config: draining=%t replacement=%t",
+			draining.discoveryFallback.Load(), replacement.discoveryFallback.Load())
 	}
 }
 

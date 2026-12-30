@@ -12,9 +12,11 @@ package gateway
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +103,29 @@ func TestAIDEndpointPollRecordsFailureThenAcceptance(t *testing.T) {
 		if _, err := m.acceptAIDEndpointConfig(t.Context(), unchanged, m.aidEndpointConfigEpoch); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, poll := m.aidEndpointHealthState(); poll == nil || poll.outcome != "accepted" {
+		t.Fatalf("poll = %+v, want accepted", poll)
+	}
+}
+
+func TestAIDEndpointPollKeepsAcceptanceWhenGenerationSaveFails(t *testing.T) {
+	m, _, _ := newAIDEndpointConfigManager(t)
+	origin := m.Current().CiscoAIDefense.Endpoint
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.aidEndpointGenerationPath = filepath.Join(blocker, "tenant-generation.json")
+	client := &http.Client{Transport: ciscoRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"tenant_type":"AID_2_0"}`))}, nil
+	})}
+	sidecar := &Sidecar{configMgr: m, cmidProviderInst: endpointConfigTestProvider{}}
+	if sidecar.pollAIDEndpointConfig(t.Context(), client, origin) {
+		t.Fatal("a failed generation save reported success, so the write would not be retried")
+	}
+	if !m.Current().AIDefense2() {
+		t.Fatal("accepted 2.0 response was not applied")
 	}
 	if _, poll := m.aidEndpointHealthState(); poll == nil || poll.outcome != "accepted" {
 		t.Fatalf("poll = %+v, want accepted", poll)

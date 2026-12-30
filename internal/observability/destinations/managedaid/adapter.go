@@ -117,8 +117,9 @@ type Adapter struct {
 }
 
 var (
-	_ delivery.Adapter    = (*Adapter)(nil)
-	_ delivery.BatchLaner = (*Adapter)(nil)
+	_ delivery.Adapter          = (*Adapter)(nil)
+	_ delivery.BatchLaner       = (*Adapter)(nil)
+	_ delivery.ActivatedAdapter = (*Adapter)(nil)
 )
 
 const (
@@ -128,9 +129,16 @@ const (
 	discoveryRefusedMessage = "not_aid2"
 )
 
-// current is the most recently prepared available adapter, which /health
-// reports. A replaced generation that is still draining is not reported.
-var current atomic.Pointer[Adapter]
+var (
+	// current is the most recently activated available adapter, which
+	// /health reports. A replaced generation that is still draining is not
+	// reported.
+	current atomic.Pointer[Adapter]
+	// live holds every activated adapter that is not yet closed, including
+	// replaced generations that are still draining.
+	liveMu sync.Mutex
+	live   = map[*Adapter]struct{}{}
+)
 
 // New creates no worker, performs no request, and never resolves CMID. An
 // unavailable endpoint or provider is represented by a drop-only adapter so a
@@ -176,10 +184,22 @@ func New(ctx context.Context, source Config, resolver ProviderResolver) (*Adapte
 		deviceID: deviceID, hostname: hostname, contentHash: source.ContentHash,
 		discoveryEndpoint: discoveryEndpoint,
 	}
-	if adapter.available {
-		current.Store(adapter)
-	}
 	return adapter, nil
+}
+
+// AdapterActivated publishes this generation to /health once its runtime
+// graph is active.
+func (adapter *Adapter) AdapterActivated() {
+	if adapter == nil || !adapter.available {
+		return
+	}
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	if adapter.closed.Load() {
+		return
+	}
+	live[adapter] = struct{}{}
+	current.Store(adapter)
 }
 
 // discoveryIngestEndpoint replaces only the path of the validated v1 endpoint,
@@ -219,11 +239,14 @@ func CurrentDiscoveryIngestRoute() (route DiscoveryIngestRoute, ok bool) {
 	return DiscoveryIngestRoute{Path: config.ObservabilityV8ManagedAIDDiscoveryIngestPath}, true
 }
 
-// ClearDiscoveryFallback returns the active adapter's ai.discovery batches to
-// the v2 route. The gateway calls it on every accepted endpoint config
-// response; an adapter without a v2 route is unaffected.
+// ClearDiscoveryFallback returns ai.discovery batches to the v2 route on every
+// live adapter, including replaced generations that are still draining. The
+// gateway calls it on every accepted endpoint config response; an adapter
+// without a v2 route is unaffected.
 func ClearDiscoveryFallback() {
-	if adapter := current.Load(); adapter != nil {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	for adapter := range live {
 		adapter.discoveryFallback.Store(false)
 	}
 }
@@ -370,7 +393,9 @@ func (adapter *Adapter) Deliver(ctx context.Context, batch delivery.Batch) deliv
 		endpoint = adapter.discoveryEndpoint
 	}
 	status, response, token, outcome := adapter.send(deadline, provider, endpoint, body, token)
-	if outcome != "" {
+	// A 404 refuses the route without a body, so it falls back even when the
+	// body could not be read.
+	if outcome != "" && !(discovery && status == http.StatusNotFound) {
 		return delivery.DeliveryResult{Outcome: outcome}
 	}
 	if discovery && discoveryRouteRefused(status, response) {
@@ -549,7 +574,7 @@ func (adapter *Adapter) post(ctx context.Context, endpoint string, body []byte, 
 		// still carry the request URL when wrapped by net/http internals.
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=%d body-read-err=%v\n",
 			len(body), time.Since(postStart), response.StatusCode, sanitizeTransportError(readErr))
-		return 0, nil, delivery.OutcomeAmbiguous
+		return response.StatusCode, nil, delivery.OutcomeAmbiguous
 	}
 	if len(responseBody) > maxResponseBytes {
 		// io.LimitReader was set to maxResponseBytes+1 exactly to detect
@@ -558,7 +583,7 @@ func (adapter *Adapter) post(ctx context.Context, endpoint string, body []byte, 
 		// payload" from "the connection was cut mid-body".
 		fmt.Fprintf(os.Stderr, "[managedaid] POST AI DEFENSE bytes=%d elapsed=%s status=%d body-too-large=%d\n",
 			len(body), time.Since(postStart), response.StatusCode, len(responseBody))
-		return 0, nil, delivery.OutcomeAmbiguous
+		return response.StatusCode, nil, delivery.OutcomeAmbiguous
 	}
 	// Success (or well-formed error response) info line — status + latency
 	// only. Full response body is deliberately NOT logged here; operators
@@ -735,7 +760,10 @@ func (adapter *Adapter) CloseIdleConnections() {
 	if adapter == nil || adapter.closed.Swap(true) {
 		return
 	}
+	liveMu.Lock()
+	delete(live, adapter)
 	current.CompareAndSwap(adapter, nil)
+	liveMu.Unlock()
 	if adapter.client != nil {
 		adapter.client.CloseIdleConnections()
 	}
