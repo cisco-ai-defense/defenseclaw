@@ -395,7 +395,7 @@ func (adapter *Adapter) Deliver(ctx context.Context, batch delivery.Batch) deliv
 	status, response, token, outcome := adapter.send(deadline, provider, endpoint, body, token)
 	// A 404 refuses the route without a body, so it falls back even when the
 	// body could not be read.
-	if outcome != "" && !(discovery && status == http.StatusNotFound) {
+	if outcome != "" && (!discovery || status != http.StatusNotFound) {
 		return delivery.DeliveryResult{Outcome: outcome}
 	}
 	if discovery && discoveryRouteRefused(status, response) {
