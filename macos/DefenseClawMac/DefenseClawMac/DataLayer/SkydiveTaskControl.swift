@@ -27,12 +27,27 @@ enum SkydiveTaskControl {
         case requested, noActiveTask, unavailable
     }
 
+    struct ProcessIdentity: Equatable, Sendable {
+        fileprivate let pid: pid_t
+        fileprivate let launchedAt: Date
+    }
+
+    enum StopPreparation: Sendable {
+        case ready(ProcessIdentity), noActiveTask, unavailable
+    }
+
     private static let bundleID = "com.openai.sky.dive"
     private static let teamID = "2DC432GLL2"
     private static let stopLabel = "Stop Skydive"
 
-    nonisolated static func status() -> Status {
-        inspect().status
+    nonisolated static func status(for expected: ProcessIdentity? = nil) -> Status {
+        inspect(expected: expected).status
+    }
+
+    nonisolated static func prepareStop() -> StopPreparation {
+        let observation = inspect()
+        if let stop = observation.stop { return .ready(stop.process) }
+        return observation.status == .idle || observation.status == .skydiveClosed ? .noActiveTask : .unavailable
     }
 
     nonisolated static func requestAccessibility() {
@@ -42,19 +57,18 @@ enum SkydiveTaskControl {
 
     /// Requests the vendor's Stop action for the currently active task.
     /// AX acceptance does not confirm that Skydive ended the task.
-    nonisolated static func requestStop() -> StopResult {
-        let observation = inspect()
+    nonisolated static func requestStop(for expected: ProcessIdentity? = nil) -> StopResult {
+        let observation = inspect(expected: expected)
         guard let stop = observation.stop else {
             return observation.status == .idle || observation.status == .skydiveClosed ? .noActiveTask : .unavailable
         }
-        let current = runningApplications()
-        guard current.count == 1, current[0].processIdentifier == stop.pid,
-              current[0].launchDate == stop.launchedAt, verifySignature(pid: stop.pid) else {
-            return .unavailable
-        }
         do {
             guard try stop.access.enabled(stop.menuItem) else { return .noActiveTask }
-            guard try stop.access.enabled(stop.button), !current[0].isTerminated else { return .unavailable }
+            guard try stop.access.enabled(stop.button) else { return .unavailable }
+            let current = runningApplications()
+            guard current.count == 1, current[0].processIdentifier == stop.process.pid,
+                  current[0].launchDate == stop.process.launchedAt, verifySignature(pid: stop.process.pid),
+                  !current[0].isTerminated else { return .unavailable }
             try stop.access.prepare(stop.button)
             guard !Task.isCancelled else { return .unavailable }
             return AXUIElementPerformAction(stop.button, kAXPressAction as CFString) == .success ? .requested : .unavailable
@@ -64,19 +78,19 @@ enum SkydiveTaskControl {
     }
 
     private struct NativeStop {
-        let pid: pid_t
-        let launchedAt: Date
+        let process: ProcessIdentity
         let access: AXRead
         let menuItem: AXUIElement
         let button: AXUIElement
     }
 
-    private static func inspect() -> (status: Status, stop: NativeStop?) {
+    private static func inspect(expected: ProcessIdentity? = nil) -> (status: Status, stop: NativeStop?) {
         let applications = runningApplications()
         guard !applications.isEmpty else { return (.skydiveClosed, nil) }
         guard applications.count == 1, let launchedAt = applications[0].launchDate else { return (.unavailable, nil) }
         let pid = applications[0].processIdentifier
-        guard verifySignature(pid: pid) else { return (.unavailable, nil) }
+        let process = ProcessIdentity(pid: pid, launchedAt: launchedAt)
+        guard expected == nil || expected == process, verifySignature(pid: pid) else { return (.unavailable, nil) }
         guard AXIsProcessTrusted() else { return (.permissionRequired, nil) }
 
         let access = AXRead()
@@ -94,7 +108,7 @@ enum SkydiveTaskControl {
                   let button = try access.stopControl(in: windows, role: kAXButtonRole),
                   belongsToApplication(button, pid: pid),
                   try access.enabled(button), try access.canPress(button) else { return (.unavailable, nil) }
-            return (.active, NativeStop(pid: pid, launchedAt: launchedAt, access: access, menuItem: menuItem, button: button))
+            return (.active, NativeStop(process: process, access: access, menuItem: menuItem, button: button))
         } catch {
             return (.unavailable, nil)
         }

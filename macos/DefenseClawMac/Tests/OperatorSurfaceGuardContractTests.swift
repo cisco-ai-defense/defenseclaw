@@ -188,6 +188,7 @@ enum OperatorSurfaceGuardContractTests {
                "an applied change keeps the gateway state line")
 
         try checkSkydiveMonitoringControls(in: state)
+        try checkAuthenticatedSkydiveStop(in: root)
         print("OperatorSurfaceGuardContractTests passed")
     }
 
@@ -206,6 +207,24 @@ enum OperatorSurfaceGuardContractTests {
         let holdRoute = try body(of: "if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {", in: menu)
         expect(holdRoute.contains("await visualMonitor.stop()") && !holdRoute.contains("disableVisualMonitoring()"),
                "the menu control must focus the authenticated review while the desktop is held")
+    }
+
+    private static func checkAuthenticatedSkydiveStop(in root: URL) throws {
+        let review = try source(root, "DefenseClawMac/Features/VisualMatchReview.swift")
+        let prepare = try body(of: "@objc private func requestEndSkydive() {", in: review)
+        guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop() }"),
+              let authenticated = prepare.range(of: "self.authenticate(reason:") else {
+            expect(false, "Skydive Stop must capture the active process and require owner authentication")
+            return
+        }
+        expect(snapshot.upperBound < authenticated.lowerBound &&
+               prepare.contains("case .ready(let process):") && prepare.contains("$0.requestSkydiveStop(for: process)"),
+               "Skydive Stop must capture the active process before owner authentication")
+        let stop = try body(of: "private nonisolated static func endCurrentSkydiveTask(for process: SkydiveTaskControl.ProcessIdentity) async -> SkydiveEnd {", in: review)
+        expect(stop.contains("SkydiveTaskControl.requestStop(for: process)") &&
+               stop.contains("case .noActiveTask: return .noActiveTask") &&
+               stop.contains("SkydiveTaskControl.status(for: process)"),
+               "Skydive Stop must use the authenticated process and preserve the hold if no task was stopped")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {

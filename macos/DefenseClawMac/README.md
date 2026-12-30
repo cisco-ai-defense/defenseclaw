@@ -133,9 +133,9 @@ Automatic monitoring follows the entire display under the pointer while Skydive 
 
 When a rule matches and the hold is enabled, DefenseClaw pauses screen capture and TypeSafe uploads before opening the review. The review covers connected displays to intercept ordinary clicks and requests keyboard focus. Direct Accessibility actions, file operations, and background automation can continue.
 
-Authenticate with macOS to resume desktop clicks, stop monitoring, or end the Skydive task. With Accessibility enabled, **End Skydive task** requests Skydive's native Stop when available. The request runs locally while capture and uploads are paused.
+Authenticate with macOS to resume desktop clicks, stop monitoring, or end the Skydive task. With Accessibility enabled, **End Skydive task** checks for an active task before authentication and verifies the same signed Skydive process again before requesting native Stop. A different task can start within that process. The request runs locally while capture and uploads are paused.
 
-Once DefenseClaw confirms that Skydive has no active task, it releases the hold and ends the current monitoring session. If it cannot request Stop or confirm that result, the hold stays open. If Skydive quits during a hold, authenticate in the review to release it. Actions already sent to an app can still complete.
+DefenseClaw releases the hold and ends the current monitoring session after it requests Stop and confirms that Skydive is idle or has closed. If the task ends before DefenseClaw can request Stop, or DefenseClaw cannot confirm the result, the hold stays open. Use **Resume desktop clicks** or **Stop monitoring** to release it. Actions already sent to an app can still complete.
 
 The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
 
