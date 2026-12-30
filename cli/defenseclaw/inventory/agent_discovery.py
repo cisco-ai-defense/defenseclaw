@@ -896,8 +896,22 @@ class _AgentSpec(NamedTuple):
     macos_bundle_binaries: tuple[str, ...] = ()
 
 
+_CODEX_DESKTOP_CLI = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+_CODEX_DESKTOP_REQUIREMENT = (
+    'anchor apple generic'
+    ' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+    ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+    ' and certificate leaf[subject.OU] = "2DC432GLL2" and identifier "codex"'
+)
+
+
 _SPECS: dict[str, _AgentSpec] = {
-    "codex": _AgentSpec(("~/.codex/config.toml",), "codex", ("--version",)),
+    "codex": _AgentSpec(
+        ("~/.codex/config.toml",),
+        "codex",
+        ("--version",),
+        macos_bundle_binaries=(f"Codex.app/{_CODEX_DESKTOP_CLI}", f"ChatGPT.app/{_CODEX_DESKTOP_CLI}"),
+    ),
     "claudecode": _AgentSpec(
         (
             "~/.claude/settings.json",
@@ -2850,8 +2864,15 @@ def _version_for_agent_binary(
             timeout_override=timeout_override,
         )
     bundle_relatives = spec.macos_bundle_binaries if spec is not None else ()
-    if bundle_relatives and _macos_app_bundle_for_binary(binary_path, bundle_relatives) is not None:
-        return _macos_app_version_for_binary(binary_path, bundle_relatives)
+    if bundle_relatives:
+        bundle = _macos_app_bundle_for_binary(binary_path, bundle_relatives)
+        if name == "codex" and _is_macos_host():
+            if bundle is not None:
+                return _codex_desktop_cli_version(binary_path, version_args, timeout_override=timeout_override)
+            if binary_path in _macos_binary_candidates(_SPECS["codex"]):
+                return "", "Codex Desktop CLI resolves outside its application bundle"
+        elif bundle is not None:
+            return _macos_app_version_for_binary(binary_path, bundle_relatives)
     if name == "kiro" and _windows_kiro_ide_root_for_binary(binary_path):
         return _windows_kiro_ide_version_for_binary(binary_path)
 
@@ -2892,6 +2913,46 @@ def _version_for_agent_binary(
     )
     if name == "devin" and not error:
         version = _normalize_devin_cli_version_output(version)
+    return version, error
+
+
+def _codex_desktop_cli_version(
+    binary_path: str,
+    version_args: tuple[str, ...],
+    *,
+    timeout_override: float | None = None,
+) -> tuple[str, str]:
+    """Verify the stock embedded Mach-O before asking for the engine version."""
+
+    # Keep the signer and application paths aligned with the gateway's
+    # codex_native_review_setup.go. The outer app's version is a different number.
+    if os.geteuid() == 0:
+        return "", "Codex Desktop CLI must be verified as the current non-root account"
+    identity = _executable_identity(binary_path)
+    if not identity:
+        return "", VERSION_EXECUTABLE_CHANGED
+    executable = identity[0]
+    try:
+        signature = _run_probe(
+            ["/usr/bin/codesign", "--verify", "--strict", f"-R={_CODEX_DESKTOP_REQUIREMENT}", executable],
+            timeout=20.0,
+            cwd="/",
+            env={"PATH": "/usr/bin:/bin"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "", "Codex Desktop CLI signature check did not complete"
+    if signature.returncode != 0:
+        return "", "Codex Desktop CLI does not have a valid OpenAI signature"
+    if _executable_identity(binary_path) != identity:
+        return "", VERSION_EXECUTABLE_CHANGED
+    version, error = _version_for_binary(
+        executable, version_args, require_trusted_binary_paths=False, timeout_override=timeout_override
+    )
+    if _executable_identity(binary_path) != identity:
+        return "", VERSION_EXECUTABLE_CHANGED
     return version, error
 
 

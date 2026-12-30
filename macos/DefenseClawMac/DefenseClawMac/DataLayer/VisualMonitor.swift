@@ -36,6 +36,7 @@ final class VisualMonitor {
     private var captureRevision = UUID()
     private var displayID: CGDirectDisplayID?
     private var displayWatch: Task<Void, Never>?
+    @ObservationIgnored private var stopTask: Task<Void, Never>?
     private var reviewWatch: Task<Void, Never>?
     private let clock = ContinuousClock()
     private var pending: VisualFrame?
@@ -190,8 +191,15 @@ final class VisualMonitor {
         await stop(message: "Off")
     }
 
+    func waitForStop() async {
+        await stopTask?.value
+    }
+
     func stop(message: String) async {
-        guard active else { return }
+        guard active else {
+            await waitForStop()
+            return
+        }
         generation = UUID()
         captureRevision = UUID()
         displayID = nil
@@ -216,8 +224,13 @@ final class VisualMonitor {
         let center = NSWorkspace.shared.notificationCenter
         notifications.forEach { center.removeObserver($0) }
         notifications = []
-        await capture.stop()
-        busy = false
+        let task = Task {
+            await capture.stop()
+            stopTask = nil
+            busy = false
+        }
+        stopTask = task
+        await task.value
     }
 
     private func clearFrameWork() {

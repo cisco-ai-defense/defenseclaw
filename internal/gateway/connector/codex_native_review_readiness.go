@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/safefile"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
-var ErrCodexNativeReviewUnsupported = errors.New("Codex did not verify a trusted fail-closed Computer Use hook")
+var ErrCodexNativeReviewUnsupported = errors.New("could not verify a trusted fail-closed Computer Use hook in Codex")
 
 // VerifyCodexNativeReviewRegistration reads the current user file without
 // touching credentials, starting Codex, or accepting an unbounded file read.
@@ -58,12 +59,12 @@ func CheckCodexNativeReviewClient(ctx context.Context, executable string) error 
 		return fmt.Errorf("create disposable Codex profile: %w", err)
 	}
 	defer os.RemoveAll(profileDir)
-	profileDir, err = filepath.EvalSymlinks(profileDir)
+	profileDir, err = winpath.EvalLinks(profileDir)
 	if err != nil {
 		return fmt.Errorf("resolve disposable Codex profile: %w", err)
 	}
-	configPath := filepath.Join(profileDir, "config.toml")
-	key, hash, err := writeCodexReviewProbeConfig(configPath)
+	profileTOMLPath := filepath.Join(profileDir, "config.toml")
+	key, hash, err := writeCodexReviewProbeConfig(profileTOMLPath)
 	if err != nil {
 		return err
 	}
@@ -79,12 +80,12 @@ func CheckCodexNativeReviewClient(ctx context.Context, executable string) error 
 	final, err := os.Stat(executable)
 	if err != nil || !os.SameFile(initial, final) || initial.Mode() != final.Mode() ||
 		initial.Size() != final.Size() || !initial.ModTime().Equal(final.ModTime()) {
-		return fmt.Errorf("Codex executable changed during the hook capability check: %w", ErrCodexNativeReviewUnsupported)
+		return fmt.Errorf("executable changed during the Codex hook capability check: %w", ErrCodexNativeReviewUnsupported)
 	}
 	return verifyCodexReviewProbe(result, key, hash)
 }
 
-func writeCodexReviewProbeConfig(configPath string) (key, hash string, err error) {
+func writeCodexReviewProbeConfig(profileTOMLPath string) (key, hash string, err error) {
 	const event = "pre_tool_use"
 	const command = "/usr/bin/true"
 	hash, err = codexCommandHookHashForPlatform("darwin", event, CodexNativeReviewMatcher, map[string]any{
@@ -93,7 +94,7 @@ func writeCodexReviewProbeConfig(configPath string) (key, hash string, err error
 	if err != nil {
 		return "", "", err
 	}
-	key = codexHookStateKey(codexHookStateKeySource(configPath), event, 0, 0)
+	key = codexHookStateKey(codexHookStateKeySource(profileTOMLPath), event, 0, 0)
 	data := fmt.Sprintf(`[features]
 hooks = true
 apps = false
@@ -113,7 +114,7 @@ onFailure = "block"
 [hooks.state.%s]
 trusted_hash = %s
 `, strconv.Quote(CodexNativeReviewMatcher), strconv.Quote(command), strconv.Quote(key), strconv.Quote(hash))
-	if err := os.WriteFile(configPath, []byte(data), 0o600); err != nil {
+	if err := os.WriteFile(profileTOMLPath, []byte(data), 0o600); err != nil {
 		return "", "", fmt.Errorf("write disposable Codex hook profile: %w", err)
 	}
 	return key, hash, nil

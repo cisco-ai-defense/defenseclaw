@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/codesig"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 const (
@@ -76,13 +77,13 @@ func codexReviewExecutable(ctx context.Context, teamID string) (string, error) {
 	if runtime.GOOS != "darwin" || os.Geteuid() == 0 {
 		return "", errors.New("native action review requires an interactive macOS user")
 	}
-	app, err := filepath.EvalSymlinks(codexReviewApp)
+	app, err := winpath.EvalLinks(codexReviewApp)
 	if err != nil || app != codexReviewApp {
 		return "", errors.New("the installed DefenseClaw app is unavailable")
 	}
 	files := CodexNativeReviewAppFiles()
 	executable := files[0]
-	if path, err := filepath.EvalSymlinks(executable); err != nil || path != executable {
+	if path, err := winpath.EvalLinks(executable); err != nil || path != executable {
 		return "", errors.New("the installed DefenseClaw app executable is unavailable")
 	}
 	result := codesig.VerifyDarwin(ctx, app, codesig.Darwin{

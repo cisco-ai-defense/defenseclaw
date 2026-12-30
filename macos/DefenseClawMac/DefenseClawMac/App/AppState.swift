@@ -170,8 +170,8 @@ final class AppState {
 
     var visualMonitoringStatus: (title: String, detail: String?) {
         guard visualMonitoringEnabled else { return ("Off", nil) }
-        guard skydiveRunning else { return ("Waiting for Skydive to open", nil) }
         if visualMonitor.holdingDesktop { return ("Desktop hold", visualMonitor.status) }
+        guard skydiveRunning else { return ("Waiting for Skydive to open", nil) }
         if visualMonitor.active { return ("Monitoring display", visualMonitor.status) }
         return ("Skydive is open", automaticVisualIssue ?? (visualMonitor.status == "Off" ? nil : visualMonitor.status))
     }
@@ -228,10 +228,10 @@ final class AppState {
     }
 
     func stopVisualMonitoring() async {
-        if visualMonitor.isAutomatic {
-            await disableVisualMonitoring()
-        } else {
+        if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {
             await visualMonitor.stop()
+        } else {
+            await disableVisualMonitoring()
         }
     }
 
@@ -267,6 +267,8 @@ final class AppState {
 
     private func updateSkydiveCapture() async {
         automaticVisualIssue = nil
+        await visualMonitor.waitForStop()
+        guard !visualMonitor.holdingDesktop else { return }
         guard shouldMonitorSkydive else {
             if visualMonitor.isAutomatic { await visualMonitor.stop(message: "Off") }
             return

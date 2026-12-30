@@ -3587,7 +3587,7 @@ func mergeOwnedCodexHooks(
 	}
 	if opts.CodexNativeReview != nil {
 		if !writeTrustState {
-			return errors.New("Codex native review requires per-user positional trust")
+			return errors.New("native review requires per-user positional trust in Codex")
 		}
 		if err := checkCodexNativeReviewHookEnabled(hooks, configPath, isManaged); err != nil {
 			return err

@@ -187,7 +187,25 @@ enum OperatorSurfaceGuardContractTests {
         expect(apply.contains("guard applying else { return \"Gateway: "),
                "an applied change keeps the gateway state line")
 
+        try checkSkydiveMonitoringControls(in: state)
         print("OperatorSurfaceGuardContractTests passed")
+    }
+
+    private static func checkSkydiveMonitoringControls(in state: String) throws {
+        let reconcile = try body(of: "private func updateSkydiveCapture() async {", in: state)
+        guard let waitForStop = reconcile.range(of: "await visualMonitor.waitForStop()"),
+              let hold = reconcile.range(of: "guard !visualMonitor.holdingDesktop else { return }"),
+              let presence = reconcile.range(of: "guard shouldMonitorSkydive else {") else {
+            expect(false, "Skydive reconciliation must await teardown and preserve a desktop hold")
+            return
+        }
+        expect(waitForStop.upperBound <= hold.lowerBound && hold.upperBound <= presence.lowerBound,
+               "Skydive reconciliation must check live presence after teardown and never stop a held monitor")
+
+        let menu = try body(of: "func stopVisualMonitoring() async {", in: state)
+        let holdRoute = try body(of: "if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {", in: menu)
+        expect(holdRoute.contains("await visualMonitor.stop()") && !holdRoute.contains("disableVisualMonitoring()"),
+               "the menu control must focus the authenticated review while the desktop is held")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {

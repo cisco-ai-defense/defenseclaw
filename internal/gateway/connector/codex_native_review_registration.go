@@ -75,7 +75,7 @@ func BuildCodexNativeReviewHookCommand(launcherPath, teamID, dataDir, apiAddr st
 		return "", errors.New("native review requires an absolute DefenseClaw hook launcher path")
 	}
 	if len(teamID) != 10 || strings.IndexFunc(teamID, func(r rune) bool {
-		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+		return (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 	}) >= 0 {
 		return "", errors.New("native review requires a valid macOS signing team ID")
 	}

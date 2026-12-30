@@ -24,7 +24,7 @@ final class SkydiveProcessMonitor {
     private var observation: NSKeyValueObservation?
     private var observationID: UUID?
     private var onChange: (@MainActor (Bool) -> Void)?
-    private var lastReported: Bool?
+    private var lastReported: Set<pid_t>?
 
     /// Reports initial presence immediately and later changes on the main actor.
     func start(onChange: @escaping @MainActor (Bool) -> Void) {
@@ -52,14 +52,18 @@ final class SkydiveProcessMonitor {
 
     /// Reads the current workspace snapshot before a caller uses the presence signal.
     func isApplicationRunning() -> Bool {
+        runningApplications().contains { !$0.isTerminated }
+    }
+
+    private func runningApplications() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleIdentifier)
-            .contains { !$0.isTerminated }
     }
 
     private func refresh() {
-        let isRunning = isApplicationRunning()
-        guard lastReported != isRunning else { return }
-        lastReported = isRunning
-        onChange?(isRunning)
+        // Workspace changes can arrive after a replacement process has already launched.
+        let processes = Set(runningApplications().filter { !$0.isTerminated }.map(\.processIdentifier))
+        guard lastReported != processes else { return }
+        lastReported = processes
+        onChange?(!processes.isEmpty)
     }
 }

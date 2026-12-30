@@ -17,6 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/codesig"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 const codexDesktopCLI = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
@@ -93,7 +94,7 @@ func installedCodexReviewClients(selected string) ([]string, error) {
 		if !filepath.IsAbs(path) {
 			return errors.New("found a relative Codex launcher path")
 		}
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := winpath.EvalLinks(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -149,7 +150,7 @@ func nativeCodexReviewExecutable(path string) (string, error) {
 		filepath.Join(filepath.Dir(scopeDir), platform, rel),
 		filepath.Join(packageDir, rel),
 	} {
-		executable, err := filepath.EvalSymlinks(candidate)
+		executable, err := winpath.EvalLinks(candidate)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
