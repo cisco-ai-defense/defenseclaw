@@ -324,7 +324,7 @@ final class VisualMonitor {
                     inputTokens += result.inputTokens
                     return
                 }
-                let accepted = await apply(result)
+                let accepted = await apply(result, image: image)
                 guard generation == session else { return }
                 if accepted {
                     sendNext()
@@ -349,7 +349,7 @@ final class VisualMonitor {
         }
     }
 
-    private func apply(_ result: VisualJevResult) async -> Bool {
+    private func apply(_ result: VisualJevResult, image: CGImage) async -> Bool {
         inputTokens += result.inputTokens
         // A superseded frame must not trigger a hold or consume a newly matched rule.
         if holdsDesktopOnMatch, pending != nil { return true }
@@ -369,12 +369,12 @@ final class VisualMonitor {
             status = "Matched rule \(numbers.joined(separator: ", "))"
         }
         if holdsDesktopOnMatch, !newMatches.isEmpty {
-            return await showDesktopHold(for: newMatches)
+            return await showDesktopHold(for: newMatches, image: image)
         }
         return true
     }
 
-    private func showDesktopHold(for matches: Set<String>) async -> Bool {
+    private func showDesktopHold(for matches: Set<String>, image: CGImage) async -> Bool {
         guard let intent = AuthenticatedActionReviewLock.acquire() else { return false }
         let session = generation
         let holdRevision = UUID()
@@ -394,7 +394,7 @@ final class VisualMonitor {
         let showSkydiveStop = isAutomatic || !NSRunningApplication.runningApplications(
             withBundleIdentifier: SkydiveTaskControl.bundleIdentifier
         ).isEmpty
-        let review = VisualMatchReview(conditions: conditions, showSkydiveStop: showSkydiveStop) { [weak self] decision in
+        let review = VisualMatchReview(conditions: conditions, showSkydiveStop: showSkydiveStop, matchedImage: image) { [weak self] decision in
             Task { await self?.resolveDesktopHold(decision, session: session, revision: holdRevision) }
         }
         guard review.show() else { return false }

@@ -82,9 +82,16 @@ For a manual session that requires intervention, select **Hold foreground clicks
 
 When a rule matches, DefenseClaw pauses capture and uploads, covers the connected displays to intercept ordinary clicks, and requests keyboard focus for the review. Direct Accessibility actions, background automation, and actions already sent to an app can continue.
 
-Choose **Resume desktop clicks** to continue monitoring or **Stop monitoring** to end it and release the hold. **Request Skydive Stop** sends the native Stop request when available. Authenticate with macOS to use these controls. **Request Skydive Stop** also requires [Accessibility](#request-skydive-stop).
+The **Matched screen** preview shows the screenshot that triggered the hold and stays in memory until the hold closes.
 
-DefenseClaw verifies the same signed Skydive process before requesting Stop. A different task can start within that process while authentication is pending. The request runs locally while capture and uploads remain paused. The foreground hold stays open until you choose **Resume desktop clicks** or **Stop monitoring**.
+Authenticate with macOS to use the hold controls. A Skydive hold has two primary controls.
+
+- **Approve and continue task** releases the hold and resumes authorized monitoring so a running task can continue.
+- **Cancel task** requests Skydive’s native Stop while the hold stays in place. It requires [Accessibility](#request-skydive-stop) and an available Stop control. If a different task starts during authentication, the request can affect that task in the same signed Skydive process.
+
+**Cancellation requested in Skydive. Foreground input remains held.** means macOS accepted the Stop request. Choose **Return to desktop** to release the hold and resume authorized monitoring. You can then check in Skydive whether the task ended.
+
+In any hold, **Stop monitoring** ends the monitoring session and releases the hold. A hold without Skydive offers **Resume desktop clicks** to release the hold and continue monitoring.
 
 The app compares frames locally and sends changed screenshots and your conditions to `api.typesafe.ai` over HTTPS. When a request is in flight, it keeps the latest change. Brief intermediate changes can be missed. Visible content can contain personal information. Requests use your TypeSafe account. [TypeSafe data handling](https://help.typesafe.ai/articles/5974925716) · [TypeSafe pricing](https://typesafe.ai/pricing)
 

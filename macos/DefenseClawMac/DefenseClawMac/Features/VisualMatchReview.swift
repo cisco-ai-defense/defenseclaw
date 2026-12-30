@@ -21,8 +21,7 @@ import LocalAuthentication
 final class VisualMatchReview: NSObject, NSWindowDelegate {
     enum Decision { case resume, stop, unavailable }
 
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 615, height: 350),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
+    private let window: NSWindow
     private let status = NSTextField(wrappingLabelWithString: "Authenticate with macOS to continue.")
     private let resumeButton = NSButton()
     private let stopButton = NSButton()
@@ -32,8 +31,10 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     private var authentication: (id: UUID, context: LAContext)?
     private var skydiveStopTask: Task<Void, Never>?
 
-    init(conditions: [String], showSkydiveStop: Bool, onDecision: @escaping (Decision) -> Void) {
+    init(conditions: [String], showSkydiveStop: Bool, matchedImage: CGImage? = nil, onDecision: @escaping (Decision) -> Void) {
         self.onDecision = onDecision
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 615, height: matchedImage == nil ? 350 : 516),
+                          styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
         window.title = "DefenseClaw Desktop Hold"
         window.isReleasedWhenClosed = false
@@ -45,34 +46,56 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         let rule = NSTextField(wrappingLabelWithString: conditions.joined(separator: "\n"))
         rule.maximumNumberOfLines = 4
         let scope = NSTextField(wrappingLabelWithString:
-            "Jev found a match. Capture and uploads are paused. The review takes focus and covers clicks. Direct Accessibility actions and background automation can continue.")
+            "Jev found a match. Capture and uploads are paused. Foreground clicks are held. Direct Accessibility actions and background automation can continue.")
         scope.textColor = .secondaryLabelColor
         status.textColor = .secondaryLabelColor
 
-        resumeButton.title = "Resume desktop clicks"
+        resumeButton.title = showSkydiveStop ? "Approve and continue task" : "Resume desktop clicks"
         resumeButton.setAccessibilityIdentifier("visual-match-review.resume")
-        resumeButton.setAccessibilityLabel("Authenticate to resume desktop clicks")
+        resumeButton.setAccessibilityLabel("Authenticate to \(resumeButton.title.lowercased())")
+        if showSkydiveStop {
+            resumeButton.toolTip = "Release the hold. A running task can continue."
+        }
         resumeButton.action = #selector(requestResume)
         stopButton.title = "Stop monitoring"
         stopButton.setAccessibilityIdentifier("visual-match-review.stop")
         stopButton.setAccessibilityLabel("Authenticate to stop monitoring")
         stopButton.action = #selector(requestStop)
-        skydiveStopButton.title = "Request Skydive Stop"
+        skydiveStopButton.title = "Cancel task"
         skydiveStopButton.setAccessibilityIdentifier("visual-match-review.end-skydive")
-        skydiveStopButton.setAccessibilityLabel("Authenticate to request Skydive Stop")
+        skydiveStopButton.setAccessibilityLabel("Authenticate to cancel the Skydive task")
         skydiveStopButton.toolTip = "Request Skydive’s native Stop. Foreground input remains held."
         skydiveStopButton.action = #selector(requestSkydiveStop)
         for button in [skydiveStopButton, stopButton, resumeButton] {
             button.target = self
             button.bezelStyle = .rounded
         }
+        if showSkydiveStop {
+            stopButton.bezelStyle = .inline
+            stopButton.controlSize = .small
+            window.initialFirstResponder = skydiveStopButton
+        }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let actions = NSStackView(views: showSkydiveStop
-            ? [spacer, skydiveStopButton, stopButton, resumeButton] : [spacer, stopButton, resumeButton])
+            ? [stopButton, spacer, skydiveStopButton, resumeButton] : [spacer, stopButton, resumeButton])
         actions.alignment = .centerY
         actions.spacing = 10
-        let stack = NSStackView(views: [heading, rule, scope, status, actions])
+        var details: [NSView] = [heading, rule]
+        if let matchedImage {
+            let preview = NSImageView(image: NSImage(cgImage: matchedImage, size: .zero))
+            preview.imageScaling = .scaleProportionallyUpOrDown
+            preview.imageAlignment = .alignLeft
+            preview.setAccessibilityLabel("Screen when the rule matched")
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                preview.widthAnchor.constraint(equalToConstant: 300),
+                preview.heightAnchor.constraint(equalToConstant: 142),
+            ])
+            details.append(NSTextField(labelWithString: "Matched screen"))
+            details.append(preview)
+        }
+        let stack = NSStackView(views: details + [scope, status, actions])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -128,7 +151,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     @objc private func requestSkydiveStop() {
         guard canStartDecision else { return }
         setActionsEnabled(false)
-        status.stringValue = "Checking Skydive’s Stop control…"
+        status.stringValue = "Checking whether Skydive can cancel the task…"
         let worker = Task.detached { SkydiveTaskControl.prepareStop() }
         skydiveStopTask = Task { [weak self] in
             let preparation = await withTaskCancellationHandler {
@@ -140,7 +163,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
             self.skydiveStopTask = nil
             switch preparation {
             case .ready(let process):
-                self.authenticate(reason: "request Stop in Skydive") {
+                self.authenticate(reason: "request cancellation in Skydive") {
                     $0.sendSkydiveStop(for: process)
                 }
             case .noStopAvailable:
@@ -187,7 +210,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
 
     private func sendSkydiveStop(for process: SkydiveTaskControl.ProcessIdentity) {
         cover.setAuthenticating(false)
-        status.stringValue = "Requesting Stop in Skydive…"
+        status.stringValue = "Requesting cancellation in Skydive…"
         focus()
         let worker = Task.detached { SkydiveTaskControl.requestStop(for: process) }
         skydiveStopTask = Task { [weak self] in
@@ -205,7 +228,10 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
     private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {
         switch result {
         case .requested:
-            status.stringValue = "Stop requested in Skydive. Foreground input remains held."
+            status.stringValue = "Cancellation requested in Skydive. Foreground input remains held."
+            resumeButton.title = "Return to desktop"
+            resumeButton.setAccessibilityLabel("Authenticate to return to desktop")
+            resumeButton.toolTip = "Release the hold and return control to the desktop."
         case .noStopAvailable:
             status.stringValue = "Skydive’s Stop control is unavailable. No request was sent. Foreground input remains held."
         case .unavailable:

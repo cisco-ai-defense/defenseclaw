@@ -217,6 +217,13 @@ enum OperatorSurfaceGuardContractTests {
         expect(settings.contains("LabeledContent(\"Native Stop\"") && settings.contains("status != .stopAvailable"),
                "Skydive settings must present Stop control availability")
         let review = try source(root, "DefenseClawMac/Features/VisualMatchReview.swift")
+        expect(review.contains("showSkydiveStop ? \"Approve and continue task\" : \"Resume desktop clicks\"") &&
+               review.contains("skydiveStopButton.title = \"Cancel task\""),
+               "Skydive review must present explicit approval and cancellation actions")
+        let monitor = try source(root, "DefenseClawMac/DataLayer/VisualMonitor.swift")
+        expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image)") &&
+               monitor.contains("showDesktopHold(for: newMatches, image: image)") && monitor.contains("matchedImage: image"),
+               "The hold must preview the same image that was classified")
         let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)
         guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop() }"),
               let authenticated = prepare.range(of: "self.authenticate(reason:") else {
@@ -232,9 +239,10 @@ enum OperatorSurfaceGuardContractTests {
                stop.contains("self.showSkydiveStopResult(result)") && !stop.contains("onDecision"),
                "Skydive Stop must use the authenticated process and leave the hold up even when accepted")
         let feedback = try body(of: "private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {", in: review)
-        expect(feedback.contains("Stop requested in Skydive. Foreground input remains held.") &&
+        expect(feedback.contains("Cancellation requested in Skydive. Foreground input remains held.") &&
+               feedback.contains("resumeButton.title = \"Return to desktop\"") &&
                feedback.contains("setActionsEnabled(true)") && !feedback.contains("onDecision"),
-               "The Stop result must leave the authenticated Resume and Stop monitoring actions available")
+               "An accepted cancellation request must leave the hold up with a separate return-to-desktop action")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {
