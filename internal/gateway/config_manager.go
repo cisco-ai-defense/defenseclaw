@@ -228,7 +228,15 @@ type ConfigManager struct {
 	// Reload overlay). The Provider interface's doc contract says
 	// SetEnvConfigPath after Run has started must "still be picked up
 	// on the next Reload"; plain field access would race on that path.
-	envConfigPath atomic.Pointer[string]
+	envConfigPath         atomic.Pointer[string]
+	aidEndpointConfig     atomic.Pointer[aidEndpointConfig]
+	aidEndpointConfigWake chan struct{}
+	// Guarded by mu; invalidates requests spanning an origin or interval change.
+	aidEndpointConfigEpoch    uint64
+	aidEndpointGenerationPath string
+	aidEndpointGeneration     *aidEndpointGenerationState
+	// Guarded by mu; retains trusted AVC values before the API overlay.
+	lastAcceptedAIDEnvConfig config.EnvConfig
 	// emergencyStopDir and emergencyStopOnChange watch the Emergency Stop state
 	// directory on ConfigManager's existing fsnotify watcher (zero extra goroutines).
 	emergencyStopDir      string
@@ -1532,6 +1540,13 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	if m == nil {
 		return nil
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reloadLocked(ctx, reason, assets, admit)
+}
+
+// reloadLocked runs a reload transaction with mu held by the caller.
+func (m *ConfigManager) reloadLocked(ctx context.Context, reason string, assets bool, admit func() (bool, error)) (reloadErr error) {
 	started := time.Now()
 	var applyElapsed, auditElapsed time.Duration
 	hot := true
@@ -1541,8 +1556,6 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 				time.Since(started).Milliseconds(), applyElapsed.Milliseconds(), auditElapsed.Milliseconds())
 		}
 	}()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if admit != nil {
 		load, err := admit()
 		if err != nil || !load {
@@ -1551,6 +1564,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		}
 	}
 
+	wasRejected := m.EnvConfigRejected()
 	oldCfg := m.Current()
 	next, source, err := m.loadStableCandidate(ctx)
 	// The candidate's inline scanner key applies only once it is accepted.
@@ -1680,6 +1694,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 	// hostile env_config is precisely the exfiltration vector the
 	// validate step defends against.
 	var envOverlayErr error
+	var aidEnv config.EnvConfig
 	if envPath := m.getEnvConfigPath(); envPath != "" {
 		env, envErr := config.LoadEnvConfig(envPath)
 		switch {
@@ -1688,6 +1703,7 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			// NewCiscoDefenseClawInspectClient tolerates a trailing
 			// slash; we don't normalise here so the diff engine can
 			// see exactly what's on disk.
+			aidEnv = env
 			next.CiscoAIDefense.Endpoint = env.Endpoint
 			// The AI Defense generation travels with the endpoint, so the
 			// 2.0 contracts switch with the generation this reload
@@ -1755,6 +1771,57 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 			}
 		}
 	}
+	if envOverlayErr != nil && reason == endpointConfigReloadReason {
+		// The retained AVC snapshot cannot adopt this response. Reject the
+		// poll so its candidate is rolled back before it can be persisted.
+		m.setConfigHealth(StateError, envOverlayErr.Error(), map[string]interface{}{
+			"path":       m.path,
+			"generation": m.gen.Load(),
+			"reason":     reason,
+		})
+		return envOverlayErr
+	}
+	if envOverlayErr == nil {
+		m.applyAIDEndpointConfig(next, aidEnv)
+		if next.SecureClientIntegration() && aidEnv.Endpoint != "" {
+			// An otherwise unchanged reload can still change provenance if
+			// AVC explicitly supplies an existing API-derived value.
+			defer func() {
+				if reloadErr == nil {
+					m.lastAcceptedAIDEnvConfig = aidEnv
+				}
+			}()
+		}
+	} else if next.SecureClientIntegration() && next.CiscoAIDefense.ConfigPollInterval() <= 0 {
+		if remote := m.aidEndpointConfig.Load(); remote != nil && remote.origin == next.CiscoAIDefense.Endpoint {
+			// Preserve the active endpoint after an AVC failure, but remove
+			// its API-derived bootstrap values now that polling is disabled.
+			lastAccepted := m.lastAcceptedAIDEnvConfig
+			if lastAccepted.Endpoint != remote.origin {
+				lastAccepted = config.EnvConfig{}
+			}
+			next.CiscoAIDefense.SetAIDefenseGeneration(lastAccepted.AIDefenseGeneration)
+			next.CiscoAIDefense.SetAOProxyEndpoint(lastAccepted.AOProxyEndpoint)
+		}
+	}
+	defer func() {
+		if !next.SecureClientIntegration() {
+			return
+		}
+		if reloadErr != nil {
+			if wasRejected {
+				m.envConfigRejected.Store(true)
+			}
+			return
+		}
+		m.invalidateAIDEndpointGeneration(next)
+		if wasRejected && !m.EnvConfigRejected() {
+			select {
+			case m.aidEndpointConfigWake <- struct{}{}:
+			default:
+			}
+		}
+	}()
 	// managed_enterprise: carry boot-time-derived runtime Gateway
 	// fields forward onto the freshly-loaded snapshot BEFORE we diff.
 	// Extracted into preserveManagedGatewayRuntimeFields so tests can
@@ -2050,6 +2117,14 @@ func (m *ConfigManager) reload(ctx context.Context, reason string, assets bool, 
 		version.BumpGeneration()
 	}
 	m.current.Store(cloneConfig(next))
+	if oldCfg != nil && (oldCfg.CiscoAIDefense.Endpoint != next.CiscoAIDefense.Endpoint ||
+		oldCfg.CiscoAIDefense.ConfigPollInterval() != next.CiscoAIDefense.ConfigPollInterval()) {
+		m.aidEndpointConfigEpoch++
+		select {
+		case m.aidEndpointConfigWake <- struct{}{}:
+		default:
+		}
+	}
 	exportCandidateKey()
 	recordHandEdit(ctx, next, m.path, source.raw)
 	if source.compiledV8 != nil && source.compiledV8.Plan != nil {

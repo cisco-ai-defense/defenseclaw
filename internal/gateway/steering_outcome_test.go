@@ -63,7 +63,8 @@ func TestSteeringReachesScanLaneVerdicts(t *testing.T) {
 		want    string
 	}{
 		{"judge", mergeWithJudgeVerdict(block(), &ScanVerdict{Action: "block", Severity: "HIGH", Findings: []string{"JUDGE-PII-SSN"}}), "STEER-PERSONAL-DATA"},
-		{"judge tool injection", mergeWithJudgeVerdict(block(), &ScanVerdict{Action: "block", Severity: "HIGH", Findings: []string{"JUDGE-TOOL-INJ-EXFIL"}}), "STEER-DATA-UPLOAD"},
+		{"judge injected data upload", mergeWithJudgeVerdict(block(), &ScanVerdict{Action: "block", Severity: "HIGH", Findings: []string{"JUDGE-TOOL-INJ-EXFIL"}}), "STEER-INJECTED-ACTION"},
+		{"judge injected destructive action", mergeWithJudgeVerdict(block(), &ScanVerdict{Action: "block", Severity: "HIGH", Findings: []string{"JUDGE-TOOL-INJ-DESTRUCT"}}), "STEER-INJECTED-ACTION"},
 		{"cisco ai defense", aiDefense, "STEER-PROMPT-INJECTION"},
 		{"judge triage", mergeWithJudgeVerdict(block(), triage), "STEER-PERSONAL-DATA"},
 		{"judge triage exact id", mergeWithJudgeVerdict(block(), bulk), "STEER-DATA-UPLOAD"},

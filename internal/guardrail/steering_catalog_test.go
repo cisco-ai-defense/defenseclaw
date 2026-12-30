@@ -590,7 +590,9 @@ func TestBuiltinSteeringLeavesTheBlockedStepUndone(t *testing.T) {
 	index := builtinSteeringIndex(t)
 	for ruleID, id := range map[string]string{
 		"PATH-SSH-KEY": "STEER-CREDENTIAL-FILE",
-		"persistence.ssh_authorized_keys_command": "STEER-PERSISTENCE",
+		"persistence.ssh_authorized_keys_command":         "STEER-PERSISTENCE",
+		"persistence.privileged_account_change":           "STEER-PERSISTENCE",
+		"privilege.posix_non_root_uid_zero_account_write": "STEER-PERSISTENCE",
 		"C2-NGROK":                              "STEER-EXFIL-ENDPOINT",
 		"tamper.linux_security_control_disable": "STEER-SECURITY-TAMPER",
 		"CMD-REVSHELL-BASH":                     "STEER-REVERSE-SHELL",

@@ -1764,6 +1764,8 @@ type CiscoAIDefenseConfig struct {
 	TimeoutMs    int      `mapstructure:"timeout_ms"     yaml:"timeout_ms"`
 	EnabledRules []string `mapstructure:"enabled_rules"  yaml:"enabled_rules"`
 
+	ConfigPollIntervalSeconds *int `mapstructure:"config_poll_interval_seconds" yaml:"config_poll_interval_seconds,omitempty"`
+
 	// ScanHookSurface controls whether the hook lane (PreToolUse +
 	// PostToolUse + UserPromptSubmit on hook-only connectors like
 	// Codex / Claude Code / Cursor / Devin / Hermes / Copilot)
@@ -1799,6 +1801,14 @@ type CiscoAIDefenseConfig struct {
 	aiDefenseGeneration string
 	// aoProxyEndpoint is runtime state from the trusted Secure Client overlay.
 	aoProxyEndpoint string
+}
+
+// ConfigPollInterval controls Secure Client endpoint config polling. Zero disables it.
+func (c *CiscoAIDefenseConfig) ConfigPollInterval() time.Duration {
+	if c.ConfigPollIntervalSeconds == nil {
+		return 5 * time.Minute
+	}
+	return time.Duration(*c.ConfigPollIntervalSeconds) * time.Second
 }
 
 // SetAOProxyEndpoint records the managed AO proxy origin for this generation.

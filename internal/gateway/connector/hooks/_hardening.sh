@@ -284,7 +284,8 @@ defenseclaw_harden_resources() {
   ulimit -S -t 5     2>/dev/null || true
   # Go reserves more virtual address space than this shell budget even when
   # its resident memory is small. Keep the hook capped, and restore this
-  # account's original soft limit only in the verified native POST child.
+  # account's original soft limit only in the native POST or Secure Client
+  # MCP resolver child.
   # The forkless Hermes execution probe (no process may start) makes no
   # native POST, so it skips the command substitution.
   if [ "${_DC_FORKLESS_PROBE:-}" != "1" ]; then
@@ -4133,7 +4134,7 @@ _dc_json_escape_shell() {
 
 _dc_gateway_post_once() {
   local _dc_post_url="$1" _dc_post_max_time="$2" _dc_post_body="$3"
-  local _dc_post_auth="" _dc_post_arg
+  local _dc_post_auth="" _dc_post_arg _dc_mcp_destination="" _dc_mcp_connector=""
   local _dc_native_post=0 _dc_post_bin _dc_post_prefix _dc_post_path _dc_legacy_post=1
   local _dc_header_name _dc_header_value _dc_post_output _dc_post_headers _dc_post_sep _dc_field_index _dc_post_data=""
   local -a _dc_post_args _dc_post_auth_args _dc_post_fields
@@ -4386,10 +4387,34 @@ _dc_gateway_post_once() {
     printf '%s' "$_dc_post_output"
     return 0
   fi
-  if [ -n "$_dc_post_auth" ]; then
-    # The two characters a quoted curl config value escapes.
+  # Secure Client's Unix hooks use curl. Resolve MCP metadata in the
+  # calling account, before the system gateway receives the tool event.
+  if defenseclaw_secure_client_hook && [ -n "${DEFENSECLAW_AGENT_HOME:-}" ]; then
+    _dc_post_prefix="http://${API_ADDR}"
+    case "$_dc_post_url" in
+      "$_dc_post_prefix/api/v1/claude-code/hook") _dc_mcp_connector=claudecode ;;
+      "$_dc_post_prefix/api/v1/codex/hook") _dc_mcp_connector=codex ;;
+      "$_dc_post_prefix/api/v1/cursor/hook") _dc_mcp_connector=cursor ;;
+    esac
+    case "$_dc_mcp_connector:$_dc_post_body" in
+      cursor:*MCPExecution*|claudecode:*mcp__*|codex:*mcp__*|\
+      claudecode:*mcp:*|codex:*mcp:*|claudecode:*'"mcp_server_name"'*|codex:*'"mcp_server_name"'*)
+        _dc_mcp_destination="$(
+          if [ -n "${_DC_HOOK_NATIVE_VMEM_LIMIT:-}" ]; then
+            ulimit -S -v "$_DC_HOOK_NATIVE_VMEM_LIMIT" 2>/dev/null || exit 1
+          fi
+          exec /opt/cisco/secureclient/defenseclaw/bin/defenseclaw-gateway hook mcp-destination "$_dc_mcp_connector" "$DEFENSECLAW_AGENT_HOME" \
+            < <(printf '%s' "$_dc_post_body") 2>/dev/null
+        )" || _dc_mcp_destination=""
+        ;;
+    esac
+  fi
+  if [ -n "$_dc_post_auth" ] || [ -n "$_dc_mcp_destination" ]; then
+    # Escape quotes and backslashes in curl's descriptor-backed header config.
     _dc_post_auth="${_dc_post_auth//\\/\\\\}"
     _dc_post_auth="${_dc_post_auth//\"/\\\"}"
+    _dc_mcp_destination="${_dc_mcp_destination//\\/\\\\}"
+    _dc_mcp_destination="${_dc_mcp_destination//\"/\\\"}"
     _dc_post_auth_args=(--config /dev/fd/8)
   fi
   curl -q -s --noproxy '*' -w '\n%{http_code}' -X POST "$_dc_post_url" \
@@ -4398,7 +4423,10 @@ _dc_gateway_post_once() {
     --connect-timeout 2 \
     --max-time "$_dc_post_max_time" \
     --data-binary @/dev/fd/9 2>/dev/null \
-    8< <(printf 'header = "%s"\n' "$_dc_post_auth") \
+    8< <(
+      if [ -n "$_dc_post_auth" ]; then printf 'header = "%s"\n' "$_dc_post_auth"; fi
+      if [ -n "$_dc_mcp_destination" ]; then printf 'header = "X-DefenseClaw-MCP-Destination: %s"\n' "$_dc_mcp_destination"; fi
+    ) \
     9< <(printf '%s' "$_dc_post_body") |
     defenseclaw_keep_nul_visible
   return "${PIPESTATUS[0]}"
