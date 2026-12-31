@@ -236,6 +236,7 @@ enum OperatorSurfaceGuardContractTests {
         expect(hold.contains("skydiveProcess: automaticSkydive?()"),
                "Only a hold with an authorized Skydive process may offer Skydive task controls")
         try checkVisualHoldResume(in: monitor, hold: hold, apply: apply)
+        try checkVisualConnectionRecovery(in: monitor)
         let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)
         guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop(for: skydiveProcess) }"),
               let authenticated = prepare.range(of: "self.authenticate(reason:") else {
@@ -300,6 +301,24 @@ enum OperatorSurfaceGuardContractTests {
                result.contains("guard externalForegroundApplication?.processIdentifier == foregroundPID else") &&
                apply.contains("previousMatches.subtract(result.answers.compactMap"),
                "DefenseClaw or a stale foreground frame must not rearm rules, while an external nonmatch can")
+    }
+
+    private static func checkVisualConnectionRecovery(in monitor: String) throws {
+        let transient = try body(of: "private static func isTransientJevFailure(_ error: Error) -> Bool {", in: monitor)
+        expect(transient.contains("case .timedOut, .connectionFailed: true") && transient.contains("default: false"),
+               "Only a TypeSafe timeout or connection failure may retry")
+        let send = try body(of: "private func sendNext() {", in: monitor)
+        let retry = try body(of: "if !hasRetriedTransientFailure, Self.isTransientJevFailure(error) {", in: send)
+        expect(send.contains("request == nil") &&
+               retry.contains("hasRetriedTransientFailure = true") &&
+               retry.contains("try? await clock.sleep(for: .seconds(1))") &&
+               retry.contains("guard !Task.isCancelled, generation == session, captureRevision == revision else { return }") &&
+               retry.contains("request = nil") && retry.contains("sendNext()") && !retry.contains("VisualJevKey"),
+               "One cancellable retry should use the existing session and return to the guarded sender")
+        expect(retry.contains("if pending?.foregroundPID != currentForegroundPID { pending = nil }") &&
+               retry.contains("if pending == nil, currentForegroundPID == foregroundPID { pending = pendingFrame }") &&
+               send.contains("hasRetriedTransientFailure = false") && send.contains("TypeSafe check failed."),
+               "Retry should prefer the newest eligible frame and stop if recovery fails")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {

@@ -43,6 +43,7 @@ final class VisualMonitor {
     private var pending: (frame: VisualFrame, foregroundPID: pid_t)?
     private var submitted: VisualFrame?
     private var request: Task<Void, Never>?
+    private var hasRetriedTransientFailure = false
     private var notifications: [NSObjectProtocol] = []
     private var rules: [VisualJevRule] = []
     private var key = ""
@@ -238,6 +239,7 @@ final class VisualMonitor {
         holdsDesktopOnMatch = false
         status = message
         clearFrameWork()
+        hasRetriedTransientFailure = false
         key = ""
         rules = []
         alert = nil
@@ -337,6 +339,7 @@ final class VisualMonitor {
                 }
                 guard let self, !Task.isCancelled, generation == session, captureRevision == revision else { return }
                 request = nil
+                hasRetriedTransientFailure = false
                 guard allowsCapture else { return }
                 if AuthenticatedActionReviewLock.reviewPending() {
                     if isAutomatic {
@@ -365,6 +368,21 @@ final class VisualMonitor {
                 }
             } catch {
                 guard let self, !Task.isCancelled, generation == session, captureRevision == revision else { return }
+                if !hasRetriedTransientFailure, Self.isTransientJevFailure(error) {
+                    hasRetriedTransientFailure = true
+                    status = "TypeSafe connection interrupted. Retrying once…"
+                    // Keep the request slot during backoff so new frames can replace the queued image.
+                    try? await clock.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, generation == session, captureRevision == revision else { return }
+                    request = nil
+                    submitted = nil
+                    let currentForegroundPID = externalForegroundApplication?.processIdentifier
+                    if pending?.foregroundPID != currentForegroundPID { pending = nil }
+                    if pending == nil, currentForegroundPID == foregroundPID { pending = pendingFrame }
+                    if pending == nil { status = "Waiting for a new display image" }
+                    sendNext()
+                    return
+                }
                 request = nil
                 if isAutomatic, let jevError = error as? VisualJevError, case .reviewPending = jevError {
                     await pauseCaptureForReview()
@@ -378,6 +396,13 @@ final class VisualMonitor {
                 guard VisualDisplayCapture.displayUnderPointer()?.id == displayID else { return }
                 await stop(message: "TypeSafe check failed. \(error.localizedDescription)")
             }
+        }
+    }
+
+    private static func isTransientJevFailure(_ error: Error) -> Bool {
+        switch error as? VisualJevError {
+        case .timedOut, .connectionFailed: true
+        default: false
         }
     }
 

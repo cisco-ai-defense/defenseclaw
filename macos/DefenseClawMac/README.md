@@ -137,7 +137,7 @@ When rules match and the hold is enabled, DefenseClaw pauses screen capture and 
 
 After authentication, DefenseClaw releases the hold when the same Skydive app returns to idle. The notification says whether Skydive accepted Stop or was already idle by the time authentication finished. If DefenseClaw cannot confirm that Skydive is idle, the hold stays open. Choose **Return to desktop** to release it, or **Stop monitoring** to end the session and release it. Either choice requires macOS authentication while the hold is active.
 
-The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. If TypeSafe rejects a request, the app stops monitoring and shows the error.
+The app compares frames locally and keeps screenshots in memory. It sends a new image when the display changes and keeps the latest changed frame while a request is in flight. Brief intermediate changes can be missed. Switching displays discards frames from the previous display. After a connection error or timeout, the app makes one retry within the same monitoring session. If the connection fails again or TypeSafe rejects the request, the app stops monitoring and shows the error. TypeSafe may have processed a request that timed out.
 
 Each request sends one display image and the entered conditions to `https://api.typesafe.ai/v1/systemone` for classification by `jev-1.16.0`. A screenshot can include personal information visible on the display. TypeSafe's image support is experimental. Use **Forget saved key** to remove the credential from Keychain.
 
