@@ -89,9 +89,11 @@ The **Matched screen** preview shows the screenshot that triggered the hold and 
 Authenticate with macOS to use the hold controls. A hold from automatic Skydive monitoring has two primary controls while the same Skydive process is available.
 
 - **Approve and continue task** releases the hold and resumes authorized monitoring so a running task can continue.
-- **Cancel task** requests Skydive’s native Stop while the hold stays in place. It requires [Accessibility](#request-skydive-stop) and an available Stop control. If a different task starts during authentication, the request can affect that task in the same signed Skydive process.
+- **Cancel task** checks that Skydive’s native Stop is available, then asks you to authenticate. It requires [Accessibility](#request-skydive-stop). If a different task starts during authentication, the Stop request can affect that task in the same signed Skydive process.
 
-**Cancellation requested in Skydive. Foreground input remains held.** means macOS accepted the Stop request. Choose **Return to desktop** to release the hold and resume authorized monitoring. You can then check in Skydive whether the task ended.
+After authentication, DefenseClaw releases the hold when it confirms the same Skydive process is idle. If Skydive became idle during authentication, DefenseClaw can return control without sending Stop. A macOS notification can report whether Skydive accepted Stop or was already idle.
+
+If DefenseClaw cannot confirm that Skydive is idle, foreground input stays held. Choose **Check Stop availability** if shown to check again. Choose **Return to desktop** and authenticate to release the hold and resume authorized monitoring.
 
 In any hold, **Stop monitoring** ends the monitoring session and releases the hold. A manual hold offers **Resume desktop clicks** to release the hold and continue monitoring.
 
