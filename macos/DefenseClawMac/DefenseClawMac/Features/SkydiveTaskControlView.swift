@@ -23,14 +23,16 @@ struct SkydiveTaskControlView: View {
     @State private var statusRevision = UUID()
 
     var body: some View {
-        Section("Skydive") {
-            LabeledContent("Native Stop", value: statusText)
+        Group {
+            LabeledContent("Stop control", value: statusText)
                 .accessibilityIdentifier("skydive-task-status")
                 .task { await pollStatus() }
 
-            Button("Request Skydive Stop", action: requestStop)
-                .disabled(status != .stopAvailable || isStopping)
-                .accessibilityIdentifier("skydive-end-task")
+            if status == .stopAvailable {
+                Button("Request Skydive Stop", action: requestStop)
+                    .disabled(isStopping)
+                    .accessibilityIdentifier("skydive-end-task")
+            }
 
             if status == .permissionRequired {
                 Button("Enable Accessibility") {
@@ -47,11 +49,12 @@ struct SkydiveTaskControlView: View {
     }
 
     private var statusText: String {
-        switch status {
+        if isStopping { return "Requesting stop…" }
+        return switch status {
         case .none: "Checking…"
         case .skydiveClosed: "Skydive is closed"
         case .permissionRequired: "Accessibility permission needed"
-        case .stopDisabled: "Disabled"
+        case .stopDisabled: "Stop unavailable"
         case .stopAvailable: "Available"
         case .unavailable: "Availability unknown"
         }

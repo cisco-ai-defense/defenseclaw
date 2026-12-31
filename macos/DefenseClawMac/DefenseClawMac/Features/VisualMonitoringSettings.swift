@@ -37,7 +37,9 @@ struct VisualMonitoringSettings: View {
     @State private var codexRegistration: (scope: String, status: CodexNativeReviewStatus?)?
     @State private var automaticHoldDesktopOnMatch = false
     @State private var holdDesktopOnMatch = false
+    @State private var showsManualSession = false
     @State private var draftRules: [VisualMonitoringRule] = []
+    @FocusState private var focusedRuleID: UUID?
 
     init(showsActionReview: Bool = false) {
         self.showsActionReview = showsActionReview
@@ -46,8 +48,12 @@ struct VisualMonitoringSettings: View {
     private var monitor: VisualMonitor { appState.visualMonitor }
     private var editingPreview: Bool { previewCountdown != nil }
     private var activeRuleCount: Int { draftRules.filter { $0.isActive && !$0.trimmed.prompt.isEmpty }.count }
+    private var hasUnfinishedRules: Bool { draftRules.contains { $0.trimmed.prompt.isEmpty } }
     private var ruleEditingUnavailable: Bool {
         monitor.active || monitor.busy || updatingVisualMonitoring || !appState.visualMonitoringAvailable
+    }
+    private var automaticOptionsChanged: Bool {
+        automaticHoldDesktopOnMatch != appState.automaticVisualHoldEnabled || !apiKey.isEmpty
     }
     private var codexReviewTeam: String { appState.config.raw[Self.codexReviewKey]?.string ?? "" }
     private var codexRegistrationScope: String {
@@ -59,24 +65,11 @@ struct VisualMonitoringSettings: View {
 
     var body: some View {
         Form {
-            if showsActionReview {
-                if appState.installationMutationsAllowed {
-                    SkydiveTaskControlView()
-                }
-                Section("Action Review") {
-                    Text("DefenseClaw opens Action Review when a supported integration holds an action for your decision.")
-                    LabeledContent("Approve or cancel", value: "Decide whether the held action proceeds")
-                    LabeledContent("Take or return control", value: "Available when the integration can hand off its app or tab")
-                    LabeledContent("Skydive", value: "Native action review unavailable")
-                }
-                codexReviewSection
-            }
             if appState.installationMutationsAllowed {
                 automaticScreenMonitoringSection
                 visualRulesSection
-                visualCredentialsSection
-                if !appState.visualMonitoringEnabled {
-                    manualScreenMonitoringSection
+                if !monitor.active && !monitor.holdingDesktop {
+                    visualSetupSection
                 }
             } else {
                 Section("Screen Monitoring") {
@@ -84,11 +77,27 @@ struct VisualMonitoringSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if showsActionReview || !appState.visualMonitoringEnabled && appState.installationMutationsAllowed {
+                Section("Other controls") {
+                    if showsActionReview {
+                        if appState.installationMutationsAllowed {
+                            DisclosureGroup("Skydive task controls") { SkydiveTaskControlView() }
+                        }
+                        DisclosureGroup("Codex Computer Use") { codexReviewControls }
+                    }
+                    if !appState.visualMonitoringEnabled && appState.installationMutationsAllowed {
+                        DisclosureGroup("Manual screen session", isExpanded: $showsManualSession) {
+                            manualScreenMonitoringControls
+                        }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear { loadSavedVisualSettings() }
         .task(id: codexRegistrationRefreshID) { await loadCodexRegistration() }
         .onChange(of: monitor.active) { _, active in
+            if active && !monitor.isAutomatic { showsManualSession = true }
             if !active { holdDesktopOnMatch = false }
         }
         .onChange(of: draftRules) { _, _ in rulesIssue = nil }
@@ -109,10 +118,10 @@ struct VisualMonitoringSettings: View {
         .onDisappear { previewTask?.cancel() }
     }
 
-    private var codexReviewSection: some View {
+    private var codexReviewControls: some View {
         let requested = !codexReviewTeam.isEmpty
-        return Section("Codex Computer Use") {
-            Text("A matching action-mode policy can require macOS authentication before Codex runs the held Computer Use call.")
+        return Group {
+            Text("Require approval before Codex runs a Computer Use call that matches a confirmation policy.")
             LabeledContent("Review request", value: requested ? "Requested" : "Off")
             codexRegistrationStatus
             Text("Relaunch Codex Desktop after saving or clearing the request. Hook registration applies to new sessions.")
@@ -211,30 +220,17 @@ struct VisualMonitoringSettings: View {
     private var automaticScreenMonitoringSection: some View {
         let status = appState.visualMonitoringStatus
         let enabled = appState.visualMonitoringEnabled
-        return Section("Automatic Screen Monitoring") {
+        return Section("Skydive Monitoring") {
             LabeledContent("Status") { Text(verbatim: status.title) }
             if let detail = status.detail {
                 Text(verbatim: detail).foregroundStyle(.secondary)
             }
-            Text("DefenseClaw starts monitoring whenever the Skydive app is running, including when it is idle. Quit Skydive or turn off automatic monitoring to stop. Use a manual session for Codex Computer Use.")
-            Text("DefenseClaw sends changed images of the entire display under the pointer and your active rules directly to TypeSafe for Jev. Images may include your own activity, other apps, and personal or confidential information. TypeSafe charges apply.")
-            Text(VisualJevClient.imageSupportNotice)
-                .foregroundStyle(.secondary)
-            Toggle("Hold foreground clicks when an automatic Skydive rule matches", isOn: $automaticHoldDesktopOnMatch)
-                .disabled(updatingVisualMonitoring || monitor.active || monitor.busy || editingPreview
-                          || !appState.visualMonitoringAvailable)
-            Button(enabled ? "Save Skydive Monitoring Settings" : "Enable Skydive Monitoring and Send to TypeSafe") {
-                Task { await saveAutomaticMonitoring() }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(activeRuleCount == 0 || updatingVisualMonitoring || monitor.active || monitor.busy || editingPreview
-                      || !appState.visualMonitoringAvailable)
             if enabled {
                 if appState.canResumeSkydiveMonitoring {
                     Button("Resume Monitoring") { appState.resumeSkydiveMonitoring() }
                         .disabled(updatingVisualMonitoring)
                 }
-                Button("Turn Off Automatic Monitoring") {
+                Button("Turn Off Skydive Monitoring") {
                     Task { await updateVisualSettings { await appState.disableVisualMonitoring() } }
                 }
                 .disabled(updatingVisualMonitoring || monitor.holdingDesktop || !appState.visualMonitoringAvailable)
@@ -248,44 +244,67 @@ struct VisualMonitoringSettings: View {
             if monitor.active {
                 LabeledContent("Active rules", value: monitor.activeRules.count.formatted())
                 ForEach(monitor.activeRules, id: \.id) { rule in
-                    LabeledContent("Rule \(rule.id.replacingOccurrences(of: "rule_", with: ""))") {
-                        Text(verbatim: rule.prompt)
-                    }
+                    Text(verbatim: rule.prompt)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Stop monitoring to edit visual rules.").foregroundStyle(.secondary)
+                Text(monitor.isAutomatic ? "Turn off Skydive monitoring to edit rules." : "End the manual session to edit rules.")
+                    .foregroundStyle(.secondary)
             } else {
                 LabeledContent("Active rules", value: "\(activeRuleCount) of \(draftRules.count)")
-                if draftRules != appState.visualMonitoringRules {
-                    Text("Save rules to keep these changes. A manual session uses the active rules shown here.")
-                        .foregroundStyle(.secondary)
-                }
                 Group {
                     ForEach($draftRules) { $rule in
                         let id = rule.id
                         let number = (draftRules.firstIndex { $0.id == id } ?? 0) + 1
                         HStack(alignment: .top, spacing: 12) {
-                            TextField("Condition", text: $rule.prompt, axis: .vertical)
-                                .lineLimit(1...4)
-                                .accessibilityLabel("Rule \(number) condition")
-                            Toggle(rule.isActive ? "Active" : "Inactive", isOn: $rule.isActive)
-                                .toggleStyle(.switch)
-                                .accessibilityLabel("Rule \(number) active")
+                            TextField(text: $rule.prompt, prompt: Text("Describe what Jev should look for"), axis: .vertical) {
+                                Text("Rule \(number)")
+                            }
+                            .labelsHidden()
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(1...4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .focused($focusedRuleID, equals: id)
+                            .accessibilityLabel("Rule \(number) condition")
+                            if rule.trimmed.prompt.isEmpty {
+                                Text("Draft").foregroundStyle(.secondary)
+                            } else {
+                                HStack(spacing: 8) {
+                                    Text(rule.isActive ? "Active" : "Inactive")
+                                        .accessibilityHidden(true)
+                                    Toggle("Rule \(number) active", isOn: $rule.isActive)
+                                        .labelsHidden()
+                                        .toggleStyle(.switch)
+                                        .accessibilityLabel("Rule \(number) active")
+                                }
+                                .fixedSize()
+                            }
                             Button(role: .destructive) {
                                 draftRules.removeAll { $0.id == id }
                             } label: {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.borderless)
+                            .help("Remove rule")
                             .accessibilityLabel("Remove rule \(number)")
                         }
                     }
-                    Button("Add rule", systemImage: "plus") { draftRules.append(VisualMonitoringRule(prompt: "")) }
+                    HStack {
+                        Button("Add rule", systemImage: "plus") {
+                            let rule = VisualMonitoringRule(prompt: "")
+                            draftRules.append(rule)
+                            focusedRuleID = rule.id
+                        }
                         .disabled(draftRules.count >= VisualJevClient.maximumRules)
-                    Button("Save rules") { Task { await saveRules() } }
-                        .disabled(draftRules == appState.visualMonitoringRules)
+                        if !hasUnfinishedRules && draftRules != appState.visualMonitoringRules {
+                            Button("Save rules") { Task { await saveRules() } }
+                        }
+                    }
+                    .buttonStyle(.bordered)
                 }
                 .disabled(ruleEditingUnavailable)
-                if activeRuleCount == 0 {
+                if hasUnfinishedRules {
+                    Text("Write a condition or remove the draft before saving.").foregroundStyle(.secondary)
+                } else if activeRuleCount == 0 {
                     Text("Turn on at least one visual rule to start monitoring.").foregroundStyle(.secondary)
                 }
                 if let rulesIssue { Text(rulesIssue).foregroundStyle(.red) }
@@ -293,11 +312,29 @@ struct VisualMonitoringSettings: View {
         }
     }
 
-    private var visualCredentialsSection: some View {
-        Section("TypeSafe key") {
-            SecureField("TypeSafe API key", text: $apiKey)
-            Text("Saving automatic settings or starting a manual session stores the key you enter in macOS Keychain. Leave this field empty to reuse the saved key.")
-                .font(.caption).foregroundStyle(.secondary)
+    private var visualSetupSection: some View {
+        let enabled = appState.visualMonitoringEnabled
+        return Section("TypeSafe Jev") {
+            VStack(alignment: .leading, spacing: 5) {
+                SecureField("TypeSafe API key", text: $apiKey)
+                Text("Leave blank to use the key saved in macOS Keychain.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Toggle("Hold foreground clicks on a Skydive rule match", isOn: $automaticHoldDesktopOnMatch)
+                .disabled(editingPreview || !appState.visualMonitoringAvailable)
+            if !enabled {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("While Skydive is open, including when idle, DefenseClaw sends changed screenshots of the full display under the pointer and active rules to TypeSafe. Images can include personal information. TypeSafe charges apply.")
+                    Text(VisualJevClient.imageSupportNotice).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if !enabled || automaticOptionsChanged {
+                Button(enabled ? "Save Skydive Settings" : "Enable Skydive Monitoring and Send to TypeSafe") {
+                    Task { await saveAutomaticMonitoring() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(hasUnfinishedRules || activeRuleCount == 0 || editingPreview || !appState.visualMonitoringAvailable)
+            }
             Button("Forget saved key") {
                 Task {
                     await updateVisualSettings {
@@ -311,10 +348,9 @@ struct VisualMonitoringSettings: View {
         .disabled(monitor.active || monitor.busy || updatingVisualMonitoring)
     }
 
-    private var manualScreenMonitoringSection: some View {
-        Section("Manual Screen Monitoring") {
-            Text("Start a manual session for this task. It sends changed images of the entire display under the pointer and your active rules to TypeSafe. Images can include activity from your own clicks. Click Stop Manual Session when the task ends.")
-            Text("Click Preview Display, then move the pointer to the display you want to inspect. DefenseClaw takes a local preview after three seconds.")
+    private var manualScreenMonitoringControls: some View {
+        Group {
+            Text("Preview the display under the pointer, then start a session. Changed screenshots and your active rules are sent to TypeSafe and may include your activity.")
             Button("Preview Display") {
                 guard !editingPreview else { return }
                 previewCountdown = 3
@@ -343,7 +379,7 @@ struct VisualMonitoringSettings: View {
             Toggle("Hold foreground clicks when a manual rule matches", isOn: monitor.active
                    ? .constant(monitor.holdsDesktopOnMatch) : $holdDesktopOnMatch)
                 .disabled(monitor.active || monitor.busy || updatingVisualMonitoring)
-            Text("Capture and uploads pause during a hold. Authenticate with macOS to resume clicks or stop monitoring. Actions already underway and background automation may continue.")
+            Text("During a hold, capture pauses. Authenticate to resume clicks. Background actions may continue.")
                 .foregroundStyle(.secondary)
             if monitor.active {
                 Button("Stop Manual Session") { Task { await monitor.stop() } }
@@ -351,7 +387,7 @@ struct VisualMonitoringSettings: View {
             } else {
                 Button("Start Manual Session and Send to TypeSafe") { Task { await startManualSession() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(preview == nil || activeRuleCount == 0 || monitor.busy || editingPreview
+                    .disabled(preview == nil || hasUnfinishedRules || activeRuleCount == 0 || monitor.busy || editingPreview
                               || updatingVisualMonitoring || !appState.visualMonitoringAvailable)
             }
             if !monitor.active && monitor.inputTokens > 0 {
@@ -364,6 +400,7 @@ struct VisualMonitoringSettings: View {
     private func loadSavedVisualSettings() {
         automaticHoldDesktopOnMatch = appState.automaticVisualHoldEnabled
         draftRules = appState.visualMonitoringRules
+        if monitor.active && !monitor.isAutomatic { showsManualSession = true }
     }
 
     private func saveRules() async {

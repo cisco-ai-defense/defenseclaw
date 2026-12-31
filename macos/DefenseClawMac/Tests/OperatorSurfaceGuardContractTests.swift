@@ -188,9 +188,14 @@ enum OperatorSurfaceGuardContractTests {
                "an applied change keeps the gateway state line")
 
         let visualSettings = try source(root, "DefenseClawMac/Features/VisualMonitoringSettings.swift")
-        expect(visualSettings.contains(#"Toggle(rule.isActive ? "Active" : "Inactive", isOn: $rule.isActive)"#) &&
+        expect(visualSettings.contains(#"Text(rule.isActive ? "Active" : "Inactive")"#) &&
+               visualSettings.contains(#"Toggle("Rule \(number) active", isOn: $rule.isActive)"#) &&
                visualSettings.contains(#".accessibilityLabel("Rule \(number) active")"#),
                "Visual rule switches must show the draft state and keep a stable accessibility label")
+        let visualRules = try body(of: "private var visualRulesSection: some View {", in: visualSettings)
+        expect(visualRules.contains("if !hasUnfinishedRules && draftRules != appState.visualMonitoringRules {") &&
+               !visualRules.contains("automaticOptionsChanged"),
+               "Rule edits must be saveable independently of pending TypeSafe or Skydive settings")
 
         try checkSkydiveMonitoringControls(in: state)
         try checkAuthenticatedSkydiveStop(in: root)
@@ -219,7 +224,7 @@ enum OperatorSurfaceGuardContractTests {
 
     private static func checkAuthenticatedSkydiveStop(in root: URL) throws {
         let settings = try source(root, "DefenseClawMac/Features/SkydiveTaskControlView.swift")
-        expect(settings.contains("LabeledContent(\"Native Stop\"") && settings.contains("status != .stopAvailable") &&
+        expect(settings.contains("LabeledContent(\"Stop control\"") && settings.contains("if status == .stopAvailable {") &&
                settings.contains("SkydiveTaskControl.requestStop()") && !settings.contains("requestStopAndWait"),
                "Skydive settings must present Stop control availability")
         let review = try source(root, "DefenseClawMac/Features/VisualMatchReview.swift")

@@ -23,7 +23,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
 
     private let window: NSWindow
     private let preferredContentSize: NSSize
-    private let status = NSTextField(wrappingLabelWithString: "Authenticate with macOS to continue.")
+    private let status = NSTextField(wrappingLabelWithString: "Your decision requires macOS authentication.")
     private let resumeButton = NSButton()
     private let stopButton = NSButton()
     private let skydiveStopButton = NSButton()
@@ -51,12 +51,13 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
 
-        let heading = NSTextField(labelWithString: "Foreground input held")
+        let heading = NSTextField(labelWithString: "Desktop clicks on hold")
         heading.font = .systemFont(ofSize: 23, weight: .semibold)
-        let rule = NSTextField(wrappingLabelWithString: conditions.joined(separator: "\n"))
-        rule.maximumNumberOfLines = 4
+        let ruleHeading = NSTextField(labelWithString: conditions.count == 1 ? "Matched rule" : "Matched rules")
+        let rule = NSTextField(wrappingLabelWithString: conditions.joined(separator: "\n\n"))
+        rule.maximumNumberOfLines = 0
         let scope = NSTextField(wrappingLabelWithString:
-            "Jev found a match. Capture and uploads are paused. Foreground clicks are held. Direct Accessibility actions and background automation can continue.")
+            "Screen capture and uploads are paused. Direct Accessibility actions and background automation can continue.")
         scope.textColor = .secondaryLabelColor
         status.textColor = .secondaryLabelColor
 
@@ -67,9 +68,10 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
             resumeButton.toolTip = "Release the hold. A running task can continue."
         }
         resumeButton.action = #selector(requestResume)
-        stopButton.title = "Stop monitoring"
+        stopButton.title = "Stop monitoring and release"
         stopButton.setAccessibilityIdentifier("visual-match-review.stop")
-        stopButton.setAccessibilityLabel("Authenticate to stop monitoring")
+        stopButton.setAccessibilityLabel("Authenticate to stop monitoring and release desktop clicks")
+        stopButton.toolTip = "End this monitoring session and release desktop clicks."
         stopButton.action = #selector(requestStop)
         skydiveStopButton.title = "Cancel task"
         skydiveStopButton.setAccessibilityIdentifier("visual-match-review.end-skydive")
@@ -80,10 +82,8 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
             button.target = self
             button.bezelStyle = .rounded
         }
-        if showSkydiveStop {
-            stopButton.bezelStyle = .inline
-            stopButton.controlSize = .small
-        }
+        stopButton.bezelStyle = .inline
+        stopButton.controlSize = .small
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let buttons = showSkydiveStop
             ? [stopButton, actionSpacer, skydiveStopButton, resumeButton] : [actionSpacer, stopButton, resumeButton]
@@ -95,7 +95,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         preview.imageAlignment = .alignLeft
         preview.setAccessibilityLabel("Screen when the rule matched")
         matchedPreview = preview
-        let stack = NSStackView(views: [heading, rule, NSTextField(labelWithString: "Matched screen"), preview, scope])
+        let stack = NSStackView(views: [heading, scope, ruleHeading, rule, NSTextField(labelWithString: "Matched screen"), preview])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -179,7 +179,7 @@ final class VisualMatchReview: NSObject, NSWindowDelegate {
         let preferredFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: preferredContentSize))
         let width = min(preferredFrame.width, available.width)
         let height = min(preferredFrame.height, available.height)
-        let compact = width < 470
+        let compact = width < 520
         actionSpacer.isHidden = compact
         actions.orientation = compact ? .vertical : .horizontal
         actions.alignment = compact ? .trailing : .centerY
