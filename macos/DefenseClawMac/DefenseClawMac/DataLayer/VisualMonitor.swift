@@ -48,6 +48,8 @@ final class VisualMonitor {
     private var rules: [VisualJevRule] = []
     private var key = ""
     private var previousMatches: Set<String> = []
+    private var cancelledHold: (rules: Set<String>, displayID: CGDirectDisplayID, settlesAt: ContinuousClock.Instant)?
+    private var cancellationClear: (rules: Set<String>, foregroundPID: pid_t, readyAt: ContinuousClock.Instant)?
     private var alert: ((String) -> Void)?
     private var automaticSkydive: (() -> SkydiveTaskControl.ProcessIdentity?)?
     private var onAutomaticResume: (() -> Void)?
@@ -160,6 +162,9 @@ final class VisualMonitor {
         displayID = display?.id
         clearFrameWork()
         if changedDisplay { previousMatches = [] }
+        if let display, let cancelledHold, display.id != cancelledHold.displayID {
+            self.cancelledHold = nil
+        }
         status = display.map { "Waiting for the first image from \($0.name)" }
             ?? "Waiting for a display under the pointer"
         await capture.stop()
@@ -247,6 +252,7 @@ final class VisualMonitor {
         onAutomaticResume = nil
         resumingDesktopCapture = false
         previousMatches = []
+        cancelledHold = nil
         let center = NSWorkspace.shared.notificationCenter
         notifications.forEach { center.removeObserver($0) }
         notifications = []
@@ -264,6 +270,7 @@ final class VisualMonitor {
         request = nil
         pending = nil
         submitted = nil
+        cancellationClear = nil
     }
 
     private func pauseCaptureForReview() async {
@@ -296,10 +303,19 @@ final class VisualMonitor {
         guard active, !holdingDesktop else { return }
         guard let foregroundPID = externalForegroundApplication?.processIdentifier else {
             pending = nil
+            cancellationClear = nil
             return
         }
+        let changedFrame = !sameFrame(frame, submitted)
+        if let clear = cancellationClear, changedFrame || clear.foregroundPID != foregroundPID {
+            cancellationClear = nil
+            // A single clear result can rearm once its frame has stayed current.
+            if changedFrame, clear.foregroundPID == foregroundPID, clock.now >= clear.readyAt {
+                cancelledHold?.rules.subtract(clear.rules)
+            }
+        }
         if let pending, pending.foregroundPID == foregroundPID, sameFrame(frame, pending.frame) { return }
-        pending = sameFrame(frame, submitted) ? nil : (frame, foregroundPID)
+        pending = changedFrame ? (frame, foregroundPID) : nil
         sendNext()
     }
 
@@ -359,7 +375,7 @@ final class VisualMonitor {
                     sendNext()
                     return
                 }
-                let accepted = await apply(result, image: image)
+                let accepted = await apply(result, image: image, foregroundPID: foregroundPID)
                 guard generation == session else { return }
                 if accepted {
                     sendNext()
@@ -406,17 +422,25 @@ final class VisualMonitor {
         }
     }
 
-    private func apply(_ result: VisualJevResult, image: CGImage) async -> Bool {
+    private func apply(_ result: VisualJevResult, image: CGImage, foregroundPID: pid_t) async -> Bool {
         inputTokens += result.inputTokens
         // A superseded frame must not trigger a hold or consume a newly matched rule.
         if holdsDesktopOnMatch, pending != nil { return true }
         let matches = Set(result.answers.compactMap { $0.value == .match ? $0.key : nil })
-        let newMatches = matches.subtracting(previousMatches)
+        let noMatches = Set(result.answers.compactMap { $0.value == .noMatch ? $0.key : nil })
+        let newMatches = matches.subtracting(previousMatches).subtracting(cancelledHold?.rules ?? [])
+        if let cancelledHold {
+            let clearedRules = cancelledHold.rules.intersection(noMatches)
+            if !clearedRules.isEmpty {
+                let readyAt = max(cancelledHold.settlesAt, clock.now + .seconds(1))
+                cancellationClear = (clearedRules, foregroundPID, readyAt)
+            }
+        }
         if !newMatches.isEmpty {
             let rules = newMatches.sorted().map { $0.replacingOccurrences(of: "rule_", with: "") }
             alert?("Rule \(rules.joined(separator: ", ")) matched the display under the pointer.")
         }
-        previousMatches.subtract(result.answers.compactMap { $0.value == .noMatch ? $0.key : nil })
+        previousMatches.subtract(noMatches)
         previousMatches.formUnion(matches)
         // Avoid changing visible UI for every upload, which would itself change the capture.
         if matches.isEmpty {
@@ -451,7 +475,9 @@ final class VisualMonitor {
         let returnApplication = externalForegroundApplication
         let review = VisualMatchReview(conditions: conditions, skydiveProcess: automaticSkydive?(), matchedImage: image) { [weak self] decision in
             Task {
-                await self?.resolveDesktopHold(decision, session: session, revision: holdRevision, returnTo: returnApplication)
+                await self?.resolveDesktopHold(
+                    decision, session: session, revision: holdRevision, returnTo: returnApplication, heldMatches: matches
+                )
             }
         }
         guard review.show() else { return false }
@@ -461,13 +487,18 @@ final class VisualMonitor {
     }
 
     private func resolveDesktopHold(
-        _ decision: VisualMatchReview.Decision, session: UUID, revision: UUID, returnTo application: NSRunningApplication?
+        _ decision: VisualMatchReview.Decision, session: UUID, revision: UUID,
+        returnTo application: NSRunningApplication?, heldMatches: Set<String>
     ) async {
         guard generation == session, captureRevision == revision, let review = desktopReview else { return }
         switch decision {
         case .resume, .taskCancelled, .taskAlreadyIdle:
             let rearm = allowsCapture ? nil : onAutomaticResume
             let receipt = alert
+            if decision != .resume, let displayID {
+                let cancelledRules = heldMatches.union(cancelledHold?.rules ?? [])
+                cancelledHold = (cancelledRules, displayID, clock.now + .seconds(3))
+            }
             review.dismiss()
             desktopReview = nil
             desktopCaptureBarrier = nil

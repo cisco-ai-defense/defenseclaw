@@ -187,6 +187,11 @@ enum OperatorSurfaceGuardContractTests {
         expect(apply.contains("guard applying else { return \"Gateway: "),
                "an applied change keeps the gateway state line")
 
+        let visualSettings = try source(root, "DefenseClawMac/Features/VisualMonitoringSettings.swift")
+        expect(visualSettings.contains(#"Toggle(rule.isActive ? "Active" : "Inactive", isOn: $rule.isActive)"#) &&
+               visualSettings.contains(#".accessibilityLabel("Rule \(number) active")"#),
+               "Visual rule switches must show the draft state and keep a stable accessibility label")
+
         try checkSkydiveMonitoringControls(in: state)
         try checkAuthenticatedSkydiveStop(in: root)
         print("OperatorSurfaceGuardContractTests passed")
@@ -222,10 +227,10 @@ enum OperatorSurfaceGuardContractTests {
                review.contains("skydiveStopButton.title = \"Cancel task\""),
                "Skydive review must present explicit approval and cancellation actions")
         let monitor = try source(root, "DefenseClawMac/DataLayer/VisualMonitor.swift")
-        expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image)") &&
+        expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image, foregroundPID: foregroundPID)") &&
                monitor.contains("showDesktopHold(for: newMatches, image: image)") && monitor.contains("matchedImage: image"),
                "The hold must preview the same image that was classified")
-        let apply = try body(of: "private func apply(_ result: VisualJevResult, image: CGImage) async -> Bool {", in: monitor)
+        let apply = try body(of: "private func apply(_ result: VisualJevResult, image: CGImage, foregroundPID: pid_t) async -> Bool {", in: monitor)
         expect(apply.contains("let newMatches = matches.subtracting(previousMatches)") &&
                apply.components(separatedBy: "showDesktopHold(").count == 2 &&
                apply.contains("return await showDesktopHold(for: newMatches, image: image)"),
@@ -299,8 +304,22 @@ enum OperatorSurfaceGuardContractTests {
         expect(foreground.contains("app.processIdentifier != ProcessInfo.processInfo.processIdentifier") &&
                receive.contains("guard let foregroundPID = externalForegroundApplication?.processIdentifier") &&
                result.contains("guard externalForegroundApplication?.processIdentifier == foregroundPID else") &&
-               apply.contains("previousMatches.subtract(result.answers.compactMap"),
+               apply.contains("previousMatches.subtract(noMatches)"),
                "DefenseClaw or a stale foreground frame must not rearm rules, while an external nonmatch can")
+        let cancel = try body(of: "if decision != .resume, let displayID {", in: resume)
+        expect(hold.contains("heldMatches: matches") && cancel.contains("heldMatches.union(cancelledHold?.rules ?? [])") &&
+               apply.contains("matches.subtracting(previousMatches).subtracting(cancelledHold?.rules ?? [])"),
+               "Only a verified cancellation should suppress the rules from its own hold")
+        expect(apply.contains("cancelledHold.rules.intersection(noMatches)") &&
+               apply.contains("max(cancelledHold.settlesAt, clock.now + .seconds(1))") &&
+               receive.contains("changedFrame || clear.foregroundPID != foregroundPID") &&
+               receive.contains("changedFrame, clear.foregroundPID == foregroundPID, clock.now >= clear.readyAt") &&
+               receive.contains("cancelledHold?.rules.subtract(clear.rules)"),
+               "A single current nonmatch should rearm after settling while a transient frame or focus change should not")
+        let clearFrameWork = try body(of: "private func clearFrameWork() {", in: monitor)
+        expect(follow.contains("display.id != cancelledHold.displayID") &&
+               clearFrameWork.contains("cancellationClear = nil") && !clearFrameWork.contains("cancelledHold = nil"),
+               "A capture restart should discard unconfirmed clears and preserve cancellation on the same display")
     }
 
     private static func checkVisualConnectionRecovery(in monitor: String) throws {

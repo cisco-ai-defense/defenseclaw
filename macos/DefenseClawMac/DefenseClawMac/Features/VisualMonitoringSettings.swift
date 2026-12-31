@@ -267,7 +267,7 @@ struct VisualMonitoringSettings: View {
                             TextField("Condition", text: $rule.prompt, axis: .vertical)
                                 .lineLimit(1...4)
                                 .accessibilityLabel("Rule \(number) condition")
-                            Toggle("Active", isOn: $rule.isActive)
+                            Toggle(rule.isActive ? "Active" : "Inactive", isOn: $rule.isActive)
                                 .toggleStyle(.switch)
                                 .accessibilityLabel("Rule \(number) active")
                             Button(role: .destructive) {

@@ -93,6 +93,8 @@ Authenticate with macOS to use the hold controls. A hold from automatic Skydive 
 
 After authentication, DefenseClaw releases the hold when it confirms the same Skydive process is idle. If Skydive became idle during authentication, DefenseClaw can return control without sending Stop. A macOS notification can report whether Skydive accepted Stop or was already idle.
 
+On the same display, the rules from a canceled review can open another hold after the matching condition has cleared. Other rules can still open a review.
+
 If DefenseClaw cannot confirm that Skydive is idle, foreground input stays held. Choose **Check Stop availability** if shown to check again. Choose **Return to desktop** and authenticate to release the hold and resume authorized monitoring.
 
 In any hold, **Stop monitoring** ends the monitoring session and releases the hold. A manual hold offers **Resume desktop clicks** to release the hold and continue monitoring.
