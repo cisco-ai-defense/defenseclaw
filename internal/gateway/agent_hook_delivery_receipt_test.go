@@ -22,6 +22,7 @@ import (
 
 	"github.com/defenseclaw/defenseclaw/internal/audit"
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
 	"github.com/defenseclaw/defenseclaw/internal/managed"
 	"github.com/defenseclaw/defenseclaw/internal/observability"
@@ -823,6 +824,87 @@ func TestManagedHookMissingReceiptRecordsOnlyKnownEnforcement(t *testing.T) {
 				t.Fatalf("policy block reason = %q, want policy", got.Reason)
 			}
 		})
+	}
+}
+
+func TestCodexPendingReviewReceiptKeepsAuditAndCorrelation(t *testing.T) {
+	for _, toolName := range []string{"mcp__cua_repl__js", "Bash"} {
+		t.Run(toolName, func(t *testing.T) {
+			installDefaultProfileConnector(t, "codex")
+			store, logger := testStoreAndLogger(t)
+			cfg := &config.Config{}
+			cfg.Guardrail.Mode = "action"
+			cfg.Guardrail.Connector = "codex"
+			api := NewAPIServer("127.0.0.1:0", NewSidecarHealth(), nil, store, logger, cfg)
+			useHookRuntimeForTest(t, "codex", func() agentHookResponse {
+				review := true
+				return agentHookResponse{Action: "alert", RawAction: "confirm", Mode: "action", Severity: "HIGH", CodexNativeReview: &review}
+			})
+			toolInput := `{"code":"nodeRepl.write('hold')"}`
+			if toolName == "Bash" {
+				toolInput = `{"command":"echo ok"}`
+			}
+			body := `{"hook_event_name":"PreToolUse","session_id":"review-session","turn_id":"review-turn","tool_use_id":"review-call","tool_name":` + strconv.Quote(toolName) + `,"tool_input":` + toolInput + `,"cwd":"/tmp"}`
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/codex/hook",
+				strings.NewReader(body+hookexec.HookDeliveryReceiptReviewPending))
+			setTestCodexHookBinding(req, "PreToolUse", defaultTestCodexHookContract)
+			req.Header.Set(hookexec.HookDeliveryReceiptHeader, "1")
+			req.Header.Set(hookexec.HookDeliveryPayloadBytesHeader, strconv.Itoa(len(body)))
+			reply := &recordFullDuplexStatusWriter{ResponseRecorder: httptest.NewRecorder()}
+			api.handleAgentHook("codex").ServeHTTP(reply, req)
+			line, confirmation, _ := strings.Cut(reply.Body.String(), "\n")
+			if reply.finalStatus != http.StatusOK || !strings.Contains(line, `"action":"alert"`) {
+				t.Fatalf("wire proposal status=%d body=%q", reply.finalStatus, line)
+			}
+			row := soleHookDecisionForTest(t, store)
+			extra, _ := row.Structured["extra"].(map[string]any)
+			key := preToolDecisionKey{caller: copilotDedupeScope(t.Context()), connector: "codex", session: "review-session", toolUse: "review-call"}
+			retained := api.preToolDecided(t.Context(), key)
+			if toolName == "mcp__cua_repl__js" {
+				action, _ := row.Structured["action"].(string)
+				if confirmation != hookexec.HookDeliveryConfirmed || action != "confirm" || row.Enforced ||
+					extra["codex_native_review_pending"] != "true" || !retained || hookDecisionV8Outcome(action, "ok") != observability.OutcomePartial {
+					t.Fatalf("confirmation=%q audit=%+v retained=%v, want pending and correlated", confirmation, row, retained)
+				}
+			} else if len(confirmation) != 0 || row.Structured["action"] != hookActionUnconfirmed || row.Enforced ||
+				extra["codex_native_review_pending"] != nil || retained {
+				t.Fatalf("confirmation=%q audit=%+v, want unconfirmed for a different tool", confirmation, row)
+			}
+		})
+	}
+}
+
+func TestCodexPendingReviewReceiptRejectsOtherScopes(t *testing.T) {
+	req := agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse", ToolName: "mcp__cua_repl__js",
+		SessionID: "s", TurnID: "t", ToolInvocationID: "c",
+		CorrelationOrigins: map[connector.CorrelationTarget]connector.CorrelationOrigin{connector.CorrelationTargetTool: connector.CorrelationOriginReported}}
+	review := true
+	proposal := agentHookResponse{Action: "alert", Mode: "action", CodexNativeReview: &review}
+	perUser := &APIServer{scannerCfg: &config.Config{}}
+	if !perUser.acceptsCodexPendingReviewReceipt(t.Context(), req, proposal) {
+		t.Fatal("an exact per-user Codex review must accept the pending receipt")
+	}
+	if audited := perUser.deliveredHookDecision("codex", proposal, hookexec.HookDeliveryReceiptReviewPending); !audited.SuppressNotification {
+		t.Fatal("a pending local review must leave notification to the review window")
+	}
+	managed := &APIServer{scannerCfg: &config.Config{DeploymentMode: "managed_enterprise", Enterprise: config.EnterpriseConfig{Profile: "standalone"}}}
+	sandbox := sandboxauth.WithRequest(t.Context(), sandboxauth.Binding{ID: "sandbox-binding", Connector: "codex"}, nil)
+	if managed.acceptsCodexPendingReviewReceipt(t.Context(), req, proposal) || perUser.acceptsCodexPendingReviewReceipt(sandbox, req, proposal) {
+		t.Fatal("enterprise and sandbox hooks must not acknowledge pending local reviews")
+	}
+	for _, mutate := range []func(*agentHookRequest, *agentHookResponse){
+		func(req *agentHookRequest, _ *agentHookResponse) { req.ConnectorName = "claudecode" },
+		func(req *agentHookRequest, _ *agentHookResponse) { req.HookEventName = "PostToolUse" },
+		func(req *agentHookRequest, _ *agentHookResponse) { req.ToolInvocationID = "" },
+		func(_ *agentHookRequest, proposal *agentHookResponse) { proposal.Action = "block" },
+		func(_ *agentHookRequest, proposal *agentHookResponse) { proposal.Mode = "observe" },
+		func(_ *agentHookRequest, proposal *agentHookResponse) { proposal.CodexNativeReview = nil },
+	} {
+		invalidReq, invalidProposal := req, proposal
+		mutate(&invalidReq, &invalidProposal)
+		if perUser.acceptsCodexPendingReviewReceipt(t.Context(), invalidReq, invalidProposal) {
+			t.Fatalf("accepted pending review for request=%+v proposal=%+v", invalidReq, invalidProposal)
+		}
 	}
 }
 

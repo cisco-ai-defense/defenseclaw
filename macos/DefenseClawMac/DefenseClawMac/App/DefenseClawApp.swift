@@ -28,6 +28,7 @@ struct DefenseClawApp: App {
     @State private var appState: AppState
 
     init() {
+        ActionReviewWindow.runIfRequested()
         CLIProcessGroupLauncher.execIfRequested()
         GatewayAdministratorClient.removeRetiredPreferences()
         let state = AppState()
@@ -207,6 +208,9 @@ private struct MenuBarIcon: View {
         case .paused:
             Image("MenuBarShield")
             Image(systemName: "pause.fill")
+        }
+        if appState.visualMonitor.active {
+            Image(systemName: "dot.radiowaves.left.and.right")
         }
     }
 }

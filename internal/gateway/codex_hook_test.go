@@ -1358,6 +1358,40 @@ func TestEvaluateCodexHook_HILTPermissionRequestAbstains(t *testing.T) {
 	}
 }
 
+func TestCodexNativeReviewUsesEffectivePolicyForExactInvocation(t *testing.T) {
+	cua := codexHookRequest{HookEventName: "PreToolUse", ToolName: "mcp__cua_repl__js", SessionID: "s", TurnID: "t", ToolUseID: "c"}
+	shell := cua
+	shell.ToolName = "Bash"
+	unbound := cua
+	unbound.ToolUseID = ""
+	for _, tt := range []struct {
+		name, mode, effective, action string
+		request                       codexHookRequest
+		requested, receiver           bool
+		present, review, unavailable  bool
+	}{
+		{"bound confirm", "action", "confirm", "alert", cua, true, true, true, true, false},
+		{"ordinary hook fails closed", "action", "confirm", "alert", cua, true, false, false, false, true},
+		{"disabled stays advisory", "action", "confirm", "alert", cua, false, false, true, false, false},
+		{"observe", "observe", "confirm", "allow", cua, true, false, true, false, false},
+		{"ordinary alert", "action", "alert", "alert", cua, true, false, true, false, false},
+		{"block precedence", "action", "confirm", "block", cua, true, true, true, false, false},
+		{"shell", "action", "confirm", "alert", shell, true, false, false, false, false},
+		{"missing call id fails closed", "action", "confirm", "alert", unbound, true, true, false, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tt.receiver {
+				ctx = context.WithValue(ctx, codexNativeReviewReceiverKey{}, true)
+			}
+			value, unavailable := codexNativeReviewDisposition(ctx, tt.request, tt.effective, tt.action, tt.mode, tt.requested)
+			if (value != nil) != tt.present || (value != nil && *value != tt.review) || unavailable != tt.unavailable {
+				t.Fatalf("got review=%v unavailable=%v, want present=%v review=%v unavailable=%v", value, unavailable, tt.present, tt.review, tt.unavailable)
+			}
+		})
+	}
+}
+
 func TestEvaluateCodexHook_TerminalMCPAddBlocked(t *testing.T) {
 	cfg := &config.Config{AssetPolicy: config.DefaultAssetPolicy()}
 	cfg.Guardrail.Mode = "action"

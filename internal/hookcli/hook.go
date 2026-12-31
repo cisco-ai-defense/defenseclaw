@@ -58,6 +58,8 @@ func NewHookCmd() *cobra.Command {
 		event             string
 		hookContractID    string
 		hookSurface       string
+		codexReviewTeamID string
+		codexReviewData   string
 		apiAddr           string
 		failMode          string
 		inputFile         string
@@ -86,7 +88,7 @@ func NewHookCmd() *cobra.Command {
 			}
 			if executionProbe {
 				if connector != "hermes" || event != "" || hookContractID != "" || hookSurface != "" ||
-					apiAddr != "" || failMode != "" || inputFile != "" || enterpriseManaged || foreignHookCheck {
+					apiAddr != "" || failMode != "" || inputFile != "" || enterpriseManaged || foreignHookCheck || codexReviewTeamID != "" || codexReviewData != "" {
 					return fmt.Errorf("hermes execution probe requires the exact registered command")
 				}
 				// cmd/defenseclaw-hook reaches this only after the protected
@@ -103,6 +105,15 @@ func NewHookCmd() *cobra.Command {
 			}
 			if !enterpriseManaged && implicitEnterpriseManagedHook() {
 				enterpriseManaged = true
+			}
+			nativeReview := codexReviewTeamID != "" || codexReviewData != ""
+			if nativeReview {
+				if runtime.GOOS != "darwin" || connector != "codex" || event != "PreToolUse" || enterpriseManaged {
+					return hookFailure(HookFailureContext{Connector: connector}, fmt.Errorf("native review requires a per-user macOS Codex PreToolUse hook"))
+				}
+				if codexReviewTeamID == "" || !filepath.IsAbs(codexReviewData) || filepath.Clean(codexReviewData) != codexReviewData || !numericLoopbackEndpoint(apiAddr) {
+					return hookFailure(HookFailureContext{Connector: connector}, fmt.Errorf("native review requires a pinned signing team, data directory and loopback gateway address"))
+				}
 			}
 			if enterpriseManaged && runtime.GOOS == "windows" {
 				// Keep managed diagnostics off the agent-visible streams when
@@ -128,7 +139,7 @@ func NewHookCmd() *cobra.Command {
 			var stdin io.Reader
 			var watchdog *hookexec.AnswerWatchdog
 			if inputFile == "" {
-				stdin, watchdog = armHookAnswerWatchdog(connector, event, failMode, hookSurface, enterpriseManaged, secureClient, startedAt, exit)
+				stdin, watchdog = armHookAnswerWatchdog(connector, event, failMode, hookSurface, enterpriseManaged, secureClient, startedAt, exit, codexReviewData)
 			}
 			if enterpriseManaged && prepareEnterpriseManagedHookRuntime(connector) {
 				endHookBeforeRun(watchdog)
@@ -138,7 +149,22 @@ func NewHookCmd() *cobra.Command {
 				endHookBeforeRun(watchdog)
 				return nil
 			}
-			opts := buildHookOptionsForCall(connector, event, apiAddr, failMode, enterpriseManaged, secureClient)
+			var opts hookexec.Options
+			if nativeReview {
+				opts = hookexec.Options{
+					Connector: connector, Event: event, APIAddr: apiAddr,
+					Home: codexReviewData, HookDir: filepath.Join(codexReviewData, "hooks"),
+					FailMode: "closed", StrictAvailability: true,
+					CodexNativeReviewTeamID: codexReviewTeamID, CodexNativeReviewBound: true,
+					CodexNativeReviewStillEnabled: func() bool {
+						cfg, dir, err := LoadHookRuntimeConfig(hookRuntimeConfigPath(codexReviewData))
+						return err == nil && cfg != nil && pathidentity.Same(dir, codexReviewData) &&
+							cfg.Connectors.Codex.NativeReviewTeamID == codexReviewTeamID
+					},
+				}
+			} else {
+				opts = buildHookOptionsForCall(connector, event, apiAddr, failMode, enterpriseManaged, secureClient)
+			}
 			opts.StartedAt = startedAt
 			opts.Exit = exit
 			opts.AnswerWatchdog = watchdog
@@ -188,6 +214,8 @@ func NewHookCmd() *cobra.Command {
 	cmd.Flags().StringVar(&event, "event", "", "agent hook event name (selects the request deadline; inferred when omitted)")
 	cmd.Flags().StringVar(&hookContractID, "hook-contract", "", "installer-bound connector hook contract")
 	cmd.Flags().StringVar(&hookSurface, "hook-surface", "", "hook dialect the invoking hook configuration speaks (per connector; kiro: v3, copilot: vscode-local)")
+	cmd.Flags().StringVar(&codexReviewTeamID, "codex-native-review-team-id", "", "pin the macOS Action Review app signing team for Codex Computer Use")
+	cmd.Flags().StringVar(&codexReviewData, "codex-native-review-data-dir", "", "pin the installed hook data directory for Codex Computer Use")
 	cmd.Flags().StringVar(&apiAddr, "api-addr", "", "gateway host:port (defaults to the hook sidecar / local gateway)")
 	cmd.Flags().StringVar(&failMode, "fail-mode", "", "managed response-failure policy (per-user hooks always close)")
 	cmd.Flags().StringVar(&inputFile, "input-file", "", "Cursor Windows adapter payload file")
@@ -199,6 +227,8 @@ func NewHookCmd() *cobra.Command {
 	_ = cmd.Flags().MarkHidden("defenseclaw-execution-probe")
 	_ = cmd.Flags().MarkHidden("hook-contract")
 	_ = cmd.Flags().MarkHidden("hook-surface")
+	_ = cmd.Flags().MarkHidden("codex-native-review-team-id")
+	_ = cmd.Flags().MarkHidden("codex-native-review-data-dir")
 	_ = cmd.Flags().MarkHidden("enterprise-managed")
 	_ = cmd.MarkFlagRequired("connector")
 	// A flag the hook does not know (or a malformed value) fails before
@@ -254,7 +284,7 @@ func newHookSessionFactsCmd() *cobra.Command {
 // descriptor, account and sidecar reads before Run count against the call's
 // budget too (GAP-0155). It returns the hook's stdin, the payload read
 // followed by the rest, so Run reads exactly what the agent wrote.
-func armHookAnswerWatchdog(connectorName, event, failMode, surface string, managed, secureClient bool, startedAt time.Time, exit func(int)) (io.Reader, *hookexec.AnswerWatchdog) {
+func armHookAnswerWatchdog(connectorName, event, failMode, surface string, managed, secureClient bool, startedAt time.Time, exit func(int), boundDataDir string) (io.Reader, *hookexec.AnswerWatchdog) {
 	payload, _ := io.ReadAll(io.LimitReader(os.Stdin, hookexec.DefaultMaxBody+1))
 	// A Windows PowerShell wrapper can put a UTF-8 byte order mark ahead of
 	// the JSON (GAP-2449): every reader after this one sees the payload
@@ -275,7 +305,10 @@ func armHookAnswerWatchdog(connectorName, event, failMode, surface string, manag
 		// The data directory whose install lock closes the call's early
 		// answer (GAP-0862); Run's own home replaces it when Run adopts the
 		// watchdog. DEFENSECLAW_HOME counts, as for Run.
-		opts.Home = config.DefaultDataPath()
+		opts.Home = boundDataDir
+		if opts.Home == "" {
+			opts.Home = config.DefaultDataPath()
+		}
 		// The registered command may still carry --fail-mode open from an
 		// earlier release. A per-user timeout must never allow the event.
 		opts.FailMode = "closed"
@@ -855,6 +888,16 @@ func HookIsLoopbackAddr(addr string) bool {
 		return ip.IsLoopback()
 	}
 	return false
+}
+
+func numericLoopbackEndpoint(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	value, err := strconv.ParseUint(port, 10, 16)
+	return ip != nil && ip.IsLoopback() && err == nil && value != 0
 }
 
 // applySecureClientHookFailOpen opens a Secure Client hook: one on a Secure

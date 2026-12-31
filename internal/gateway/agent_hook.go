@@ -218,6 +218,7 @@ type agentHookResponse struct {
 	WouldBlock             bool                   `json:"would_block"`
 	AdditionalContext      string                 `json:"additional_context,omitempty"`
 	HookOutput             map[string]interface{} `json:"hook_output,omitempty"`
+	CodexNativeReview      *bool                  `json:"codex_native_review,omitempty"`
 	// KernelBlocksTold are the ids of the kernel denials the answer told the
 	// agent of, for the audit row (kernel_blocks_told); never on the wire.
 	KernelBlocksTold []string `json:"-"`
@@ -619,6 +620,11 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.recordConnectorHookRejection(r.Context(), connectorName, boundEvent, "event_outside_contract", int64(len(b)))
 				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Codex hook event is not registered by protected runtime contract", "reason": hookexec.MalformedHookPayloadReason})
 				return
+			}
+			if protocol := r.Header.Values(hookexec.CodexNativeReviewHeader); len(protocol) == 1 && protocol[0] == "1" &&
+				boundEvent == "PreToolUse" && boundContract == "codex-hooks-v4" && connector.IsLoopback(r) &&
+				authenticatedHookConnector(r.Context()) == "codex" {
+				r = r.WithContext(context.WithValue(r.Context(), codexNativeReviewReceiverKey{}, true))
 			}
 		}
 		if header := r.Header.Get(hookpaths.Header); header != "" {
@@ -1482,6 +1488,7 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			preKey, preNoted = a.notePreToolDecision(ctx, req, wireResp)
 			body := a.hookAnswerBody(ctx, profile, connectorName, req,
 				a.hermesWireBlockText(ctx, connectorName, req, wireResp), "")
+			delivery.acceptsPendingReview = a.acceptsCodexPendingReviewReceipt(ctx, req, wireResp)
 			attemptedWrite = true
 			receipt := func() string {
 				resume := pauseHookRunSlot(ctx)
@@ -1495,6 +1502,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			} else {
 				resp = a.deliveredHookDecision(connectorName, resp, receipt)
 				capacityReceipt = &hookCapacityReceipt{line: receipt}
+			}
+			if receipt == hookexec.HookDeliveryReceiptReviewPending {
+				auditExtra = mergeHookEnvelopeExtra(auditExtra, map[string]string{"codex_native_review_pending": "true"})
 			}
 			delivered := resp
 			answered = &delivered
@@ -2388,6 +2398,9 @@ func renderAgentHookResponseForProfile(profile connector.HookProfile, resp agent
 			fieldName = hookOutputFieldName(profile.Name)
 		}
 		out[fieldName] = resp.HookOutput
+	}
+	if profile.Name == "codex" && resp.CodexNativeReview != nil {
+		out["codex_native_review"] = *resp.CodexNativeReview && action == "alert"
 	}
 	// Surface the unified-pipeline correlation keys so hook scripts
 	// + downstream tooling can pivot HTTP responses on the same

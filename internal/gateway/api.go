@@ -96,11 +96,12 @@ type APIServer struct {
 	onRouteKeyRotated func()
 	// modelUsage is the local usage store behind GET /usage (nil until the
 	// sidecar binds it; the store itself reports whether it is on).
-	modelUsage atomic.Pointer[usageQuerierBox]
-	health     *SidecarHealth
-	client     *Client
-	store      *audit.Store
-	logger     *audit.Logger
+	modelUsage              atomic.Pointer[usageQuerierBox]
+	health                  *SidecarHealth
+	codexNativeReviewStatus func() codexNativeReviewStatus
+	client                  *Client
+	store                   *audit.Store
+	logger                  *audit.Logger
 	// protectedFiles is the sidecar's protected-file watch (nil when off or
 	// in a test server); the hook handler records tool calls for it.
 	protectedFiles *protectedFileWatch
@@ -1635,6 +1636,7 @@ func (a *APIServer) Run(ctx context.Context) error {
 	// config-advanced). Audited as a structured event so the SIEM
 	// can roll up turn counts + completion reasons per session.
 	mux.HandleFunc("/api/v1/codex/notify", a.handleCodexNotify)
+	mux.HandleFunc(codexNativeReviewStatusPath, a.handleCodexNativeReviewStatus)
 	mux.HandleFunc("/v1/connectors", a.handleConnectors)
 	// Edge Connector fleet management API. Mounted when the fleet subsystem
 	// is wired by the sidecar; skipped otherwise so un-configured gateways

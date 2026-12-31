@@ -187,7 +187,162 @@ enum OperatorSurfaceGuardContractTests {
         expect(apply.contains("guard applying else { return \"Gateway: "),
                "an applied change keeps the gateway state line")
 
+        let visualSettings = try source(root, "DefenseClawMac/Features/VisualMonitoringSettings.swift")
+        expect(visualSettings.contains(#"Text(rule.isActive ? "Active" : "Inactive")"#) &&
+               visualSettings.contains(#"Toggle("Rule \(number) active", isOn: $rule.isActive)"#) &&
+               visualSettings.contains(#".accessibilityLabel("Rule \(number) active")"#),
+               "Visual rule switches must show the draft state and keep a stable accessibility label")
+        let visualRules = try body(of: "private var visualRulesSection: some View {", in: visualSettings)
+        expect(visualRules.contains("if !hasUnfinishedRules && draftRules != appState.visualMonitoringRules {") &&
+               !visualRules.contains("automaticOptionsChanged"),
+               "Rule edits must be saveable independently of pending TypeSafe or Skydive settings")
+
+        try checkSkydiveMonitoringControls(in: state)
+        try checkAuthenticatedSkydiveStop(in: root)
         print("OperatorSurfaceGuardContractTests passed")
+    }
+
+    private static func checkSkydiveMonitoringControls(in state: String) throws {
+        let reconcile = try body(of: "private func updateSkydiveCapture() async {", in: state)
+        guard let waitForStop = reconcile.range(of: "await visualMonitor.waitForStop()"),
+              let hold = reconcile.range(of: "guard !visualMonitor.holdingDesktop else { return }"),
+              let endUnauthorized = reconcile.range(of: "await visualMonitor.stopIfAutomaticAuthorizationEnded()"),
+              let authorization = reconcile.range(of: "guard let authorization = skydiveCaptureAuthorization") else {
+            expect(false, "Skydive reconciliation must await teardown and preserve a desktop hold")
+            return
+        }
+        expect(waitForStop.upperBound <= hold.lowerBound && hold.upperBound <= endUnauthorized.lowerBound &&
+               endUnauthorized.upperBound <= authorization.lowerBound &&
+               reconcile.contains("self?.skydiveCaptureAuthorization == authorization ? authorization.process : nil"),
+               "Skydive reconciliation must preserve the hold and bind capture to one verified process")
+
+        let menu = try body(of: "func stopVisualMonitoring() async {", in: state)
+        let holdRoute = try body(of: "if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {", in: menu)
+        expect(holdRoute.contains("await visualMonitor.stop()") && !holdRoute.contains("disableVisualMonitoring()"),
+               "the menu control must focus the authenticated review while the desktop is held")
+    }
+
+    private static func checkAuthenticatedSkydiveStop(in root: URL) throws {
+        let settings = try source(root, "DefenseClawMac/Features/SkydiveTaskControlView.swift")
+        expect(settings.contains("LabeledContent(\"Stop control\"") && settings.contains("if status == .stopAvailable {") &&
+               settings.contains("SkydiveTaskControl.requestStop()") && !settings.contains("requestStopAndWait"),
+               "Skydive settings must present Stop control availability")
+        let review = try source(root, "DefenseClawMac/Features/VisualMatchReview.swift")
+        expect(review.contains("showSkydiveStop ? \"Approve and continue task\" : \"Resume desktop clicks\"") &&
+               review.contains("skydiveStopButton.title = \"Cancel task\""),
+               "Skydive review must present explicit approval and cancellation actions")
+        let monitor = try source(root, "DefenseClawMac/DataLayer/VisualMonitor.swift")
+        expect(monitor.contains("classify(image: image") && monitor.contains("apply(result, image: image, foregroundPID: foregroundPID)") &&
+               monitor.contains("showDesktopHold(for: newMatches, image: image)") && monitor.contains("matchedImage: image"),
+               "The hold must preview the same image that was classified")
+        let apply = try body(of: "private func apply(_ result: VisualJevResult, image: CGImage, foregroundPID: pid_t) async -> Bool {", in: monitor)
+        expect(apply.contains("let newMatches = matches.subtracting(previousMatches)") &&
+               apply.components(separatedBy: "showDesktopHold(").count == 2 &&
+               apply.contains("return await showDesktopHold(for: newMatches, image: image)"),
+               "Simultaneous new matches must share one hold")
+        let hold = try body(of: "private func showDesktopHold(for matches: Set<String>, image: CGImage) async -> Bool {", in: monitor)
+        expect(hold.contains(#"rules.filter { matches.contains($0.id) }.map(\.prompt)"#),
+               "The shared hold must show every matched condition")
+        expect(hold.contains("skydiveProcess: automaticSkydive?()"),
+               "Only a hold with an authorized Skydive process may offer Skydive task controls")
+        try checkVisualHoldResume(in: monitor, hold: hold, apply: apply)
+        try checkVisualConnectionRecovery(in: monitor)
+        let prepare = try body(of: "@objc private func requestSkydiveStop() {", in: review)
+        guard let snapshot = prepare.range(of: "Task.detached { SkydiveTaskControl.prepareStop(for: skydiveProcess) }"),
+              let authenticated = prepare.range(of: "self.authenticate(reason:") else {
+            expect(false, "Skydive Stop must verify the process and require owner authentication")
+            return
+        }
+        let control = try source(root, "DefenseClawMac/DataLayer/SkydiveTaskControl.swift")
+        let inspection = try body(of: "nonisolated static func prepareStop(for expected: ProcessIdentity) -> StopPreparation {", in: control)
+        expect(prepare.contains("guard let skydiveProcess, !skydiveStopButton.isHidden else { return }") &&
+               inspection.contains("inspect(expected: expected)") && snapshot.upperBound < authenticated.lowerBound &&
+               prepare.contains("case .ready(let process):") && prepare.contains("$0.sendSkydiveStop(for: process)") &&
+               !prepare.contains("onDecision"),
+               "Skydive Stop must capture the verified process before owner authentication and preserve the hold if unavailable")
+        let recheck = try body(of: "if onlyCheckingAvailability {", in: prepare)
+        expect(prepare.contains("let onlyCheckingAvailability = skydiveStopNeedsRecheck") &&
+               recheck.contains("setSkydiveStopNeedsRecheck(false)") && recheck.contains("return") &&
+               !recheck.contains("authenticate(") && !recheck.contains("sendSkydiveStop"),
+               "Checking Stop availability must restore a separate Cancel action without sending Stop or authenticating")
+        let stop = try body(of: "private func sendSkydiveStop(for process: SkydiveTaskControl.ProcessIdentity) {", in: review)
+        expect(stop.contains("await SkydiveTaskControl.requestStopAndWait(for: process)") &&
+               stop.contains("self.showSkydiveStopResult(result)") && !stop.contains("onDecision"),
+               "Skydive Stop must check the result for the authenticated process")
+        let feedback = try body(of: "private func showSkydiveStopResult(_ result: SkydiveTaskControl.StopResult) {", in: review)
+        let stopped = try between("case .stopped:", "case .alreadyIdle:", in: feedback)
+        let alreadyIdle = try between("case .alreadyIdle:", "case .requested:", in: feedback)
+        let verified = try body(of: "nonisolated static func requestStopAndWait(for process: ProcessIdentity) async -> StopResult {", in: control)
+        expect(stopped.contains("onDecision(.taskCancelled)") && alreadyIdle.contains("onDecision(.taskAlreadyIdle)") &&
+               feedback.components(separatedBy: "onDecision(").count == 3 &&
+               verified.contains("hasIdleControls(for: process)") && verified.contains("if idle && wasIdle") &&
+               verified.contains("return result == .requested ? .stopped : .alreadyIdle") &&
+               monitor.contains("Skydive was already idle. Desktop control returned."),
+               "Only corroborated idle controls may release the hold on the existing authentication, with a receipt that distinguishes dispatch")
+        let requested = try between("case .requested:", "case .noStopAvailable:", in: feedback)
+        let offerReturn = try body(of: "private func offerReturnToDesktop() {", in: review)
+        let resume = try body(of: "@objc private func requestResume() {", in: review)
+        expect(requested.contains("Cancellation requested in Skydive. Foreground input remains held.") &&
+               requested.contains("skydiveStopButton.isHidden = true") && requested.contains("offerReturnToDesktop()") &&
+               offerReturn.contains("resumeButton.title = \"Return to desktop\"") && resume.contains("authenticate(reason:"),
+               "An accepted Stop without a verified result must preserve the hold and offer authenticated return")
+        let retry = try body(of: "private func showSkydiveStopRetry(_ message: String) {", in: review)
+        expect(feedback.contains("No cancellation request was sent.") &&
+               feedback.contains("Could not confirm cancellation in Skydive.") &&
+               retry.contains("setSkydiveStopNeedsRecheck(true)") && retry.contains("offerReturnToDesktop()") &&
+               review.contains("needsRecheck ? \"Check Stop availability\" : \"Cancel task\""),
+               "A failed cancellation must give explicit feedback with a read-only recheck and an authenticated return")
+    }
+
+    private static func checkVisualHoldResume(in monitor: String, hold: String, apply: String) throws {
+        let resume = try between("private func resolveDesktopHold(", "case .stop:", in: monitor)
+        let follow = try body(of: "private func followPointer(session: UUID) async {", in: monitor)
+        let foreground = try body(of: "private var externalForegroundApplication: NSRunningApplication? {", in: monitor)
+        expect(hold.contains("let returnApplication = externalForegroundApplication") &&
+               resume.contains("if let application, !application.isTerminated") &&
+               resume.contains("NSApp.yieldActivation(to: application)") &&
+               follow.contains("if resumingDesktopCapture && externalForegroundApplication == nil") &&
+               follow.contains("if changedDisplay { previousMatches = [] }"),
+               "An approved hold should restore the prior app and preserve matches on the same display")
+        let receive = try body(of: "private func receive(_ frame: VisualFrame) {", in: monitor)
+        let result = try between("let result = try await VisualJevClient().classify", "let accepted = await apply", in: monitor)
+        expect(foreground.contains("app.processIdentifier != ProcessInfo.processInfo.processIdentifier") &&
+               receive.contains("guard let foregroundPID = externalForegroundApplication?.processIdentifier") &&
+               result.contains("guard externalForegroundApplication?.processIdentifier == foregroundPID else") &&
+               apply.contains("previousMatches.subtract(noMatches)"),
+               "DefenseClaw or a stale foreground frame must not rearm rules, while an external nonmatch can")
+        let cancel = try body(of: "if decision != .resume, let displayID {", in: resume)
+        expect(hold.contains("heldMatches: matches") && cancel.contains("heldMatches.union(cancelledHold?.rules ?? [])") &&
+               apply.contains("matches.subtracting(previousMatches).subtracting(cancelledHold?.rules ?? [])"),
+               "Only a verified cancellation should suppress the rules from its own hold")
+        expect(apply.contains("cancelledHold.rules.intersection(noMatches)") &&
+               apply.contains("max(cancelledHold.settlesAt, clock.now + .seconds(1))") &&
+               receive.contains("changedFrame || clear.foregroundPID != foregroundPID") &&
+               receive.contains("changedFrame, clear.foregroundPID == foregroundPID, clock.now >= clear.readyAt") &&
+               receive.contains("cancelledHold?.rules.subtract(clear.rules)"),
+               "A single current nonmatch should rearm after settling while a transient frame or focus change should not")
+        let clearFrameWork = try body(of: "private func clearFrameWork() {", in: monitor)
+        expect(follow.contains("display.id != cancelledHold.displayID") &&
+               clearFrameWork.contains("cancellationClear = nil") && !clearFrameWork.contains("cancelledHold = nil"),
+               "A capture restart should discard unconfirmed clears and preserve cancellation on the same display")
+    }
+
+    private static func checkVisualConnectionRecovery(in monitor: String) throws {
+        let transient = try body(of: "private static func isTransientJevFailure(_ error: Error) -> Bool {", in: monitor)
+        expect(transient.contains("case .timedOut, .connectionFailed: true") && transient.contains("default: false"),
+               "Only a TypeSafe timeout or connection failure may retry")
+        let send = try body(of: "private func sendNext() {", in: monitor)
+        let retry = try body(of: "if !hasRetriedTransientFailure, Self.isTransientJevFailure(error) {", in: send)
+        expect(send.contains("request == nil") &&
+               retry.contains("hasRetriedTransientFailure = true") &&
+               retry.contains("try? await clock.sleep(for: .seconds(1))") &&
+               retry.contains("guard !Task.isCancelled, generation == session, captureRevision == revision else { return }") &&
+               retry.contains("request = nil") && retry.contains("sendNext()") && !retry.contains("VisualJevKey"),
+               "One cancellable retry should use the existing session and return to the guarded sender")
+        expect(retry.contains("if pending?.foregroundPID != currentForegroundPID { pending = nil }") &&
+               retry.contains("if pending == nil, currentForegroundPID == foregroundPID { pending = pendingFrame }") &&
+               send.contains("hasRetriedTransientFailure = false") && send.contains("TypeSafe check failed."),
+               "Retry should prefer the newest eligible frame and stop if recovery fails")
     }
 
     private static func source(_ root: URL, _ path: String) throws -> String {

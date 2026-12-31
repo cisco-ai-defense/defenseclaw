@@ -121,6 +121,8 @@ type Sidecar struct {
 	startedAt  time.Time
 	cfg        *config.Config
 	cfgCurrent atomic.Pointer[config.Config]
+	// Last local preflight for a requested native Codex review registration.
+	codexNativeReview atomic.Pointer[codexNativeReviewCheck]
 	// generation is the configuration generation this sidecar last
 	// published (also the process-wide liveGeneration).
 	generation    atomic.Pointer[Generation]
@@ -3031,8 +3033,16 @@ func connectorSetChanged(oldCfg, newCfg *config.Config) bool {
 // hooks carry the new mode, HILT and fail-mode settings without a restart.
 // The enterprise hook guardian owns managed hooks; Secure Client is unchanged.
 func hookPolicyNeedsSetup(oldCfg, newCfg *config.Config) bool {
-	if oldCfg == nil || newCfg == nil || !newCfg.Guardrail.Enabled || newCfg.Guardrail.HookSelfHeal ||
+	if oldCfg == nil || newCfg == nil || !newCfg.Guardrail.Enabled ||
 		managed.IsManagedEnterprise(newCfg.DeploymentMode) || newCfg.SecureClientIntegration() {
+		return false
+	}
+	if runtime.GOOS == "darwin" && oldCfg.Connectors.Codex.NativeReviewTeamID != newCfg.Connectors.Codex.NativeReviewTeamID &&
+		slices.Contains(newCfg.ActiveConnectors(), "codex") {
+		// This changes the vendor registration itself, even with self-heal on.
+		return true
+	}
+	if newCfg.Guardrail.HookSelfHeal {
 		return false
 	}
 	for _, name := range newCfg.ActiveConnectors() {
@@ -6303,7 +6313,11 @@ func (s *Sidecar) runGuardrailMulti(ctx context.Context) error {
 		return err
 	}
 
-	hookGuards, err := s.startMultiHookConfigGuards(ctx, registry, succeeded, apiToken, proxyAddr, apiAddr)
+	publishedOpts := make(map[string]connector.SetupOpts, len(setupTransaction.applied))
+	for _, entry := range setupTransaction.applied {
+		publishedOpts[entry.conn.Name()] = entry.opts
+	}
+	hookGuards, err := s.startMultiHookConfigGuards(ctx, registry, succeeded, apiToken, proxyAddr, apiAddr, publishedOpts)
 	if err != nil {
 		s.health.SetGuardrail(StateError, err.Error(), nil)
 		return err
@@ -6834,7 +6848,7 @@ var newSidecarHookConfigGuard = func(sidecar *Sidecar, debounce time.Duration) *
 // that successfully came up in multi-connector mode. The single-connector path
 // owns its guard through GuardrailProxy; multi-connector mode has no proxy, so
 // the sidecar owns these guards directly.
-func (s *Sidecar) startMultiHookConfigGuards(ctx context.Context, registry *connector.Registry, connectorNames []string, apiToken, proxyAddr, apiAddr string) ([]*HookConfigGuard, error) {
+func (s *Sidecar) startMultiHookConfigGuards(ctx context.Context, registry *connector.Registry, connectorNames []string, apiToken, proxyAddr, apiAddr string, publishedOpts map[string]connector.SetupOpts) ([]*HookConfigGuard, error) {
 	if s == nil || s.currentConfig() == nil || registry == nil || !s.currentConfig().Guardrail.Enabled || !s.currentConfig().Guardrail.HookSelfHeal {
 		return nil, nil
 	}
@@ -6846,10 +6860,14 @@ func (s *Sidecar) startMultiHookConfigGuards(ctx context.Context, registry *conn
 			fmt.Fprintf(os.Stderr, "[guardrail] hook self-heal: connector %s not found in registry, skipping guard\n", name)
 			continue
 		}
-		opts, err := s.connectorSetupOptsChecked(conn, apiToken, proxyAddr, apiAddr)
-		if err != nil {
-			stopHookConfigGuards(guards)
-			return nil, fmt.Errorf("hook self-heal connector %s scoped hook token: %w", conn.Name(), err)
+		opts, published := publishedOpts[name]
+		if !published {
+			var err error
+			opts, err = s.connectorSetupOptsChecked(conn, apiToken, proxyAddr, apiAddr)
+			if err != nil {
+				stopHookConfigGuards(guards)
+				return nil, fmt.Errorf("hook self-heal connector %s scoped hook token: %w", conn.Name(), err)
+			}
 		}
 		guard := newSidecarHookConfigGuard(s, debounce)
 		s.bindHookRuntimePolicyResolver(guard)
@@ -6970,6 +6988,9 @@ func captureSingleConnectorRollbackAuthority(
 		previouslyActive: previouslyActive,
 		previousLock:     hookLockState.RawEntry(conn.Name()),
 	}}
+	if err := checkPriorCodexNativeReviewPosture(transaction.applied[0]); err != nil {
+		return transaction, err
+	}
 	return transaction, nil
 }
 
@@ -7213,6 +7234,14 @@ func (s *Sidecar) setupConnectorsIsolatedTransaction(ctx context.Context, conns 
 			if strings.TrimSpace(previousLock.Connector) != "" {
 				transaction.keptRegistrations = append(transaction.keptRegistrations, registration.conn.Name())
 			}
+			continue
+		}
+		if err := checkPriorCodexNativeReviewPosture(multiConnectorSetupRollbackPoint{
+			conn: registration.conn, opts: registration.opts, previouslyActive: wasActive, previousLock: previousLock,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "[guardrail] WARNING: connector %s rollback posture unavailable, skipping before setup: %v\n", registration.conn.Name(), err)
+			transaction.noteNotStarted(registration.conn.Name(), err)
+			transaction.keptRegistrations = append(transaction.keptRegistrations, registration.conn.Name())
 			continue
 		}
 		var pluginSnapshot *connector.PluginArtifactRegistrationSnapshot
@@ -7680,7 +7709,27 @@ func priorConnectorSetupOpts(applied multiConnectorSetupRollbackPoint) (connecto
 	prior.ClaudeCodeEnforcement = posture.ClaudeCodeEnforcement
 	prior.ManagedHookSocket = posture.HookSocket
 	prior.ManagedServiceUID = posture.HookSocketServiceUID
+	if strings.EqualFold(applied.conn.Name(), "codex") {
+		var err error
+		prior.CodexNativeReview, err = connector.RestoreCodexNativeReviewPosture(prior, posture)
+		if err != nil {
+			return connector.SetupOpts{}, err
+		}
+	}
 	return prior, nil
+}
+
+// A transaction already holds the previous successful lock before the first
+// mutation. Check a prior native registration is reproducible at that point,
+// so a new setup cannot destroy the only recoverable registration.
+func checkPriorCodexNativeReviewPosture(point multiConnectorSetupRollbackPoint) error {
+	posture := point.previousLock.RegistrationPosture
+	if !point.previouslyActive || point.conn == nil || !strings.EqualFold(point.conn.Name(), "codex") || posture == nil ||
+		(posture.CodexNativeReviewTeamID == "" && posture.CodexNativeReviewCommandSHA256 == "") {
+		return nil
+	}
+	_, err := priorConnectorSetupOpts(point)
+	return err
 }
 
 func reapplyPreviouslyActiveConnectorRegistration(ctx context.Context, applied multiConnectorSetupRollbackPoint) error {
@@ -7830,7 +7879,7 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		return connector.SetupOpts{}, err
 	}
 	setOpenClawListenerAccount(cfg.Connectors.OpenClaw.PluginAccount)
-	return connector.SetupOpts{
+	opts := connector.SetupOpts{
 		DataDir:                  cfg.DataDir,
 		CodexOtelEnvironment:     cfg.Environment,
 		ConfigHome:               configHome,
@@ -7866,7 +7915,26 @@ func (s *Sidecar) connectorSetupOptsChecked(conn connector.Connector, apiToken, 
 		OpenClawInstallPolicy:            cfg.OpenClawInstallPolicyOn(),
 		OpenClawInstallPolicyTimeoutMs:   cfg.OpenClawInstallPolicyTimeoutMs(),
 		OpenClawInstallPolicyFailsClosed: cfg.OpenClawInstallPolicyFailsClosed(),
-	}, nil
+	}
+	if conn.Name() == "codex" && !managed.IsManagedEnterprise(cfg.DeploymentMode) {
+		team := cfg.Connectors.Codex.NativeReviewTeamID
+		if team == "" {
+			s.codexNativeReview.Store(nil)
+		} else {
+			prepared, reviewErr := prepareCodexNativeReviewSetup(team, opts)
+			if reviewErr != nil {
+				// The ordinary registration still inspects every call, including
+				// Computer Use, whenever native review cannot be verified.
+				fmt.Fprintf(os.Stderr, "[guardrail] Codex native review unavailable: %v\n", reviewErr)
+			} else {
+				opts.CodexNativeReview = prepared.options.CodexNativeReview
+			}
+			s.codexNativeReview.Store(&codexNativeReviewCheck{
+				team: team, dataDir: opts.DataDir, apiAddr: opts.APIAddr, prepared: prepared,
+			})
+		}
+	}
+	return opts, nil
 }
 
 // connectorLifecycleConfigHome carries installer-authenticated custody into
@@ -9633,6 +9701,7 @@ func (s *Sidecar) runAPI(ctx context.Context) error {
 	api := newAPIServer(addr, s.health, s.client, s.store, s.logger, cloneConfig(s.currentConfig()))
 	api.SetEmergencyStop(s.emergencyStop)
 	api.SetShutdownRequester(s.requestProcessShutdown)
+	api.codexNativeReviewStatus = s.currentCodexNativeReviewStatus
 	api.SetMCPAdmissionStatus(func(connector, server, home, cwd string) watcher.MCPAdmissionStatus {
 		return s.installWatcher.Load().MCPAdmissionStatus(watcher.MCPAdmissionQuery{
 			Connector: connector, Server: server, Home: home, CWD: cwd,

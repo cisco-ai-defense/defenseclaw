@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +75,58 @@ func TestManagedHookAcknowledgesItsCommittedAnswerOnTheSameRequest(t *testing.T)
 				}
 			})
 		}
+	}
+}
+
+func TestCodexReviewAcknowledgesPendingBeforeAnyAgentAnswer(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native review is a macOS hook")
+	}
+	received := make(chan string, 1)
+	transport := foreignSessionRoundTrip(func(req *http.Request) (*http.Response, error) {
+		trace := httptrace.ContextClientTrace(req.Context())
+		if err := trace.Got1xxResponse(http.StatusEarlyHints, nil); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(req.Body, make([]byte, len(codexNativeReviewCall))); err != nil {
+			return nil, err
+		}
+		reader, writer := io.Pipe()
+		go func() {
+			defer writer.Close()
+			defer req.Body.Close()
+			if _, err := io.WriteString(writer, `{"action":"alert","codex_native_review":true}`+"\n"); err != nil {
+				return
+			}
+			receipt, err := io.ReadAll(req.Body)
+			if err != nil {
+				received <- err.Error()
+				return
+			}
+			received <- string(receipt)
+			_, _ = io.WriteString(writer, HookDeliveryConfirmed)
+		}()
+		header := make(http.Header)
+		header.Set(HookDeliveryRequiredHeader, "1")
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: reader}, nil
+	})
+	gate := &codexReviewGate{}
+	t.Cleanup(func() { gate.turn.close() })
+	result := run(t, "codex", nil, func(opts *Options) {
+		opts.HTTPClient = &http.Client{Transport: transport}
+		opts.Stdin = strings.NewReader(codexNativeReviewCall)
+		opts.codexReview = gate
+	})
+	if result.code != 0 || result.stdout != "" || !gate.pending {
+		t.Fatalf("result=%+v pending=%v, want the gateway phase to hold the agent answer", result, gate.pending)
+	}
+	select {
+	case receipt := <-received:
+		if receipt != HookDeliveryReceiptReviewPending {
+			t.Fatalf("receipt=%q, want %q", receipt, HookDeliveryReceiptReviewPending)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not receive the pending review receipt")
 	}
 }
 
@@ -589,7 +643,7 @@ func TestGAP0271ReceiptTimeoutUnblocksPendingWrite(t *testing.T) {
 	delivery := &hookDeliveryRequest{writer: writer}
 	written := make(chan struct{})
 	go func() {
-		_ = delivery.acknowledge(false)
+		_ = delivery.acknowledge(HookDeliveryReceiptAck)
 		close(written)
 	}()
 	for start := time.Now(); ; {

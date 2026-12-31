@@ -17,6 +17,7 @@
 // Root observable state + tiered RefreshEngine (spec §3.2/§3.3).
 // Pulse tier feeds the menu bar icon, Overview health, and new-alert detection.
 
+import CoreGraphics
 import Foundation
 import Observation
 import SwiftUI
@@ -31,18 +32,17 @@ enum PanelID: String, CaseIterable, Identifiable {
     case skills, mcps, plugins, tools, policies
     case inventory, aiDiscovery, aiRuntime, registries
     case setup
-    case sandboxes
+    case sandboxes, computerUse
     case routing, substrate
 
     var id: String { rawValue }
 
     /// Sidebar order, shared by the main window and the Go menu so ⌘1–⌘9/⌘0
     /// always follow what is on screen. An empty title is an unlabeled group.
-    /// Layout only — panel features and semantics still mirror the TUI.
     static let sidebarGroups: [(title: String, panels: [PanelID])] = [
         ("", [.overview]),
         ("Monitor", [.alerts, .logs, .audit]),
-        ("Protect", [.policies, .sandboxes, .skills, .mcps, .plugins, .tools]),
+        ("Protect", [.policies, .sandboxes, .skills, .mcps, .plugins, .tools, .computerUse]),
         ("Discover", [.inventory, .aiDiscovery, .aiRuntime, .registries]),
         ("System", [.setup, .routing, .substrate, .activity]),
     ]
@@ -65,6 +65,7 @@ enum PanelID: String, CaseIterable, Identifiable {
         case .registries: "Registries"
         case .setup: "Setup"
         case .sandboxes: "Sandboxes"
+        case .computerUse: "Computer Use"
         case .routing: "Model Routing"
         case .substrate: "Agent Substrate"
         }
@@ -88,6 +89,7 @@ enum PanelID: String, CaseIterable, Identifiable {
         case .registries: "books.vertical"
         case .setup: "gearshape.2"
         case .sandboxes: "cube.transparent"
+        case .computerUse: "hand.raised"
         case .routing: "arrow.triangle.branch"
         case .substrate: "server.rack"
         }
@@ -97,6 +99,7 @@ enum PanelID: String, CaseIterable, Identifiable {
 enum AppSettingsTab: Hashable {
     case general
     case monitoring
+    case visualMonitoring
     case notifications
     case connection
 }
@@ -135,6 +138,13 @@ final class AppState {
     let cli: CLIRunner
     let activity: CommandActivityStore
     let updater = UpdateChecker()
+    let visualMonitor = VisualMonitor()
+    private var automaticVisualMonitoring = VisualMonitoringPreference.load()
+    private var skydiveRunning = false
+    private var automaticVisualIssue: String?
+    @ObservationIgnored private let skydiveProcess = SkydiveProcessMonitor()
+    @ObservationIgnored private var visualReconcileTask: Task<Void, Never>?
+    @ObservationIgnored private var visualReconcilePending = false
     private(set) var installationContext: InstallationContext
     /// Source-root marker left by a source (checkout) install, if present.
     /// install.sh would replace that runtime, so the app never runs it here.
@@ -146,6 +156,187 @@ final class AppState {
     @ObservationIgnored private var pendingInstallationBind: InstallationContext?
     @ObservationIgnored private var installationBindWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var runtimeManagedConfigPaths: Set<String> = []
+
+    var visualMonitoringAvailable: Bool {
+        installationContext.permitsMutation && !installationBindInProgress
+    }
+
+    var visualMonitoringEnabled: Bool { automaticVisualMonitoring.enabled }
+    var visualMonitoringRules: [VisualMonitoringRule] { automaticVisualMonitoring.rules }
+    var automaticVisualHoldEnabled: Bool { automaticVisualMonitoring.holdDesktopOnMatch }
+    var canResumeSkydiveMonitoring: Bool {
+        visualMonitoringEnabled && visualMonitoringAvailable && skydiveRunning && !visualMonitor.active && !visualMonitor.busy
+    }
+
+    var visualMonitoringStatus: (title: String, detail: String?) {
+        guard visualMonitoringEnabled else { return ("Off", nil) }
+        if visualMonitor.holdingDesktop { return ("Desktop hold", visualMonitor.status) }
+        guard skydiveRunning else { return ("Waiting for a verified Skydive app", nil) }
+        if visualMonitor.active { return ("Monitoring display", visualMonitor.status) }
+        return ("Skydive is open", automaticVisualIssue ?? (visualMonitor.status == "Off" ? nil : visualMonitor.status))
+    }
+
+    func saveVisualRules(_ rules: [VisualMonitoringRule]) throws {
+        guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
+            throw VisualMonitoringSetupError.settingsUnavailable
+        }
+        let trimmed = rules.map(\.trimmed)
+        guard VisualMonitoringPreference.validRules(trimmed) else { throw VisualMonitoringSetupError.invalidRules }
+        automaticVisualMonitoring = VisualMonitoringPreference(
+            enabled: visualMonitoringEnabled, rules: trimmed, holdDesktopOnMatch: automaticVisualHoldEnabled
+        )
+        automaticVisualMonitoring.save()
+        updateSkydiveProcessWatch()
+    }
+
+    func enableVisualMonitoring(rules: [VisualMonitoringRule], apiKey: String?, holdDesktopOnMatch: Bool) async throws {
+        guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
+            throw VisualMonitoringSetupError.settingsUnavailable
+        }
+        let trimmed = rules.map(\.trimmed)
+        guard VisualMonitoringPreference.validRules(trimmed) else { throw VisualMonitoringSetupError.invalidRules }
+        guard trimmed.contains(where: \.isActive) else { throw VisualMonitoringSetupError.noActiveRules }
+        let supplied = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        do {
+            if supplied.isEmpty {
+                guard let saved = try VisualJevKey.read(), VisualJevKey.isValid(saved) else {
+                    throw VisualMonitoringSetupError.missingKey
+                }
+            } else {
+                guard VisualJevKey.isValid(supplied) else { throw VisualMonitoringSetupError.invalidKey }
+                try VisualJevKey.store(supplied)
+            }
+        } catch let error as VisualMonitoringSetupError {
+            throw error
+        } catch {
+            throw VisualMonitoringSetupError.keychainUnavailable
+        }
+        automaticVisualMonitoring = VisualMonitoringPreference(
+            enabled: true, rules: trimmed, holdDesktopOnMatch: holdDesktopOnMatch
+        )
+        automaticVisualMonitoring.save()
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        updateSkydiveProcessWatch()
+    }
+
+    func disableVisualMonitoring() async {
+        guard visualMonitoringAvailable, !visualMonitor.holdingDesktop else { return }
+        automaticVisualMonitoring.enabled = false
+        automaticVisualMonitoring.save()
+        updateSkydiveProcessWatch()
+        if visualMonitor.isAutomatic { await visualMonitor.stop(message: "Off") }
+    }
+
+    func forgetVisualMonitoringKey() async throws {
+        guard visualMonitoringAvailable, !visualMonitor.active, !visualMonitor.busy else {
+            throw VisualMonitoringSetupError.settingsUnavailable
+        }
+        await disableVisualMonitoring()
+        do { try VisualJevKey.remove() } catch { throw VisualMonitoringSetupError.keychainUnavailable }
+    }
+
+    func resumeSkydiveMonitoring() {
+        guard canResumeSkydiveMonitoring else { return }
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        reconcileSkydiveMonitoring()
+    }
+
+    func stopVisualMonitoring() async {
+        if visualMonitor.holdingDesktop || !visualMonitor.isAutomatic {
+            await visualMonitor.stop()
+        } else {
+            await disableVisualMonitoring()
+        }
+    }
+
+    private func updateSkydiveProcessWatch() {
+        guard hasStarted, visualMonitoringEnabled, visualMonitoringAvailable else {
+            skydiveProcess.stop()
+            skydiveRunning = false
+            return
+        }
+        skydiveProcess.start { [weak self] running in
+            guard let self else { return }
+            skydiveRunning = running
+            if !running {
+                Task { [weak self] in await self?.visualMonitor.stopIfAutomaticAuthorizationEnded() }
+            }
+            reconcileSkydiveMonitoring()
+        }
+    }
+
+    private var skydiveCaptureAuthorization: SkydiveProcessMonitor.CaptureAuthorization? {
+        guard visualMonitoringEnabled, installationContext.permitsMutation else { return nil }
+        return skydiveProcess.captureAuthorization()
+    }
+
+    private func reconcileSkydiveMonitoring() {
+        visualReconcilePending = true
+        guard visualReconcileTask == nil else { return }
+        visualReconcileTask = Task { [weak self] in
+            guard let self else { return }
+            defer { visualReconcileTask = nil }
+            while visualReconcilePending {
+                visualReconcilePending = false
+                await updateSkydiveCapture()
+            }
+        }
+    }
+
+    private func updateSkydiveCapture() async {
+        automaticVisualIssue = nil
+        await visualMonitor.waitForStop()
+        guard !visualMonitor.holdingDesktop else { return }
+        await visualMonitor.stopIfAutomaticAuthorizationEnded()
+        guard let authorization = skydiveCaptureAuthorization else { return }
+        guard !visualMonitor.active, !visualMonitor.busy else { return }
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              session[kCGSessionOnConsoleKey as String] as? Bool == true,
+              session[kCGSessionLoginDoneKey as String] as? Bool == true else {
+            automaticVisualIssue = "Resume monitoring from the active macOS desktop."
+            return
+        }
+        guard CGPreflightScreenCaptureAccess() else {
+            automaticVisualIssue = "Allow DefenseClaw to record the screen in macOS System Settings, then resume monitoring."
+            return
+        }
+        let key: String
+        do {
+            guard let saved = try VisualJevKey.read(), VisualJevKey.isValid(saved) else {
+                automaticVisualIssue = "Save a TypeSafe API key to use Skydive monitoring."
+                return
+            }
+            key = saved
+        } catch {
+            automaticVisualIssue = VisualMonitoringSetupError.keychainUnavailable.errorDescription
+            return
+        }
+        await visualMonitor.start(
+            rules: automaticVisualMonitoring.activeRules, key: key, holdDesktopOnMatch: automaticVisualHoldEnabled,
+            automaticSkydive: { [weak self] in
+                self?.skydiveCaptureAuthorization == authorization ? authorization.process : nil
+            },
+            onAutomaticResume: { [weak self] in self?.reconcileSkydiveMonitoring() }
+        ) { [weak self] message in
+            self?.notify(title: "DefenseClaw Screen Monitoring", body: message, id: UUID().uuidString)
+        }
+    }
+
+    func codexNativeReviewStatus(generation: Int) async throws -> CodexNativeReviewStatus {
+        guard installationSnapshotIsCurrent(generation), !Task.isCancelled else { throw CancellationError() }
+        let status = try await gateway.codexNativeReviewStatus()
+        guard installationSnapshotIsCurrent(generation), !Task.isCancelled else { throw CancellationError() }
+        return status
+    }
+
+    func startVisualMonitor(rules: [VisualJevRule], key: String, holdDesktopOnMatch: Bool) async {
+        guard visualMonitoringAvailable, !visualMonitoringEnabled else { return }
+        await visualMonitor.start(
+            rules: rules, key: key, holdDesktopOnMatch: holdDesktopOnMatch
+        ) { [weak self] message in
+            self?.notify(title: "DefenseClaw Screen Monitoring", body: message, id: UUID().uuidString)
+        }
+    }
 
     var installationMutationsAllowed: Bool { installationContext.permitsMutation }
     var installationReadOnlyReason: String? { installationContext.accessMode.reason }
@@ -476,6 +667,7 @@ final class AppState {
         installationBindInProgress = false
 
         if didRebind {
+            updateSkydiveProcessWatch()
             NotificationCenter.default.post(name: .dcRefreshPanel, object: nil)
         }
         let waiters = installationBindWaiters
@@ -508,6 +700,9 @@ final class AppState {
         // A Stop confirmation asked for the previous installation must not
         // stop the gateway of the next one.
         gatewayStopConfirmationPresented = false
+        skydiveProcess.stop()
+        skydiveRunning = false
+        await visualMonitor.stop(message: "Off")
         let pathsChanged = !resolved.hasSamePaths(as: installationContext)
         let previousAudit = audit
         let nextAudit = pathsChanged ? AuditStore(url: resolved.auditDBURL) : previousAudit
@@ -619,6 +814,7 @@ final class AppState {
         hasStarted = true
         Task {
             await bindSelectedInstallation()
+            updateSkydiveProcessWatch()
             startPulse()
             // Gateway startup can wait for readiness; the pulse and the launch
             // checks below must not wait for it.

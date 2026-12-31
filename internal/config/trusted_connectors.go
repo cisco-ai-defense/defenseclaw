@@ -5,8 +5,10 @@ package config
 
 import (
 	"fmt"
-	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
 	"strings"
+
+	"github.com/defenseclaw/defenseclaw/internal/lazyregexp"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // Trusted connectors (enterprise.identity.trusted_connectors, issue #1392).
@@ -173,9 +175,32 @@ func ValidateTrustedConnectors(identity EnterpriseIdentityConfig) error {
 type ConnectorsConfig struct {
 	AgentGateway AgentGatewayConnectorConfig `mapstructure:"agent_gateway" yaml:"agent_gateway,omitempty"`
 	OpenClaw     OpenClawConnectorConfig     `mapstructure:"openclaw"      yaml:"openclaw,omitempty"`
+	Codex        CodexConnectorConfig        `mapstructure:"codex"         yaml:"codex,omitempty"`
 	// Hermes is connectors.hermes (Preview, 1.0.12): the Hermes named
 	// profiles DefenseClaw guards (hermes_connector.go).
 	Hermes HermesConnectorConfig `mapstructure:"hermes" yaml:"hermes,omitempty"`
+}
+
+// CodexConnectorConfig holds the optional per-user macOS Action Review request.
+type CodexConnectorConfig struct {
+	NativeReviewTeamID string `mapstructure:"native_review_team_id" yaml:"native_review_team_id,omitempty"`
+}
+
+var codexNativeReviewTeamIDPattern = lazyregexp.New(`^[A-Z0-9]{10}$`)
+
+// ValidateCodexConnector checks the persisted Action Review request.
+func (c *Config) ValidateCodexConnector() error {
+	if c == nil || c.Connectors.Codex.NativeReviewTeamID == "" {
+		return nil
+	}
+	const key = "connectors.codex.native_review_team_id"
+	if !codexNativeReviewTeamIDPattern.MatchString(c.Connectors.Codex.NativeReviewTeamID) {
+		return settingErrorAt(key, fmt.Errorf("config: %s must be a ten-character Apple Developer ID team identifier", key))
+	}
+	if managed.IsManagedEnterprise(c.DeploymentMode) || c.SecureClientIntegration() {
+		return settingErrorAt(key, fmt.Errorf("config: %s is only supported on per-user macOS installations", key))
+	}
+	return nil
 }
 
 // AgentGatewayConnectorConfig is connectors.agent_gateway (issue #1394): a

@@ -438,10 +438,25 @@ func inspectCodexPolicyWithAppServerPrepared(
 	parent context.Context,
 	executable, codexHome string,
 	prepare func(*exec.Cmd),
-) (policy codexEffectivePolicy, retErr error) {
+) (policy codexEffectivePolicy, err error) {
 	ctx, cancel := context.WithTimeout(parent, codexPolicyInspectionTimeout)
 	defer cancel()
+	resultJSON, err := callCodexAppServer(ctx, executable, codexHome, prepare, "configRequirements/read", map[string]any{}, false)
+	if err != nil {
+		return policy, err
+	}
+	var result codexRequirementsReadResult
+	if err := json.Unmarshal(resultJSON, &result); err != nil {
+		return policy, fmt.Errorf("decode configRequirements/read result: %w", err)
+	}
+	policy.Source = fmt.Sprintf("Codex app-server %s effective requirements", executable)
+	if result.Requirements != nil {
+		policy.AllowManagedHooksOnly = result.Requirements.AllowManagedHooksOnly
+	}
+	return policy, nil
+}
 
+func callCodexAppServer(ctx context.Context, executable, codexHome string, prepare func(*exec.Cmd), method string, params any, experimental bool) (json.RawMessage, error) {
 	cmd := codexAppServerCommand(ctx, executable)
 	if prepare != nil {
 		prepare(cmd)
@@ -453,17 +468,17 @@ func inspectCodexPolicyWithAppServerPrepared(
 	cmd.Env = replaceProcessEnv(baseEnv, "CODEX_HOME", codexHome)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return policy, fmt.Errorf("open stdin: %w", err)
+		return nil, fmt.Errorf("open stdin: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return policy, fmt.Errorf("open stdout: %w", err)
+		return nil, fmt.Errorf("open stdout: %w", err)
 	}
 	stderr := &boundedDiagnosticBuffer{limit: 64 << 10}
 	cmd.Stderr = stderr
 	cleanup, err := startCodexAppServerTree(cmd)
 	if err != nil {
-		return policy, fmt.Errorf("start app-server: %w", err)
+		return nil, fmt.Errorf("start app-server: %w", err)
 	}
 	defer func() {
 		_ = stdin.Close()
@@ -489,45 +504,37 @@ func inspectCodexPolicyWithAppServerPrepared(
 	}
 
 	encoder := json.NewEncoder(stdin)
+	initialize := map[string]any{
+		"clientInfo": map[string]string{"name": "defenseclaw", "title": "DefenseClaw", "version": "1"},
+	}
+	if experimental {
+		initialize["capabilities"] = map[string]bool{"experimentalApi": true}
+	}
 	if err := encoder.Encode(map[string]any{
 		"method": "initialize",
 		"id":     1,
-		"params": map[string]any{
-			"clientInfo": map[string]string{
-				"name":    "defenseclaw",
-				"title":   "DefenseClaw",
-				"version": "1",
-			},
-		},
+		"params": initialize,
 	}); err != nil {
-		return policy, sendFailed("initialize", err)
+		return nil, sendFailed("initialize", err)
 	}
 	if _, err := waitCodexRPC(ctx, events, 1); err != nil {
-		return policy, withCodexStderr(err, stderr.String())
+		return nil, withCodexStderr(err, stderr.String())
 	}
 	if err := encoder.Encode(map[string]any{"method": "initialized"}); err != nil {
-		return policy, sendFailed("initialized", err)
+		return nil, sendFailed("initialized", err)
 	}
 	if err := encoder.Encode(map[string]any{
-		"method": "configRequirements/read",
+		"method": method,
 		"id":     2,
-		"params": map[string]any{},
+		"params": params,
 	}); err != nil {
-		return policy, sendFailed("configRequirements/read", err)
+		return nil, sendFailed(method, err)
 	}
 	envelope, err := waitCodexRPC(ctx, events, 2)
 	if err != nil {
-		return policy, withCodexStderr(err, stderr.String())
+		return nil, withCodexStderr(err, stderr.String())
 	}
-	var result codexRequirementsReadResult
-	if err := json.Unmarshal(envelope.Result, &result); err != nil {
-		return policy, fmt.Errorf("decode configRequirements/read result: %w", err)
-	}
-	policy.Source = fmt.Sprintf("Codex app-server %s effective requirements", executable)
-	if result.Requirements != nil {
-		policy.AllowManagedHooksOnly = result.Requirements.AllowManagedHooksOnly
-	}
-	return policy, nil
+	return envelope.Result, nil
 }
 
 func decodeCodexRPC(reader io.Reader, events chan<- codexRPCEvent) {

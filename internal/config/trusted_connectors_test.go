@@ -72,6 +72,41 @@ func TestValidateTrustedConnectors(t *testing.T) {
 	}
 }
 
+func TestCodexNativeReviewConfiguration(t *testing.T) {
+	const team = "ABCD123456"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	base := "config_version: 10\ndata_dir: " + filepath.Dir(path) + "\n"
+	source := base + "connectors:\n  codex:\n    native_review_team_id: "
+	for name, raw := range map[string]string{
+		"absent": base,
+		"opt in": source + team + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := LoadRuntimeV8InspectionCandidateFromBytes(path, []byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if name == "opt in" {
+				want = team
+			}
+			if cfg.Connectors.Codex.NativeReviewTeamID != want {
+				t.Fatalf("team = %q, want %q", cfg.Connectors.Codex.NativeReviewTeamID, want)
+			}
+		})
+	}
+	for _, value := range []string{`""`, `"abcd123456"`, `"ABCD123456\n"`, `"ABCD12345"`, `1234567890`} {
+		if err := ValidateV8SchemaBytes(path, []byte(source+value+"\n")); err == nil {
+			t.Errorf("schema accepted invalid team %s", value)
+		}
+	}
+	managedCfg := &Config{DeploymentMode: "managed_enterprise"}
+	managedCfg.Connectors.Codex.NativeReviewTeamID = team
+	if err := managedCfg.ValidateCodexConnector(); err == nil || !strings.Contains(err.Error(), "per-user macOS") {
+		t.Fatalf("managed opt-in was not refused: %v", err)
+	}
+}
+
 // The three 1.0.6 settings are off by default, and a config that never sets
 // them marshals without them, so 1.0.2 to 1.0.5 configs stay byte-identical
 // and a rollback to 1.0.4 or 1.0.5 reads them.

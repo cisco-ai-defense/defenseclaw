@@ -302,17 +302,13 @@ func (d *hookDeliveryRequest) wasReleased() bool {
 	return d.released
 }
 
-func (d *hookDeliveryRequest) acknowledge(localBlock bool) error {
+func (d *hookDeliveryRequest) acknowledge(receipt string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return errors.New("hook delivery request already closed")
 	}
-	ack := HookDeliveryReceiptAck
-	if localBlock {
-		ack = HookDeliveryReceiptBlock
-	}
-	_, err := io.WriteString(d.writer, ack)
+	_, err := io.WriteString(d.writer, receipt)
 	d.closed = true
 	_ = d.writer.Close()
 	return err

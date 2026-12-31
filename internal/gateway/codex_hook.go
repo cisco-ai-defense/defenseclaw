@@ -148,6 +148,7 @@ type codexHookResponse struct {
 	WouldBlock             bool                   `json:"would_block"`
 	AdditionalContext      string                 `json:"additional_context,omitempty"`
 	CodexOutput            map[string]interface{} `json:"codex_output,omitempty"`
+	CodexNativeReview      *bool                  `json:"codex_native_review,omitempty"`
 	// EvaluationID + RuleIDs join this hook response to the
 	// matching scan_findings rows / audit row. Additive — older
 	// connector hook scripts ignore the fields.
@@ -453,6 +454,14 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			assetContextEligible = true
 		}
 	}
+	nativeReviewRequested := runtime.GOOS == "darwin" && perUserHookInstall(cfg) &&
+		!cfg.SecureClientIntegration() && cfg.Connectors.Codex.NativeReviewTeamID != ""
+	nativeReview, reviewUnavailable := codexNativeReviewDisposition(ctx, req, effectiveRawAction, action, mode, nativeReviewRequested)
+	sourceReason := verdict.Reason
+	if reviewUnavailable {
+		action, wouldBlock = "block", false
+		sourceReason = "DefenseClaw could not hold this Computer Use call for approval. Check Codex review status and relaunch Codex Desktop."
+	}
 	// Emit per-rule findings first so the notification + audit
 	// rows produced during finalization can carry the resulting evaluation_id
 	// and top rule_ids — keeping the SIEM pivot key identical
@@ -463,12 +472,13 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// A configured block message replaces the agent-facing reason on blocks,
 	// as on the generic hook path. Secure Client keeps the verdict reason
 	// (issue #1092).
-	reason, policy := verdict.Reason, sinkPolicyFor(ctx, verdict.RedactionEnabled)
-	if !a.managedAIDOnly() {
+	reason, policy := sourceReason, sinkPolicyFor(ctx, verdict.RedactionEnabled)
+	if !reviewUnavailable && !a.managedAIDOnly() {
 		reason, policy = resolveHookBlockReasonForConfig(a.decisionConfig(ctx), "codex", req.HookEventName, action, reason,
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	resp.CodexNativeReview = nativeReview
 	// A tool result cannot be unread; one that carries text aimed at the
 	// agent tells the agent not to follow it (GAP-0605), after the display
 	// reason is shaped.
@@ -485,7 +495,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			resp.CodexOutput = codexOutput(req.HookEventName, action, rawAction, resp.Reason, resp.AdditionalContext)
 		}
 	}
-	resp.SourceReason = verdict.Reason
+	resp.SourceReason = sourceReason
 	if mode != "action" && resp.AdditionalContext != "" {
 		eligible := assetContextEligible || codexObserveContextEnforcementEligible(verdict)
 		if !eligible || !a.codexAdditionalContextFirstInWindow(req, rawAction, verdict, time.Now()) {
@@ -501,6 +511,26 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	resp.SuppressNotification = hookNotificationCoveredByAssetPolicy(rawActionBeforeAssets, assetDecisions)
 	resp.aiDefenseEnforced = aiDefenseEnforced && resp.Action == "block"
 	return resp
+}
+
+type codexNativeReviewReceiverKey struct{}
+
+func codexNativeReviewDisposition(ctx context.Context, req codexHookRequest, effectiveAction, action, mode string, requested bool) (review *bool, unavailable bool) {
+	if req.HookEventName != "PreToolUse" || req.ToolName != connector.CodexNativeReviewTool || isSandboxHookRequest(ctx) {
+		return nil, false
+	}
+	hasInvocation := strings.TrimSpace(req.SessionID) != "" && strings.TrimSpace(req.TurnID) != "" && strings.TrimSpace(req.ToolUseID) != ""
+	// RawAction can also describe observe-only policies. Only the effective
+	// policy can request synchronous local review of this invocation.
+	needsReview := requested && mode == "action" && effectiveAction == "confirm" && action == "alert"
+	if needsReview && (!hasInvocation || ctx.Value(codexNativeReviewReceiverKey{}) != true) {
+		// Ordinary and older hooks cannot turn a review proposal into a hold.
+		return nil, true
+	}
+	if !hasInvocation {
+		return nil, false
+	}
+	return &needsReview, false
 }
 
 // codexTitleHelperPreamble is the fixed instruction Codex puts in front of its

@@ -2468,7 +2468,7 @@ func TestStartMultiHookConfigGuards_StartsOnePerSuccessfulConnector(t *testing.T
 	// machine-speed-dependent readiness deadline.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	guards, err := s.startMultiHookConfigGuards(ctx, reg, []string{"codex", "cursor"}, "tok", "127.0.0.1:0", "127.0.0.1:0")
+	guards, err := s.startMultiHookConfigGuards(ctx, reg, []string{"codex", "cursor"}, "tok", "127.0.0.1:0", "127.0.0.1:0", nil)
 	if err != nil {
 		t.Fatalf("startMultiHookConfigGuards: %v", err)
 	}
@@ -2491,7 +2491,7 @@ func TestStartMultiHookConfigGuards_DisabledSelfHealStartsNone(t *testing.T) {
 	reg := connector.NewRegistry()
 	reg.RegisterBuiltin(&bootStubConnector{stubConnector: stubConnector{name: "codex"}})
 
-	guards, err := s.startMultiHookConfigGuards(context.Background(), reg, []string{"codex"}, "tok", "127.0.0.1:0", "127.0.0.1:0")
+	guards, err := s.startMultiHookConfigGuards(context.Background(), reg, []string{"codex"}, "tok", "127.0.0.1:0", "127.0.0.1:0", nil)
 	if err != nil {
 		t.Fatalf("startMultiHookConfigGuards: %v", err)
 	}
@@ -2568,7 +2568,7 @@ func TestStartMultiHookConfigGuardsFailsClosedWhenScopedTokenFails(t *testing.T)
 		},
 	}
 
-	guards, err := s.startMultiHookConfigGuards(context.Background(), reg, []string{"codex"}, "gateway-token", "a", "b")
+	guards, err := s.startMultiHookConfigGuards(context.Background(), reg, []string{"codex"}, "gateway-token", "a", "b", nil)
 	defer stopHookConfigGuards(guards)
 	if err == nil || !strings.Contains(err.Error(), "scoped hook token") {
 		t.Fatalf("startMultiHookConfigGuards error = %v, want scoped-token failure", err)
@@ -2604,7 +2604,7 @@ func TestStartMultiHookConfigGuardsStopsEarlierGuardsOnLaterTokenFailure(t *test
 	})
 
 	guards, err := s.startMultiHookConfigGuards(
-		context.Background(), reg, []string{"codex", "cursor"}, "gateway-token", "a", "b",
+		context.Background(), reg, []string{"codex", "cursor"}, "gateway-token", "a", "b", nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "scoped hook token") {
 		t.Fatalf("startMultiHookConfigGuards error = %v, want scoped-token failure", err)

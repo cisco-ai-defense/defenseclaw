@@ -17,12 +17,12 @@ import (
 )
 
 // hookDeliveryReceipt keeps the managed hook's request open until the hook
-// commits its answer to the agent. The response is a proposal; only the
-// receipt proves which proposal the hook gave. Without a receipt the gateway
-// records only the result it can establish from the proposal and connection.
+// commits its answer to the agent or accepts a local review proposal. Without
+// a receipt the gateway records only what the proposal and connection prove.
 type hookDeliveryReceipt struct {
-	reader *bufio.Reader
-	length string
+	reader               *bufio.Reader
+	length               string
+	acceptsPendingReview bool
 }
 
 type hookDeliveryAdvertisedKey struct{}
@@ -114,13 +114,24 @@ func (d *hookDeliveryReceipt) offer(w http.ResponseWriter, answer func()) string
 		return line
 	case hookexec.HookDeliveryReceiptLate, hookexec.HookDeliveryReceiptOpen:
 		return line
-	case hookexec.HookDeliveryReceiptAck, hookexec.HookDeliveryReceiptBlock:
+	case hookexec.HookDeliveryReceiptAck, hookexec.HookDeliveryReceiptBlock, hookexec.HookDeliveryReceiptReviewPending:
+		if line == hookexec.HookDeliveryReceiptReviewPending && !d.acceptsPendingReview {
+			return ""
+		}
 		_, _ = io.WriteString(w, hookexec.HookDeliveryConfirmed)
 		_ = controller.Flush()
 		return line
 	default:
 		return ""
 	}
+}
+
+func (a *APIServer) acceptsCodexPendingReviewReceipt(ctx context.Context, req agentHookRequest, proposal agentHookResponse) bool {
+	cfg := a.decisionConfig(ctx)
+	return perUserHookInstall(cfg) && !cfg.SecureClientIntegration() && !isSandboxHookRequest(ctx) &&
+		req.ConnectorName == "codex" && req.HookEventName == "PreToolUse" && req.ToolName == "mcp__cua_repl__js" &&
+		req.SessionID != "" && req.TurnID != "" && reportedToolInvocationID(req) != "" &&
+		proposal.Mode == "action" && proposal.Action == "alert" && proposal.CodexNativeReview != nil && *proposal.CodexNativeReview
 }
 
 // hookActionUnconfirmed is the audited action of a managed hook call whose
@@ -148,6 +159,13 @@ func perUserHookInstall(cfg *config.Config) bool {
 func (a *APIServer) deliveredHookDecision(connectorName string, resp agentHookResponse, receipt string) agentHookResponse {
 	switch receipt {
 	case hookexec.HookDeliveryReceiptAck:
+		return resp
+	case hookexec.HookDeliveryReceiptReviewPending:
+		// The offer validated the scoped receipt. This is an audited policy
+		// decision for correlation; the local operator's decision is unknown.
+		resp.Action = "confirm"
+		resp.HookOutput = nil
+		resp.SuppressNotification = true
 		return resp
 	case hookexec.HookDeliveryReceiptBlock:
 		return failedClosedHookDelivery(resp, hookDeliveryRejectedReason)

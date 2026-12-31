@@ -1239,7 +1239,7 @@ func mainAPIRoutePaths(t *testing.T) []string {
 		"/api/v1/ai-usage/runtime", "/api/v1/ai-usage/runtime/scan", "/api/v1/correlation/graph",
 		"/api/v1/correlation/explain", "/api/v1/correlation/timeline", "/api/v1/correlation/conflicts",
 		"/api/v1/ai-usage/confidence/policy", "/api/v1/ai-usage/confidence/policy/validate",
-		"/api/v1/codex/notify", "/v1/connectors", "/v1/config/providers", "/v1/config/providers/reload",
+		"/api/v1/codex/notify", codexNativeReviewStatusPath, "/v1/connectors", "/v1/config/providers", "/v1/config/providers/reload",
 		"/api/v1/ai-usage/components/x/y/locations", "/otlp/codex/token/v1/logs",
 		// The foreign-hook session records (enterprisepolicy).
 		"/api/v1/foreign-hook-session/x",
@@ -1287,6 +1287,7 @@ func routesRegisteredInRun(t *testing.T) []string {
 		"destinationtest.EndpointPath":                  destinationtest.EndpointPath,
 		"enterprisepolicy.ForeignHookSessionPathPrefix": enterprisepolicy.ForeignHookSessionPathPrefix,
 		"identityRefreshPath":                           identityRefreshPath,
+		"codexNativeReviewStatusPath":                   codexNativeReviewStatusPath,
 		"emergencyStopAPIPath":                          emergencyStopAPIPath,
 		"emergencyStopAdminReloadPath":                  emergencyStopAdminReloadPath,
 		"managedEmergencyStopEnforcementPath":           managedEmergencyStopEnforcementPath,

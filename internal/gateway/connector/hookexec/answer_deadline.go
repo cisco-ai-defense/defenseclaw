@@ -120,6 +120,10 @@ const HookDeliveryReceiptAck = "ack\n"
 
 const HookDeliveryReceiptBlock = "block\n"
 
+// HookDeliveryReceiptReviewPending acknowledges a Codex policy proposal while
+// the hook still holds the invocation for local operator authentication.
+const HookDeliveryReceiptReviewPending = "hold\n"
+
 // HookDeliveryReceiptLate and HookDeliveryReceiptOpen report the answer the
 // watchdog delivered when the gateway had not supplied a usable answer.
 const HookDeliveryReceiptLate = "late\n"

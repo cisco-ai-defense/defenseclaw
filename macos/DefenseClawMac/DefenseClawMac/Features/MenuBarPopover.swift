@@ -26,8 +26,21 @@ struct MenuBarPopover: View {
     @State private var confirmingAckAll = false
 
     var body: some View {
+        let monitor = appState.visualMonitor
+        let stopLabel = monitor.isAutomatic ? "Turn Off" : "Stop"
         VStack(alignment: .leading, spacing: 10) {
             header
+            if monitor.active {
+                HStack(alignment: .top) {
+                    Label(monitor.status, systemImage: "dot.radiowaves.left.and.right")
+                        .font(.caption)
+                    Spacer()
+                    Button(monitor.holdingDesktop ? "Show Review" : stopLabel) {
+                        Task { await appState.stopVisualMonitoring() }
+                    }
+                }
+                .accessibilityLabel("Screen monitoring")
+            }
             Divider()
             connectorLines
             enforcementBars

@@ -1497,6 +1497,71 @@ def test_antigravity_windows_roots_are_narrow_trusted_prefixes(monkeypatch, tmp_
     )
 
 
+@pytest.mark.parametrize("app_name", ("Codex.app", "ChatGPT.app"))
+@pytest.mark.parametrize("signed", (True, False))
+def test_codex_macos_desktop_discovery_requires_signature_and_engine_version(
+    monkeypatch, tmp_path, macos_host_no_path, app_name, signed,
+):
+    _pin_home(monkeypatch, tmp_path)
+    applications = tmp_path / "Applications"
+    bundle = applications / app_name
+    binary = bundle / "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"stub executable")
+    binary.chmod(0o755)
+    with (bundle / "Contents/Info.plist").open("wb") as stream:
+        plistlib.dump({"CFBundleShortVersionString": "26.1218.51550"}, stream)
+    monkeypatch.setattr(ad, "_macos_application_roots", lambda: (applications,))
+    monkeypatch.setattr(ad.os, "geteuid", lambda: 501, raising=False)
+    commands = []
+
+    def run_probe(argv, **kwargs):
+        commands.append(argv)
+        if argv[0] == "/usr/bin/codesign":
+            assert argv[1:3] == ["--verify", "--strict"]
+            assert 'certificate leaf[subject.OU] = "2DC432GLL2" and identifier "codex"' in argv[3]
+            assert argv[4] == str(binary.resolve())
+            assert kwargs["env"] == {"PATH": "/usr/bin:/bin"}
+            return subprocess.CompletedProcess(argv, 0 if signed else 3)
+        assert signed
+        assert argv == [str(binary.resolve()), "--version"]
+        return subprocess.CompletedProcess(argv, 0, stdout=b"codex-cli 0.180.0-alpha.5.1\n", stderr=b"")
+
+    monkeypatch.setattr(ad, "_run_probe", run_probe)
+    signal = ad._scan_agent("codex", require_trusted_binary_paths=True)
+
+    assert signal.installed is signed
+    assert signal.binary_path == str(binary)
+    assert signal.version == ("codex-cli 0.180.0-alpha.5.1" if signed else "")
+    assert len(commands) == (2 if signed else 1)
+
+    # A CLI on PATH keeps its precedence and does not verify a second app.
+    standalone = tmp_path / "codex"
+    monkeypatch.setattr(ad, "_which", lambda _name: str(standalone))
+    assert ad._binary_candidates_for_agent("codex", ad._SPECS["codex"]) == (str(standalone), str(binary))
+
+
+def test_codex_macos_desktop_rejects_executable_outside_bundle(monkeypatch, tmp_path, macos_host_no_path):
+    _pin_home(monkeypatch, tmp_path)
+    applications = tmp_path / "Applications"
+    binary = applications / "Codex.app" / "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+    binary.parent.mkdir(parents=True)
+    outside = tmp_path / "codex"
+    outside.write_bytes(b"outside application bundle")
+    outside.chmod(0o755)
+    binary.symlink_to(outside)
+    monkeypatch.setattr(ad, "_macos_application_roots", lambda: (applications,))
+
+    def unexpected_probe(*_args, **_kwargs):
+        pytest.fail("a bundle executable pointing outside the app was probed")
+
+    monkeypatch.setattr(ad, "_run_probe", unexpected_probe)
+    signal = ad._scan_agent("codex", require_trusted_binary_paths=False)
+
+    assert not signal.installed
+    assert "outside its application bundle" in signal.error
+
+
 def test_codex_desktop_runtime_is_a_narrow_trusted_prefix(monkeypatch, tmp_path):
     local_app_data = tmp_path / "local-app-data"
     monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))

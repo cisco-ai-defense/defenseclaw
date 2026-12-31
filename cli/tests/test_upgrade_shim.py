@@ -3079,6 +3079,13 @@ def test_downgrade_sets_aside_explicit_tool_result_settings(threshold: float | N
     assert upgrade_shim.newer_config_values(config, (1, 0, 13)) == {}
 
 
+def test_downgrade_sets_aside_codex_native_review_before_1_0_15() -> None:
+    codex = {"native_review_team_id": "ABCD123456"}
+    config = {"connectors": {"codex": codex, "openclaw": {}}}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {"connectors.codex": codex}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 15)) == {}
+
+
 def test_the_managed_floor_check_lists_the_keys_the_shim_guards() -> None:
     # GAP-2035: a managed package downgrade cannot set keys aside (the config
     # is the administrator's); floor-check refuses it before any file is

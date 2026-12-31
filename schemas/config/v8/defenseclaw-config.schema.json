@@ -8102,7 +8102,7 @@
     "connectors": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Connectors that install nothing into an agent. Off by default.",
+      "description": "Connector-specific settings.",
       "properties": {
         "agent_gateway": {
           "type": "object",
@@ -8117,6 +8117,20 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9_-]{0,31}$",
               "description": "Label of the calling gateway in audit on a per-user install."
+            }
+          }
+        },
+        "codex": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional Codex Computer Use Action Review on per-user macOS installations.",
+          "properties": {
+            "native_review_team_id": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 10,
+              "pattern": "^[A-Z0-9]{10}$",
+              "description": "Apple Developer ID team of the installed DefenseClaw Mac app. The app saves this value when the operator requests local Codex Action Review. Unset disables the request."
             }
           }
         },

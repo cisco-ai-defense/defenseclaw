@@ -1109,6 +1109,7 @@ macos-app-build: macos-app-license-check
 
 macos-app-test-scripts:
 	python3 scripts/sync-macos-command-registry.py --check
+	macos/DefenseClawMac/script/test_action_review_window.sh
 	macos/DefenseClawMac/script/test_ai_discovery_actions.sh
 	macos/DefenseClawMac/script/test_ai_model_discovery.sh
 	macos/DefenseClawMac/script/test_ai_runtime_models.sh
@@ -1149,6 +1150,7 @@ macos-app-test-scripts:
 	macos/DefenseClawMac/script/test_structured_detail_parser.sh
 	macos/DefenseClawMac/script/test_toolbar_help.sh
 	macos/DefenseClawMac/script/test_update_checker_verification.sh
+	macos/DefenseClawMac/script/test_visual_window_capture.sh
 
 macos-app-test: macos-app-test-scripts
 	$(MAKE) macos-app-build

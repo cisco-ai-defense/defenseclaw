@@ -199,6 +199,7 @@ func codexResponseToAgentHookResponse(resp codexHookResponse) agentHookResponse 
 		WouldBlock:             resp.WouldBlock,
 		AdditionalContext:      resp.AdditionalContext,
 		HookOutput:             resp.CodexOutput,
+		CodexNativeReview:      resp.CodexNativeReview,
 		EvaluationID:           resp.EvaluationID,
 		RuleIDs:                resp.RuleIDs,
 		RuleNames:              resp.RuleNames,
