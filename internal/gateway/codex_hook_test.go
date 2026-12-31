@@ -1367,19 +1367,26 @@ func TestCodexNativeReviewUsesEffectivePolicyForExactInvocation(t *testing.T) {
 	for _, tt := range []struct {
 		name, mode, effective, action string
 		request                       codexHookRequest
-		present, review               bool
+		requested, receiver           bool
+		present, review, unavailable  bool
 	}{
-		{"confirm", "action", "confirm", "alert", cua, true, true},
-		{"observe", "observe", "confirm", "allow", cua, true, false},
-		{"ordinary alert", "action", "alert", "alert", cua, true, false},
-		{"block precedence", "action", "confirm", "block", cua, true, false},
-		{"shell", "action", "confirm", "alert", shell, false, false},
-		{"missing call", "action", "confirm", "alert", unbound, false, false},
+		{"bound confirm", "action", "confirm", "alert", cua, true, true, true, true, false},
+		{"ordinary hook fails closed", "action", "confirm", "alert", cua, true, false, false, false, true},
+		{"disabled stays advisory", "action", "confirm", "alert", cua, false, false, true, false, false},
+		{"observe", "observe", "confirm", "allow", cua, true, false, true, false, false},
+		{"ordinary alert", "action", "alert", "alert", cua, true, false, true, false, false},
+		{"block precedence", "action", "confirm", "block", cua, true, true, true, false, false},
+		{"shell", "action", "confirm", "alert", shell, true, false, false, false, false},
+		{"missing call id fails closed", "action", "confirm", "alert", unbound, true, true, false, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			value := codexNativeReviewDisposition(context.Background(), tt.request, tt.effective, tt.action, tt.mode)
-			if (value != nil) != tt.present || (value != nil && *value != tt.review) {
-				t.Fatalf("got %v, want present=%v review=%v", value, tt.present, tt.review)
+			ctx := t.Context()
+			if tt.receiver {
+				ctx = context.WithValue(ctx, codexNativeReviewReceiverKey{}, true)
+			}
+			value, unavailable := codexNativeReviewDisposition(ctx, tt.request, tt.effective, tt.action, tt.mode, tt.requested)
+			if (value != nil) != tt.present || (value != nil && *value != tt.review) || unavailable != tt.unavailable {
+				t.Fatalf("got review=%v unavailable=%v, want present=%v review=%v unavailable=%v", value, unavailable, tt.present, tt.review, tt.unavailable)
 			}
 		})
 	}

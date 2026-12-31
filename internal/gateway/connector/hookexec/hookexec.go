@@ -1916,6 +1916,9 @@ func sendHookRequest(
 		// stdin event and its persisted contract lock before policy evaluation.
 		req.Header.Set(codexBoundEventHeader, opts.Event)
 		req.Header.Set(codexBoundContractHeader, opts.HookContractID)
+		if opts.CodexNativeReviewBound && opts.codexReview != nil {
+			req.Header.Set(CodexNativeReviewHeader, "1")
+		}
 	}
 	if opts.Connector == "antigravity" && validAntigravityEvent(opts.Event) {
 		// The official Antigravity stdin body has no event-name field. Carry

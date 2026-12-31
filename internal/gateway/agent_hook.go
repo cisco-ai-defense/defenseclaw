@@ -618,6 +618,11 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 				a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Codex hook event is not registered by protected runtime contract", "reason": hookexec.MalformedHookPayloadReason})
 				return
 			}
+			if protocol := r.Header.Values(hookexec.CodexNativeReviewHeader); len(protocol) == 1 && protocol[0] == "1" &&
+				boundEvent == "PreToolUse" && boundContract == "codex-hooks-v4" && connector.IsLoopback(r) &&
+				authenticatedHookConnector(r.Context()) == "codex" {
+				r = r.WithContext(context.WithValue(r.Context(), codexNativeReviewReceiverKey{}, true))
+			}
 		}
 		if header := r.Header.Get(hookpaths.Header); header != "" {
 			targets, ok := hookpaths.Decode(header)

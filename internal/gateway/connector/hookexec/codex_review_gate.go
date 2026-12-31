@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// CodexNativeReviewHeader advertises that the bound hook can hold the call and
+// resolve an authenticated review before returning to Codex.
+const CodexNativeReviewHeader = "X-DefenseClaw-Codex-Native-Review"
+
 type codexReviewGate struct {
 	turn    *codexReviewTurn
 	request *CodexNativeReviewRequest

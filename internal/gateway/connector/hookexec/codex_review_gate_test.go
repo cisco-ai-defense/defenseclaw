@@ -79,6 +79,9 @@ func TestCodexNativeReviewBoundRegistration(t *testing.T) {
 			if tc.contacted && rt.gotReq.Header.Get("Authorization") != "Bearer scoped-token" {
 				t.Fatal("review used the wrong gateway token")
 			}
+			if tc.contacted && rt.gotReq.Header.Get(CodexNativeReviewHeader) != "1" {
+				t.Fatal("the bound hook did not advertise native review support")
+			}
 		})
 	}
 }
