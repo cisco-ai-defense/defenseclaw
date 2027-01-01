@@ -315,10 +315,23 @@ struct VisualMonitoringSettings: View {
     private var visualSetupSection: some View {
         let enabled = appState.visualMonitoringEnabled
         return Section("TypeSafe Jev") {
-            VStack(alignment: .leading, spacing: 5) {
-                SecureField("TypeSafe API key", text: $apiKey)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("TypeSafe API key")
+                    .font(.headline)
+                    .accessibilityHidden(true)
+                SecureField("TypeSafe API key", text: $apiKey, prompt: Text("Paste your API key here"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
+                    .privacySensitive()
+                    .onChange(of: apiKey) { _, _ in credentialIssue = nil }
                 Text("Leave blank to use the key saved in macOS Keychain.")
                     .font(.callout).foregroundStyle(.secondary)
+                if let credentialIssue {
+                    Text(credentialIssue)
+                        .font(.callout).foregroundStyle(.red)
+                }
             }
             Toggle("Hold foreground clicks on a Skydive rule match", isOn: $automaticHoldDesktopOnMatch)
                 .disabled(editingPreview || !appState.visualMonitoringAvailable)
@@ -343,7 +356,6 @@ struct VisualMonitoringSettings: View {
                     }
                 }
             }
-            if let credentialIssue { Text(credentialIssue).foregroundStyle(.red) }
         }
         .disabled(monitor.active || monitor.busy || updatingVisualMonitoring)
     }
