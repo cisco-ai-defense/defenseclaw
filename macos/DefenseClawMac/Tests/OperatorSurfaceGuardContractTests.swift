@@ -196,6 +196,11 @@ enum OperatorSurfaceGuardContractTests {
         expect(visualRules.contains("if !hasUnfinishedRules && draftRules != appState.visualMonitoringRules {") &&
                !visualRules.contains("automaticOptionsChanged"),
                "Rule edits must be saveable independently of pending TypeSafe or Skydive settings")
+        let visualSetup = try body(of: "private var visualSetupSection: some View {", in: visualSettings)
+        expect(visualSetup.contains(#"Text("TypeSafe API key")"#) &&
+               visualSetup.contains(#"SecureField("TypeSafe API key", text: $apiKey, prompt:"#) &&
+               visualSetup.contains(".textFieldStyle(.roundedBorder)"),
+               "The TypeSafe key needs a persistent label and a bordered secure field with a prompt")
 
         try checkSkydiveMonitoringControls(in: state)
         try checkAuthenticatedSkydiveStop(in: root)
