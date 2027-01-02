@@ -121,6 +121,10 @@ var newerConfigKeys = []struct {
 	{"guardrail.profiles.*.machine_overlay", [3]int{1, 0, 13}},
 	{"enterprise.owner_selection", [3]int{1, 0, 13}},
 	{"emergency_stop", [3]int{1, 0, 14}},
+	// The code syntax-tree lane.
+	{"guardrail.cascade.lanes.code_ast", [3]int{1, 0, 15}},
+	{"guardrail.code_ast", [3]int{1, 0, 15}},
+	{"enterprise.inspection.code_ast", [3]int{1, 0, 15}},
 	{"enterprise.openshell.allow_downgrade", [3]int{1, 0, 11}},
 	// config_version 10 (1.0.12): the sandbox keys under sandbox: and
 	// enterprise.sandbox.openshell (openshell: and enterprise.openshell in 9).
@@ -144,6 +148,11 @@ var newerConfigKeys = []struct {
 	{"guardrail.profiles.*.connectors.*.cascade", [3]int{1, 0, 10}},
 	{"application_protection.guardrail.cascade", [3]int{1, 0, 10}},
 	{"application_protection.connectors.*.guardrail.cascade", [3]int{1, 0, 10}},
+	{"guardrail.connectors.*.cascade.lanes.code_ast", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.cascade.lanes.code_ast", [3]int{1, 0, 15}},
+	{"guardrail.profiles.*.connectors.*.cascade.lanes.code_ast", [3]int{1, 0, 15}},
+	{"application_protection.guardrail.cascade.lanes.code_ast", [3]int{1, 0, 15}},
+	{"application_protection.connectors.*.guardrail.cascade.lanes.code_ast", [3]int{1, 0, 15}},
 	{"guardrail.profiles.*.sandbox.actor_secrets", [3]int{1, 0, 10}},
 	{"guardrail.profiles.*.sandbox.ask_hosts", [3]int{1, 0, 10}},
 	{"guardrail.profiles.*.sandbox.ask_timeout", [3]int{1, 0, 10}},
@@ -217,6 +226,22 @@ func newerConfigDowngradeRefusal(env *enterpriseunix.Env, version string) error 
 			return ok && strings.EqualFold(strings.TrimSpace(value), "d")
 		}) {
 			set = append(set, "ai_discovery.runtime.planes entry d")
+		}
+	}
+	// guardrail.cascade.admin.locked is older than the code_ast lane: an older
+	// release refuses the lock of a lane it does not know and falls back from
+	// the whole cascade, the administrator's other locks included.
+	if (!known || releaseBefore(target, [3]int{1, 0, 15})) && !slices.Contains(set, "guardrail.cascade") {
+		config, _ := doc.(map[string]any)
+		guardrail, _ := config["guardrail"].(map[string]any)
+		cascade, _ := guardrail["cascade"].(map[string]any)
+		admin, _ := cascade["admin"].(map[string]any)
+		locked, _ := admin["locked"].([]any)
+		if slices.ContainsFunc(locked, func(key any) bool {
+			value, ok := key.(string)
+			return ok && strings.TrimSpace(value) == "lanes.code_ast"
+		}) {
+			set = append(set, "guardrail.cascade.admin.locked entry lanes.code_ast")
 		}
 	}
 	slices.Sort(set)

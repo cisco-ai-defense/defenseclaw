@@ -229,17 +229,50 @@ func TestFloorCheckPricingTierDowngrade(t *testing.T) {
 	}
 }
 
+// The code syntax-tree lane is new in 1.0.15. A lock on it is a value 1.0.14
+// refuses under a key it has, which would drop the whole cascade there.
+func TestFloorCheckCodeASTReleaseBoundary(t *testing.T) {
+	for _, test := range []struct{ name, body, version, want string }{
+		{"lane", "guardrail:\n  cascade:\n    lanes:\n      code_ast: \"off\"\n", "1.0.14", "guardrail.cascade.lanes.code_ast"},
+		{"languages", "guardrail:\n  code_ast:\n    languages:\n      perl: false\n", "1.0.14", "guardrail.code_ast"},
+		{"device switch", "enterprise:\n  inspection:\n    code_ast: inherit\n", "1.0.14", "enterprise.inspection.code_ast"},
+		{"lock", "guardrail:\n  cascade:\n    admin:\n      locked: [unknown, lanes.code_ast]\n", "1.0.14", "guardrail.cascade.admin.locked entry lanes.code_ast"},
+		{"lock before the cascade", "guardrail:\n  cascade:\n    admin:\n      locked: [lanes.code_ast]\n", "1.0.9", "guardrail.cascade"},
+		{"lock on every lane", "guardrail:\n  cascade:\n    admin:\n      locked: [lanes]\n", "1.0.14", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := newRouteFloorDevice(t)
+			writeFloorCheckConfig(t, test.body)
+			if err := d.floorCheck("1.0.15"); err != nil {
+				t.Fatalf("supporting release refused: %v", err)
+			}
+			err := d.floorCheck(test.version)
+			if test.want == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			msg := refusedWithFloorExit(t, err, "config_newer_than_release")
+			if !strings.Contains(msg, test.want+", which DefenseClaw "+test.version+" does not have") {
+				t.Fatalf("refusal = %q; want %s named", msg, test.want)
+			}
+		})
+	}
+}
+
 func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T) {
 	d := newRouteFloorDevice(t)
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
 	// 1.0.11 lacks connectors.hermes (1.0.12), 1.0.12 lacks priority/file-drop/semantic keys (1.0.13),
-	// and 1.0.13 lacks emergency_stop (1.0.14).
+	// 1.0.13 lacks emergency_stop (1.0.14), and 1.0.14 lacks the code_ast keys (1.0.15).
 	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "could not be read")
 	refusedWithFloorExit(t, d.floorCheck("1.0.12"), "could not be read")
 	refusedWithFloorExit(t, d.floorCheck("1.0.13"), "could not be read")
-	if err := d.floorCheck("1.0.14"); err != nil {
-		t.Fatalf("floor-check 1.0.14 = %v; a release that has every key must not read the config", err)
+	refusedWithFloorExit(t, d.floorCheck("1.0.14"), "could not be read")
+	if err := d.floorCheck("1.0.15"); err != nil {
+		t.Fatalf("floor-check 1.0.15 = %v; a release that has every key must not read the config", err)
 	}
 }
 

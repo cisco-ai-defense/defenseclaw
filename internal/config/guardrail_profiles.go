@@ -476,6 +476,9 @@ type guardrailPolicyDigestView struct {
 	// without them is unchanged.
 	Cascade        *CascadeConfig `json:"cascade,omitempty"`
 	ProfileCascade *CascadeScope  `json:"profile_cascade,omitempty"`
+	// CodeAST is guardrail.code_ast without its defaults (a language that is
+	// on), left out when nothing else is set, for the same reason.
+	CodeAST *CodeASTConfig `json:"code_ast,omitempty"`
 }
 
 // GuardrailPolicyDigest returns "sha256:" + the hex SHA-256 of the canonical
@@ -540,6 +543,7 @@ func guardrailPolicyDigest(cfg *Config, sandboxDigest string, rewrite func(strin
 		view.Cascade = &cascade
 	}
 	view.ProfileCascade = g.profileCascade
+	view.CodeAST = g.CodeAST.policyDigestView()
 	if len(g.profileConnectors) > 0 {
 		view.ProfileConnectors = g.profileConnectors
 	}

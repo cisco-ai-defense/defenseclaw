@@ -31,12 +31,12 @@ func TestCascadeLanesDefaults(t *testing.T) {
 
 // TestCascadeLanesSchemaEnum accepts the exact values each lane takes
 // (the shadow-only secret_flow: off, shadow; effects and nonshell: off,
-// shadow, on), refuses another
-// case or a padded value, refuses "on" for a shadow-only lane, and refuses any
+// shadow, on; code_ast: off, shadow, alert, block), refuses another
+// case or a padded value, refuses "on" for a lane that does not take it, and refuses any
 // other value, so a typo cannot silently disable or enable a lane.
 func TestCascadeLanesSchemaEnum(t *testing.T) {
 	// The shipped lanes (cascade_test.go registers test lanes the schema does not name).
-	for _, lane := range []string{CascadeLaneEffects, CascadeLaneSecretFlow, CascadeLaneNonShell} {
+	for _, lane := range []string{CascadeLaneEffects, CascadeLaneSecretFlow, CascadeLaneNonShell, CascadeLaneCodeAST} {
 		allowed := CascadeLaneAllowed(lane)
 		for _, value := range allowed {
 			raw := []byte("config_version: 9\nguardrail:\n  cascade:\n    lanes:\n      " + lane + ": " + value + "\n")

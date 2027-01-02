@@ -6,29 +6,29 @@
     "baseline_release": "1.0.13",
     "schema_path": "schemas/config/v8/defenseclaw-config.schema.json",
     "schema_id": "https://schemas.defenseclaw.dev/config/v9/defenseclaw-config.schema.json",
-    "schema_sha256": "eb2d24f43a5fc4315146eb8850ebd0da5fde147b49ce4cbd100f74223ad18e7b",
+    "schema_sha256": "a92a67c60d4978405794fcbd88c7cffa446b9e4ddceb21fc4d279174f9dff477",
     "config_version": 10,
     "managed_bundle_config_version": 9,
     "counts": {
-      "settings": 1927,
-      "leaves": 1870,
+      "settings": 1939,
+      "leaves": 1882,
       "object_lists": 57,
       "scope": {
-        "both": 174,
-        "machine": 1631,
-        "profile": 122
+        "both": 176,
+        "machine": 1639,
+        "profile": 124
       },
       "locked": {
         "device_identity": 13,
         "env_secret": 9,
         "inline_secret": 9,
-        "none": 1707,
+        "none": 1719,
         "pinned": 7,
         "removed_in_version": 62,
         "unsupported_config_version": 101,
         "wrong_sandbox_scope": 19
       },
-      "unreleased": 9
+      "unreleased": 21
     }
   },
   "settings": [
@@ -4059,7 +4059,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -4069,6 +4069,36 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "application_protection.connectors.<key>.guardrail.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -5095,7 +5125,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "machine",
       "config_versions": [
         8,
@@ -5105,6 +5135,36 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "application_protection.guardrail.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -11859,6 +11919,38 @@
       "deprecated": false
     },
     {
+      "path": "enterprise.inspection.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "default": "inherit",
+        "description": "Standalone profile: inherit (default) leaves the code syntax-tree lane to guardrail.cascade.lanes.code_ast; off switches the lane off on this device whatever that key says. Applies on reload.",
+        "enum": [
+          "inherit",
+          "off"
+        ],
+        "type": "string"
+      },
+      "default": "inherit",
+      "enum": [
+        "inherit",
+        "off"
+      ],
+      "description": "Standalone profile: inherit (default) leaves the code syntax-tree lane to guardrail.cascade.lanes.code_ast; off switches the lane off on this device whatever that key says. Applies on reload.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": true,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
       "path": "enterprise.inspection.llm.credential",
       "kind": "string",
       "type": "string",
@@ -14972,7 +15064,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.cascade.lanes",
@@ -14984,6 +15076,38 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "both",
+      "profile_override": "replace",
+      "profile_path": "guardrail.profiles.<key>.cascade.lanes.code_ast",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -15426,6 +15550,126 @@
       "deprecated": false
     },
     {
+      "path": "guardrail.code_ast.languages.javascript",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Read JavaScript, TypeScript and TSX code.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Read JavaScript, TypeScript and TSX code.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.code_ast.languages.perl",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Read Perl code.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Read Perl code.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.code_ast.languages.powershell",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Read PowerShell code.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Read PowerShell code.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.code_ast.languages.python",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Read Python code.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Read Python code.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.code_ast.languages.ruby",
+      "kind": "boolean",
+      "type": "boolean",
+      "value_schema": {
+        "default": true,
+        "description": "Read Ruby code.",
+        "type": "boolean"
+      },
+      "default": true,
+      "description": "Read Ruby code.",
+      "scope": "machine",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
       "path": "guardrail.connector",
       "kind": "string",
       "type": "string",
@@ -15617,7 +15861,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "both",
       "profile_override": "replace",
       "profile_path": "guardrail.profiles.<key>.connectors.<key>.cascade.lanes",
@@ -15629,6 +15873,38 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.connectors.<key>.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "both",
+      "profile_override": "replace",
+      "profile_path": "guardrail.profiles.<key>.connectors.<key>.cascade.lanes.code_ast",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -19592,7 +19868,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -19603,6 +19879,37 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.profiles.<key>.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "profile",
+      "profile_override": "replace",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -20013,7 +20320,7 @@
       "constraints": {
         "maxProperties": 64
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "scope": "profile",
       "profile_override": "replace",
       "config_versions": [
@@ -20024,6 +20331,37 @@
       "locked_reason": null,
       "owner_overlay_allowed": false,
       "min_product_version": "1.0.10",
+      "removed_in": null,
+      "secret_reference": false,
+      "deprecated": false
+    },
+    {
+      "path": "guardrail.profiles.<key>.connectors.<key>.cascade.lanes.code_ast",
+      "kind": "enum",
+      "type": "string",
+      "value_schema": {
+        "$ref": "#/$defs/cascadeAlertLane",
+        "default": "alert",
+        "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+      },
+      "default": "alert",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration.",
+      "scope": "profile",
+      "profile_override": "replace",
+      "config_versions": [
+        8,
+        9,
+        10
+      ],
+      "locked_reason": null,
+      "owner_overlay_allowed": false,
+      "min_product_version": null,
       "removed_in": null,
       "secret_reference": false,
       "deprecated": false
@@ -53310,6 +53648,16 @@
       },
       "type": "object"
     },
+    "cascadeAlertLane": {
+      "description": "A cascade lane switch for a lane that emits its own findings: off (the lane does not run), shadow (record its findings in the audit only), alert (its findings alert) or block (its findings block).",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ],
+      "type": "string"
+    },
     "cascadeJudge": {
       "additionalProperties": false,
       "description": "The LLM judge's role in the guardrail cascade. Values are checked by the gateway: an invalid value makes the cascade fall back (last-known-good, else the pack defaults).",
@@ -53344,9 +53692,14 @@
         "maxLength": 16,
         "type": "string"
       },
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "maxProperties": 64,
       "properties": {
+        "code_ast": {
+          "$ref": "#/$defs/cascadeAlertLane",
+          "default": "alert",
+          "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
+        },
         "effects": {
           "$ref": "#/$defs/cascadeLiveLane",
           "default": "on",
@@ -53526,6 +53879,45 @@
             "cmid"
           ],
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "codeAST": {
+      "additionalProperties": false,
+      "description": "Settings of the code syntax-tree lane (guardrail.cascade.lanes.code_ast is its switch). Not available under the Secure Client integration.",
+      "properties": {
+        "languages": {
+          "additionalProperties": false,
+          "description": "The languages the lane reads. Each is on unless set to false.",
+          "properties": {
+            "javascript": {
+              "default": true,
+              "description": "Read JavaScript, TypeScript and TSX code.",
+              "type": "boolean"
+            },
+            "perl": {
+              "default": true,
+              "description": "Read Perl code.",
+              "type": "boolean"
+            },
+            "powershell": {
+              "default": true,
+              "description": "Read PowerShell code.",
+              "type": "boolean"
+            },
+            "python": {
+              "default": true,
+              "description": "Read Python code.",
+              "type": "boolean"
+            },
+            "ruby": {
+              "default": true,
+              "description": "Read Ruby code.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -54375,6 +54767,15 @@
               },
               "type": "object"
             },
+            "code_ast": {
+              "default": "inherit",
+              "description": "Standalone profile: inherit (default) leaves the code syntax-tree lane to guardrail.cascade.lanes.code_ast; off switches the lane off on this device whatever that key says. Applies on reload.",
+              "enum": [
+                "inherit",
+                "off"
+              ],
+              "type": "string"
+            },
             "llm": {
               "additionalProperties": false,
               "description": "Standalone profile: the protected credential (enterprise secret set) that carries the API key of the llm: block for the LLM judge and the scanners' LLM analyzers.",
@@ -55162,6 +55563,9 @@
             "none"
           ],
           "type": "string"
+        },
+        "code_ast": {
+          "$ref": "#/$defs/codeAST"
         },
         "connector": {
           "$ref": "#/$defs/boundedString"

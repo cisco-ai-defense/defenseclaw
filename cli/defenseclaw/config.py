@@ -3371,6 +3371,26 @@ class SecretFlowConfig:
 
 
 @dataclass
+class CodeASTLanguagesConfig:
+    """guardrail.code_ast.languages: ``None`` is unset, which is on.
+    ``javascript`` covers TypeScript and TSX."""
+
+    python: bool | None = None
+    javascript: bool | None = None
+    perl: bool | None = None
+    ruby: bool | None = None
+    powershell: bool | None = None
+
+
+@dataclass
+class CodeASTConfig:
+    """guardrail.code_ast: the code syntax-tree lane's settings. The switch is
+    guardrail.cascade.lanes.code_ast. Mirrors internal/config.CodeASTConfig."""
+
+    languages: CodeASTLanguagesConfig = field(default_factory=CodeASTLanguagesConfig)
+
+
+@dataclass
 class GuardrailConfig:
     enabled: bool = False
     mode: str = "observe"  # observe | action
@@ -3402,6 +3422,7 @@ class GuardrailConfig:
     semantic_tool_result_threshold: float | None = None
     effects_rules_tier: str = "restricted"  # restricted | full (effect block scope)
     secret_flow: SecretFlowConfig = field(default_factory=SecretFlowConfig)  # Secret flow tracking
+    code_ast: CodeASTConfig = field(default_factory=CodeASTConfig)  # code syntax-tree lane
     # Run full judge classification on content with no regex signal
     # (regex_judge mode). Flipped from False to True in the
     # multi-provider-adapters PR: pure-regex triage misses enough
@@ -6926,6 +6947,7 @@ def _serialize_v9_guardrail_keys(guardrail: Any) -> None:
         return
     _serialize_v9_rules_scope(guardrail)
     _prune_v9_block(guardrail, "custom_packs")
+    _prune_v9_block(guardrail, "code_ast")
     if not guardrail.get("cisco_trust_level"):
         guardrail.pop("cisco_trust_level", None)
     if not guardrail.get("internal_domains"):
@@ -8248,6 +8270,7 @@ def _merge_guardrail(raw: dict[str, Any] | None, data_dir: str) -> GuardrailConf
         semantic_tool_result_threshold=raw.get("semantic_tool_result_threshold"),
         effects_rules_tier=raw.get("effects_rules_tier", "restricted"),
         secret_flow=_merge_secret_flow(raw.get("secret_flow")),
+        code_ast=_merge_code_ast(raw.get("code_ast")),
         judge_sweep=raw.get("judge_sweep", True),
         rule_pack=str(raw.get("rule_pack", "") or ""),
         custom_packs=_merge_custom_rule_packs(raw.get("custom_packs")),
@@ -8488,6 +8511,19 @@ def _merge_hilt(raw: dict[str, Any] | None) -> HILTConfig:
     return HILTConfig(
         enabled=bool(raw.get("enabled", False)),
         min_severity=str(raw.get("min_severity", "HIGH") or "HIGH").upper(),
+    )
+
+
+def _merge_code_ast(raw: Any) -> CodeASTConfig:
+    languages = _mapping(_mapping(raw).get("languages"))
+    return CodeASTConfig(
+        languages=CodeASTLanguagesConfig(
+            python=_optional_bool(languages.get("python")),
+            javascript=_optional_bool(languages.get("javascript")),
+            perl=_optional_bool(languages.get("perl")),
+            ruby=_optional_bool(languages.get("ruby")),
+            powershell=_optional_bool(languages.get("powershell")),
+        )
     )
 
 

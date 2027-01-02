@@ -96,6 +96,10 @@ var releaseKeyFloors = []struct{ path, version string }{
 	{"guardrail.semantic_tool_result_threshold", "1.0.13"},
 	// 1.0.14
 	{"emergency_stop", "1.0.14"},
+	// 1.0.15
+	{"enterprise.inspection.code_ast", "1.0.15"},
+	{"guardrail.cascade.lanes.code_ast", "1.0.15"},
+	{"guardrail.code_ast", "1.0.15"},
 }
 
 // releaseValueFloors are values added to an existing key's closed list
@@ -110,6 +114,9 @@ var releaseValueFloors = []struct{ path, value, version string }{
 	{"openshell.admin.runtimes", "box", "1.0.12"},
 	{"substrate.admin.runtimes", "box", "1.0.12"},
 	{"ai_discovery.runtime.planes", "d", "1.0.13"},
+	// An older release does not know the lane, so it refuses its lock and
+	// falls back from the whole cascade.
+	{"guardrail.cascade.admin.locked", "lanes.code_ast", "1.0.15"},
 }
 
 // ReleaseKeyFloorsInRaw lists the keys and values of releaseKeyFloors and

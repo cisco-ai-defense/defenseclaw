@@ -947,7 +947,9 @@ def pack_pin_repair(message: str, *, files_digest: str = "<files digest>") -> st
     )
 
 
-_CASCADE_LANE_KEY = re.compile(r"^guardrail\.cascade\.lanes\.(effects|secret_flow|nonshell)$")
+_CASCADE_LANE_KEY = re.compile(r"^guardrail\.cascade\.lanes\.(effects|secret_flow|nonshell|code_ast)$")
+# The lanes that do not take on, shadow and off, with the values they take.
+_CASCADE_LANE_VALUES = {"secret_flow": "off, shadow", "code_ast": "off, shadow, alert, block"}
 
 
 def _cascade_lane_refusal(name: str, lane: str, value: Any) -> str:
@@ -957,7 +959,7 @@ def _cascade_lane_refusal(name: str, lane: str, value: Any) -> str:
     this release does not offer: say that, not "not in the expected format".
     Mirrors internal/config/cascade_lanes.go Validate.
     """
-    allowed = "off, shadow" if lane == "secret_flow" else "on, shadow, off"
+    allowed = _CASCADE_LANE_VALUES.get(lane, "on, shadow, off")
     if lane == "secret_flow" and isinstance(value, str) and value.strip().lower() == "on":
         return f'{name} "{value}" is not available: the lane ships shadow-only; allowed: {allowed}.'
     return f"{name} must be one of {allowed}."

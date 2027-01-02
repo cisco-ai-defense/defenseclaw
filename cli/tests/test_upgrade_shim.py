@@ -2227,6 +2227,60 @@ def test_skill_scan_is_set_aside_for_1_0_13_and_restored(
     assert not _set_aside(home).exists()
 
 
+_CODE_AST_CONFIG = {
+    "config_version": 9,
+    "guardrail": {"cascade": {"unknown": "block", "lanes": {"code_ast": "block"}}, "code_ast": {"languages": {"perl": False}}},
+}
+
+
+@pytest.mark.parametrize("target", ["1.0.9", "1.0.14"])
+def test_code_ast_keys_are_set_aside_for_a_release_before_1_0_15_and_restored(home: Path, target: str) -> None:
+    from defenseclaw import migrations
+
+    path = home / "config.yaml"
+    path.write_text(yaml.safe_dump(_CODE_AST_CONFIG), encoding="utf-8")
+    upgrade_shim._set_aside_newer_keys(target)
+    older = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert "code_ast" not in json.dumps(older)
+    # 1.0.9 has no cascade at all; 1.0.14 keeps the rest of it.
+    assert ((older.get("guardrail") or {}).get("cascade") or {}).get("unknown") == (None if target == "1.0.9" else "block")
+    migrations._restore_set_aside_keys(str(home), str(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == _CODE_AST_CONFIG
+    assert not _set_aside(home).exists()
+
+
+def test_code_ast_keys_by_release() -> None:
+    config = {**_CODE_AST_CONFIG, "enterprise": {"inspection": {"code_ast": "off"}}}
+    assert upgrade_shim.newer_config_values(config, (1, 0, 14)) == {
+        "guardrail.cascade.lanes.code_ast": "block",
+        "guardrail.code_ast": {"languages": {"perl": False}},
+        "enterprise.inspection.code_ast": "off",
+    }
+    assert upgrade_shim.newer_config_values(config, (1, 0, 15)) == {}
+
+
+def test_a_lock_on_the_code_ast_lane_stops_a_downgrade_that_would_drop_the_cascade(home: Path) -> None:
+    path = home / "config.yaml"
+
+    def write(locked: str) -> bytes:
+        body = f"config_version: 9\nguardrail:\n  cascade:\n    admin:\n      locked: [unknown, {locked}]\n".encode()
+        path.write_bytes(body)
+        return body
+
+    before = write("lanes.code_ast")
+    with pytest.raises(upgrade_shim.ShimError, match="lanes.code_ast"):
+        upgrade_shim._set_aside_newer_keys("1.0.14")
+    assert path.read_bytes() == before and not _set_aside(home).exists()
+    upgrade_shim._set_aside_newer_keys("1.0.15")
+    assert path.read_bytes() == before
+    upgrade_shim._set_aside_newer_keys("1.0.9")  # no cascade there: set aside whole
+    assert "cascade" not in path.read_text(encoding="utf-8")
+    _set_aside(home).unlink()
+    before = write("lanes")
+    upgrade_shim._set_aside_newer_keys("1.0.14")
+    assert path.read_bytes() == before
+
+
 def _schema_key_paths(schema: dict) -> set[str]:
     """Every key the v8 config schema names (properties, through $ref and *Of), also inside list
     items (``routing.models[].bedrock``) and map values (``guardrail.profiles.*.routing``):
