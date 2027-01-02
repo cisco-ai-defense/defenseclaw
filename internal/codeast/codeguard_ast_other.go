@@ -24,15 +24,17 @@ import (
 
 var cgRubyASTBackedRules = map[string]bool{
 	"CG-EXEC-001":   true,
+	"CG-DESER-001":  true,
 	"CG-SQL-001":    true,
 	"CG-CRYPTO-001": true,
 	"CG-PATH-001":   true,
 }
 
 var cgPerlASTBackedRules = map[string]bool{
-	"CG-EXEC-001": true,
-	"CG-SQL-001":  true,
-	"CG-PATH-001": true,
+	"CG-EXEC-001":   true,
+	"CG-SQL-001":    true,
+	"CG-CRYPTO-001": true,
+	"CG-PATH-001":   true,
 }
 
 var cgRubyExecMethods = map[string]bool{
@@ -198,6 +200,12 @@ func (a *cgRubyAnalyzer) checkCall(call *gotreesitter.Node) {
 		a.col.addNode("CG-EXEC-001", call)
 	}
 
+	// CG-DESER-001: Marshal.load / Marshal.restore / YAML.unsafe_load
+	if (recvNorm == "Marshal" && (method == "load" || method == "restore")) ||
+		(recvNorm == "YAML" && method == "unsafe_load") {
+		a.col.addNode("CG-DESER-001", call)
+	}
+
 	// CG-SQL-001
 	if cgRubySQLMethods[method] && len(args) > 0 && a.isDynamicSQL(args[0]) {
 		a.col.addNode("CG-SQL-001", call)
@@ -307,9 +315,11 @@ func (a *cgRubyAnalyzer) isDynamicSQL(n *gotreesitter.Node) bool {
 // --- Perl analyzer ---
 
 type cgPerlAnalyzer struct {
-	src  []byte
-	lang *gotreesitter.Language
-	col  *cgCollector
+	src          []byte
+	lang         *gotreesitter.Language
+	col          *cgCollector
+	hasDigestMD5 bool
+	hasDigestSHA bool
 }
 
 func analyzeCodeGuardPerl(content string) CodeGuardASTResult {
@@ -334,7 +344,9 @@ func analyzeCodeGuardPerl(content string) CodeGuardASTResult {
 		lang: glang,
 		col:  newCGCollector(content),
 	}
-	a.walk(tree.RootNode())
+	root := tree.RootNode()
+	a.collectUses(root)
+	a.walk(root)
 	return CodeGuardASTResult{
 		Handled:        true,
 		ASTBackedRules: cgCloneRuleSet(cgPerlASTBackedRules),
@@ -343,6 +355,45 @@ func analyzeCodeGuardPerl(content string) CodeGuardASTResult {
 }
 
 func (a *cgPerlAnalyzer) typ(n *gotreesitter.Node) string { return nodeType(n, a.lang) }
+
+func (a *cgPerlAnalyzer) collectUses(root *gotreesitter.Node) {
+	stack := []*gotreesitter.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil {
+			continue
+		}
+		switch a.typ(n) {
+		case "comment", "pod":
+			continue
+		case "use_statement":
+			mod := ""
+			if m := cgField(n, a.lang, "module"); m != nil {
+				mod = strings.TrimPrefix(strings.TrimSpace(nodeText(m, a.src)), "::")
+			} else {
+				for _, c := range n.Children() {
+					if c != nil && a.typ(c) == "package" {
+						mod = strings.TrimPrefix(strings.TrimSpace(nodeText(c, a.src)), "::")
+						break
+					}
+				}
+			}
+			switch mod {
+			case "Digest::MD5":
+				a.hasDigestMD5 = true
+			case "Digest::SHA", "Digest::SHA1":
+				a.hasDigestSHA = true
+			}
+			continue
+		}
+		for _, c := range n.Children() {
+			if c != nil && c.IsNamed() {
+				stack = append(stack, c)
+			}
+		}
+	}
+}
 
 func (a *cgPerlAnalyzer) walk(root *gotreesitter.Node) {
 	type frame struct {
@@ -422,22 +473,36 @@ func (a *cgPerlAnalyzer) checkFunctionCall(n *gotreesitter.Node) string {
 	if fnNode == nil {
 		return ""
 	}
-	fn := strings.TrimPrefix(nodeText(fnNode, a.src), "CORE::")
+	fn := strings.TrimPrefix(strings.TrimPrefix(nodeText(fnNode, a.src), "::"), "CORE::")
 	switch fn {
 	case "system", "exec", "eval", "evalbytes", "readpipe":
 		a.col.addNode("CG-EXEC-001", n)
+	case "Digest::MD5::md5_hex", "Digest::MD5::md5", "Digest::MD5::md5_base64",
+		"Digest::SHA::sha1_hex", "Digest::SHA::sha1", "Digest::SHA::sha1_base64",
+		"Digest::SHA1::sha1_hex", "Digest::SHA1::sha1", "Digest::SHA1::sha1_base64":
+		a.col.addNode("CG-CRYPTO-001", n)
+	case "md5_hex", "md5", "md5_base64":
+		if a.hasDigestMD5 {
+			a.col.addNode("CG-CRYPTO-001", n)
+		}
+	case "sha1_hex", "sha1", "sha1_base64":
+		if a.hasDigestSHA {
+			a.col.addNode("CG-CRYPTO-001", n)
+		}
 	}
 	return fn
 }
 
 func (a *cgPerlAnalyzer) checkMethodCall(n *gotreesitter.Node) {
-	var methodNode *gotreesitter.Node
+	var invocantNode, methodNode *gotreesitter.Node
 	var argContainers []*gotreesitter.Node
 	for i, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
 		switch n.FieldNameForChild(i, a.lang) {
+		case "invocant":
+			invocantNode = c
 		case "method":
 			methodNode = c
 		case "arguments":
@@ -449,6 +514,30 @@ func (a *cgPerlAnalyzer) checkMethodCall(n *gotreesitter.Node) {
 	}
 	method := nodeText(methodNode, a.src)
 	args := a.flattenArgs(argContainers)
+
+	if invocantNode != nil {
+		inv := strings.TrimPrefix(strings.TrimSpace(nodeText(invocantNode, a.src)), "::")
+		switch {
+		case method == "new" && (inv == "Digest::MD5" || inv == "Digest::SHA1"):
+			a.col.addNode("CG-CRYPTO-001", n)
+		case method == "new" && inv == "Digest::SHA" && len(args) > 0:
+			argTxt := strings.TrimSpace(nodeText(args[0], a.src))
+			if s, ok := a.staticString(args[0]); ok {
+				argTxt = strings.TrimSpace(s)
+			}
+			if argTxt == "1" || cgIsWeakHashName(argTxt) {
+				a.col.addNode("CG-CRYPTO-001", n)
+			}
+		case method == "new" && inv == "Digest" && len(args) > 0:
+			if s, ok := a.staticString(args[0]); ok && cgIsWeakHashName(s) {
+				a.col.addNode("CG-CRYPTO-001", n)
+			}
+		case inv == "Digest::MD5" && (method == "md5_hex" || method == "md5" || method == "md5_base64"):
+			a.col.addNode("CG-CRYPTO-001", n)
+		case (inv == "Digest::SHA" || inv == "Digest::SHA1") && (method == "sha1_hex" || method == "sha1" || method == "sha1_base64"):
+			a.col.addNode("CG-CRYPTO-001", n)
+		}
+	}
 
 	if cgPerlSQLMethods[method] && len(args) > 0 && a.isDynamicSQL(args[0]) {
 		a.col.addNode("CG-SQL-001", n)

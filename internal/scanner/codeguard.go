@@ -449,9 +449,9 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		id:          "CG-DESER-001",
 		severity:    SeverityHigh,
 		title:       "Unsafe deserialization (pickle/yaml.load)",
-		pattern:     lazyregexp.New(`(?i)(pickle\.loads?|yaml\.load\(|yaml\.unsafe_load)`),
+		pattern:     lazyregexp.New(`(?i)(\bpickle\.loads?|\bmarshal\.(?:loads?|restore)|yaml\.load\(|yaml\.unsafe_load)`),
 		remediation: "Use yaml.safe_load or json for deserialization; never unpickle untrusted data",
-		extensions:  []string{".py"},
+		extensions:  []string{".py", ".rb"},
 	},
 	{
 		id:          "CG-SQL-001",
@@ -465,9 +465,9 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		id:          "CG-CRYPTO-001",
 		severity:    SeverityMedium,
 		title:       "Weak cryptographic algorithm (MD5/SHA1)",
-		pattern:     lazyregexp.New(`(?i)(hashlib\.md5|hashlib\.sha1|MD5\.Create|SHA1\.Create|crypto\.createHash\(['"]md5|crypto\.createHash\(['"]sha1)`),
+		pattern:     lazyregexp.New(`(?i)(hashlib\.md5|hashlib\.sha1|MD5\.Create|SHA1\.Create|crypto\.createHash\(['"]md5|crypto\.createHash\(['"]sha1|Digest::MD5|Digest::SHA1|Digest::SHA::sha1)`),
 		remediation: "Use SHA-256 or stronger; see codeguard-0-additional-cryptography",
-		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".go", ".rb"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".go", ".rb", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-PATH-001",

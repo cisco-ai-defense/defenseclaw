@@ -49,11 +49,14 @@ var cgPySQLMethods = map[string]bool{
 }
 
 type cgPyAnalyzer struct {
-	src     []byte
-	lang    *gotreesitter.Language
-	col     *cgCollector
-	aliases map[string]string
-	rebound map[string]bool
+	src             []byte
+	lang            *gotreesitter.Language
+	col             *cgCollector
+	aliases         map[string]string
+	rebound         map[string]bool
+	paramRebound    map[string]bool
+	safeYAMLLoaders map[string]bool
+	sqlScopes       []map[string]uint8
 }
 
 func analyzeCodeGuardPython(content string) CodeGuardASTResult {
@@ -71,11 +74,13 @@ func analyzeCodeGuardPython(content string) CodeGuardASTResult {
 	defer tree.Release()
 
 	a := &cgPyAnalyzer{
-		src:     src,
-		lang:    glang,
-		col:     newCGCollector(content),
-		aliases: make(map[string]string),
-		rebound: make(map[string]bool),
+		src:             src,
+		lang:            glang,
+		col:             newCGCollector(content),
+		aliases:         make(map[string]string),
+		rebound:         make(map[string]bool),
+		paramRebound:    make(map[string]bool),
+		safeYAMLLoaders: make(map[string]bool),
 	}
 	root := tree.RootNode()
 	a.collectImportsAndAssignments(root)
@@ -123,7 +128,15 @@ func (a *cgPyAnalyzer) collectImportsAndAssignments(root *gotreesitter.Node) {
 		lhs string
 		rhs *gotreesitter.Node
 	}
+	type classInfo struct {
+		name  string
+		bases []*gotreesitter.Node
+	}
 	var simpleAssigns []assignPair
+	lhsAssigns := make(map[string][]*gotreesitter.Node)
+	var classes []classInfo
+	classCount := make(map[string]int)
+
 	stack := []*gotreesitter.Node{root}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
@@ -142,14 +155,48 @@ func (a *cgPyAnalyzer) collectImportsAndAssignments(root *gotreesitter.Node) {
 			continue
 		case "parameters", "lambda_parameters":
 			a.markParamNamesRebound(n)
+		case "for_statement":
+			if left := cgField(n, a.lang, "left"); left != nil {
+				a.markParamNamesRebound(left)
+			}
+		case "as_pattern_target":
+			a.markParamNamesRebound(n)
+		case "named_expression":
+			if name := cgField(n, a.lang, "name"); name != nil {
+				a.markParamNamesRebound(name)
+			}
+		case "augmented_assignment":
+			if left := cgField(n, a.lang, "left"); left != nil && a.typ(left) == "identifier" {
+				name := a.ident(left)
+				a.rebound[name] = true
+				a.paramRebound[name] = true
+			}
 		case "assignment":
 			left, right := cgFields2(n, a.lang, "left", "right")
 			if left != nil && a.typ(left) == "identifier" {
 				name := a.ident(left)
-				a.rebound[name] = true
 				if right != nil {
+					a.rebound[name] = true
 					simpleAssigns = append(simpleAssigns, assignPair{lhs: name, rhs: right})
+					lhsAssigns[name] = append(lhsAssigns[name], right)
 				}
+			} else if left != nil {
+				a.markParamNamesRebound(left)
+			}
+		case "class_definition":
+			nameNode, supersNode := cgFields2(n, a.lang, "name", "superclasses")
+			if nameNode != nil && a.typ(nameNode) == "identifier" {
+				cname := a.ident(nameNode)
+				classCount[cname]++
+				var bases []*gotreesitter.Node
+				if supersNode != nil {
+					for _, c := range supersNode.Children() {
+						if c != nil && c.IsNamed() && a.typ(c) != "comment" && a.typ(c) != "keyword_argument" {
+							bases = append(bases, c)
+						}
+					}
+				}
+				classes = append(classes, classInfo{name: cname, bases: bases})
 			}
 		}
 		kids := n.Children()
@@ -166,6 +213,77 @@ func (a *cgPyAnalyzer) collectImportsAndAssignments(root *gotreesitter.Node) {
 			}
 		}
 	}
+
+	// Identify pure local mixins (single class definition, no unsafe bases).
+	emptyBaseMixins := make(map[string]bool)
+	for _, cls := range classes {
+		if classCount[cls.name] != 1 || a.paramRebound[cls.name] || len(lhsAssigns[cls.name]) > 0 {
+			continue
+		}
+		pure := true
+		for _, b := range cls.bases {
+			t := a.resolveTarget(b)
+			if t != "object" && t != "builtins.object" {
+				pure = false
+				break
+			}
+		}
+		if pure {
+			emptyBaseMixins[cls.name] = true
+		}
+	}
+
+	// Fixed-point resolution of proven safe YAML loader aliases & subclasses.
+	safeBaseOnly := make(map[string]bool)
+	for round := 0; round < 6; round++ {
+		changed := false
+		for name, rhsList := range lhsAssigns {
+			if a.paramRebound[name] || classCount[name] > 0 || a.safeYAMLLoaders[name] || len(rhsList) == 0 {
+				continue
+			}
+			allDirect, allBase := true, true
+			for _, rhs := range rhsList {
+				if !a.isSafeYAMLLoaderExpr(rhs, false, nil) {
+					allDirect = false
+				}
+				if !a.isSafeYAMLLoaderExpr(rhs, true, nil) {
+					allBase = false
+					break
+				}
+			}
+			if allDirect {
+				a.safeYAMLLoaders[name] = true
+				changed = true
+			} else if allBase && !safeBaseOnly[name] {
+				safeBaseOnly[name] = true
+				changed = true
+			}
+		}
+		for _, cls := range classes {
+			if classCount[cls.name] != 1 || a.paramRebound[cls.name] || len(lhsAssigns[cls.name]) > 0 ||
+				a.safeYAMLLoaders[cls.name] || len(cls.bases) == 0 {
+				continue
+			}
+			hasSafe, allOK := false, true
+			for _, b := range cls.bases {
+				if a.isSafeYAMLLoaderRef(b, safeBaseOnly) {
+					hasSafe = true
+				} else if bu := cgUnwrapParens(b, a.lang); bu != nil && a.typ(bu) == "identifier" && emptyBaseMixins[a.ident(bu)] {
+					// Local mixin with no unsafe bases.
+				} else {
+					allOK = false
+					break
+				}
+			}
+			if allOK && hasSafe {
+				a.safeYAMLLoaders[cls.name] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
 }
 
 func (a *cgPyAnalyzer) markParamNamesRebound(params *gotreesitter.Node) {
@@ -178,12 +296,14 @@ func (a *cgPyAnalyzer) markParamNamesRebound(params *gotreesitter.Node) {
 		}
 		switch a.typ(n) {
 		case "identifier":
-			a.rebound[a.ident(n)] = true
+			id := a.ident(n)
+			a.rebound[id] = true
+			a.paramRebound[id] = true
 		case "default_parameter", "typed_parameter", "typed_default_parameter":
 			if name := cgField(n, a.lang, "name"); name != nil {
 				stack = append(stack, name)
 			}
-		case "parameters", "lambda_parameters", "list_splat_pattern", "dictionary_splat_pattern", "tuple_pattern", "list_pattern":
+		case "parameters", "lambda_parameters", "list_splat_pattern", "dictionary_splat_pattern", "tuple_pattern", "list_pattern", "pattern_list", "as_pattern_target":
 			for _, c := range n.Children() {
 				if c != nil && c.IsNamed() {
 					stack = append(stack, c)
@@ -292,19 +412,38 @@ func (a *cgPyAnalyzer) resolveTarget(n *gotreesitter.Node) string {
 
 func (a *cgPyAnalyzer) walk(root *gotreesitter.Node) {
 	type frame struct {
-		node      *gotreesitter.Node
-		parentTyp string
+		node             *gotreesitter.Node
+		parent           *gotreesitter.Node
+		parentTyp        string
+		grandParent      *gotreesitter.Node
+		greatGrandParent *gotreesitter.Node
+		exitScope        bool
 	}
 	stack := []frame{{node: root}}
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if f.exitScope {
+			if len(a.sqlScopes) > 0 {
+				a.sqlScopes = a.sqlScopes[:len(a.sqlScopes)-1]
+			}
+			continue
+		}
 		n := f.node
 		if n == nil {
 			continue
 		}
 		t := a.typ(n)
 		switch t {
+		case "module", "function_definition", "class_definition":
+			scope := make(map[string]uint8)
+			if t == "function_definition" {
+				if params := cgField(n, a.lang, "parameters"); params != nil {
+					a.initScopeParams(params, scope)
+				}
+			}
+			a.sqlScopes = append(a.sqlScopes, scope)
+			stack = append(stack, frame{exitScope: true})
 		case "comment":
 			continue
 		case "expression_statement":
@@ -315,20 +454,33 @@ func (a *cgPyAnalyzer) walk(root *gotreesitter.Node) {
 			if (f.parentTyp == "module" || f.parentTyp == "block") && a.isStaticStringExpr(n) {
 				continue
 			}
+		case "assignment":
+			a.trackSQLAssignment(n)
+		case "augmented_assignment":
+			a.trackSQLAugAssignment(n)
 		case "exec_statement":
 			a.col.addNode("CG-EXEC-001", n)
 		case "call":
 			a.checkCall(n)
 		case "string":
-			if (f.parentTyp == "module" || f.parentTyp == "block") && !cgHasChildType(n, a.lang, "interpolation") {
-				continue
+			if !cgHasChildType(n, a.lang, "interpolation") {
+				if f.parentTyp == "module" || f.parentTyp == "block" ||
+					a.isValidatorComparisonString(f.parent, f.grandParent, f.greatGrandParent) {
+					continue
+				}
 			}
 			a.checkStringPathTraversal(n)
 		}
 		kids := n.Children()
 		for i := len(kids) - 1; i >= 0; i-- {
 			if kids[i] != nil && kids[i].IsNamed() {
-				stack = append(stack, frame{node: kids[i], parentTyp: t})
+				stack = append(stack, frame{
+					node:             kids[i],
+					parent:           n,
+					parentTyp:        t,
+					grandParent:      f.parent,
+					greatGrandParent: f.grandParent,
+				})
 			}
 		}
 	}
@@ -397,7 +549,7 @@ func (a *cgPyAnalyzer) checkCall(call *gotreesitter.Node) {
 		}
 	}
 	switch target {
-	case "pickle.load", "pickle.loads", "yaml.unsafe_load", "yaml.unsafe_load_all":
+	case "pickle.load", "pickle.loads", "marshal.load", "marshal.loads", "yaml.unsafe_load", "yaml.unsafe_load_all":
 		a.col.addNode("CG-DESER-001", call)
 	case "yaml.load", "yaml.load_all":
 		loader := kw["Loader"]
@@ -423,7 +575,7 @@ func (a *cgPyAnalyzer) checkCall(call *gotreesitter.Node) {
 		case kw["statement"] != nil:
 			q = kw["statement"]
 		}
-		if q != nil && a.isDynamicSQL(q) {
+		if q != nil && (a.isDynamicSQL(q) || a.isDynSQLVar(q)) {
 			a.col.addNode("CG-SQL-001", call)
 		}
 	}
@@ -467,173 +619,74 @@ func (a *cgPyAnalyzer) isTruthyShellArg(n *gotreesitter.Node) bool {
 }
 
 func (a *cgPyAnalyzer) isSafeYAMLLoader(n *gotreesitter.Node) bool {
+	return a.isSafeYAMLLoaderExpr(n, false, nil)
+}
+
+func (a *cgPyAnalyzer) isSafeYAMLLoaderRef(n *gotreesitter.Node, safeBaseOnly map[string]bool) bool {
+	n = cgUnwrapParens(n, a.lang)
 	if n == nil {
 		return false
+	}
+	if a.typ(n) == "identifier" {
+		name := a.ident(n)
+		if a.safeYAMLLoaders[name] || (safeBaseOnly != nil && safeBaseOnly[name]) {
+			return true
+		}
+		if a.rebound[name] || a.paramRebound[name] {
+			return false
+		}
+		return cgPySafeYAMLLoaders[a.resolveTarget(n)]
 	}
 	root := n
 	for root != nil && a.typ(root) == "attribute" {
 		root = cgField(root, a.lang, "object")
 	}
-	if root != nil && a.typ(root) == "identifier" && a.rebound[a.ident(root)] {
-		return false
+	if root != nil && a.typ(root) == "identifier" {
+		name := a.ident(root)
+		if a.rebound[name] || a.paramRebound[name] {
+			return false
+		}
 	}
 	return cgPySafeYAMLLoaders[a.resolveTarget(n)]
 }
 
-func (a *cgPyAnalyzer) isWeakHashCall(target string, pos []*gotreesitter.Node, kw map[string]*gotreesitter.Node) bool {
-	switch target {
-	case "hashlib.md5", "hashlib.sha1":
+func (a *cgPyAnalyzer) isSafeYAMLLoaderExpr(n *gotreesitter.Node, allowNoneDefault bool, safeBaseOnly map[string]bool) bool {
+	n = cgUnwrapParens(n, a.lang)
+	if n == nil {
+		return false
+	}
+	if a.isSafeYAMLLoaderRef(n, safeBaseOnly) {
 		return true
-	case "hashlib.new":
-		alg := kw["name"]
-		if len(pos) > 0 {
-			alg = pos[0]
-		}
-		s, ok := a.staticString(alg)
-		return ok && cgIsWeakHashName(s)
 	}
-	return false
-}
-
-func (a *cgPyAnalyzer) isUsedForSecurityFalse(kw map[string]*gotreesitter.Node) bool {
-	v := kw["usedforsecurity"]
-	if v == nil {
+	if a.typ(n) != "call" {
 		return false
 	}
-	t := a.typ(v)
-	return t == "false" || (t == "integer" && strings.TrimSpace(nodeText(v, a.src)) == "0")
-}
-
-func (a *cgPyAnalyzer) isDynamicSQL(n *gotreesitter.Node) bool {
-	n = cgUnwrapParens(n, a.lang)
-	if n == nil {
+	fnNode, argsNode := cgFields2(n, a.lang, "function", "arguments")
+	fnTarget := a.resolveTarget(fnNode)
+	if fnTarget != "getattr" && fnTarget != "builtins.getattr" {
 		return false
 	}
-	switch a.typ(n) {
-	case "string":
-		return cgHasChildType(n, a.lang, "interpolation")
-	case "concatenated_string":
-		for _, c := range n.Children() {
-			if c != nil && a.typ(c) == "string" && cgHasChildType(c, a.lang, "interpolation") {
-				return true
-			}
-		}
-	case "binary_operator":
-		left, _, op := cgBinaryParts(n, a.lang, a.src)
-		if op == "%" {
-			return left != nil && (a.isStaticStringExpr(left) || a.isDynamicSQL(left))
-		}
-		if op == "+" {
-			return cgConcatHasDynamicString(n, a.lang, a.src, "binary_operator", "+",
-				func(x *gotreesitter.Node) *gotreesitter.Node { return cgUnwrapParens(x, a.lang) },
-				a.isStaticStringExpr)
-		}
-	case "call":
-		if fn := cgField(n, a.lang, "function"); fn != nil && a.typ(fn) == "attribute" {
-			obj, attr := cgFields2(fn, a.lang, "object", "attribute")
-			if attr != nil && a.ident(attr) == "format" && obj != nil {
-				return a.isStaticStringExpr(obj) || a.isDynamicSQL(obj)
-			}
-		}
+	pos, kw := a.extractCallArgs(argsNode)
+	if len(kw) != 0 || (len(pos) != 2 && len(pos) != 3) {
+		return false
 	}
-	return false
-}
-
-func (a *cgPyAnalyzer) isStaticStringExpr(n *gotreesitter.Node) bool {
-	_, ok := a.staticString(n)
-	return ok
-}
-
-func (a *cgPyAnalyzer) staticString(n *gotreesitter.Node) (string, bool) {
-	n = cgUnwrapParens(n, a.lang)
-	if n == nil {
-		return "", false
+	obj := cgUnwrapParens(pos[0], a.lang)
+	if obj == nil || a.resolveTarget(obj) != "yaml" {
+		return false
 	}
-	switch a.typ(n) {
-	case "string":
-		if cgHasChildType(n, a.lang, "interpolation") {
-			return "", false
-		}
-		return a.decodeStringStatic(n), true
-	case "concatenated_string":
-		var b strings.Builder
-		for _, c := range n.Children() {
-			if c == nil || !c.IsNamed() || a.typ(c) == "comment" {
-				continue
-			}
-			if a.typ(c) != "string" || cgHasChildType(c, a.lang, "interpolation") {
-				return "", false
-			}
-			b.WriteString(a.decodeStringStatic(c))
-		}
-		return b.String(), true
+	if a.typ(obj) == "identifier" && (a.rebound[a.ident(obj)] || a.paramRebound[a.ident(obj)]) {
+		return false
 	}
-	return "", false
-}
-
-func (a *cgPyAnalyzer) pyStringSpans(n *gotreesitter.Node) (isRaw bool, bodyStart, bodyEnd int, interps []*gotreesitter.Node, ok bool) {
-	var startNode, endNode *gotreesitter.Node
-	for _, c := range n.Children() {
-		if c == nil {
-			continue
-		}
-		switch a.typ(c) {
-		case "string_start":
-			startNode = c
-		case "string_end":
-			endNode = c
-		case "interpolation":
-			interps = append(interps, c)
-		}
+	attrName, ok := a.staticString(pos[1])
+	if !ok || !cgPySafeYAMLLoaders["yaml."+attrName] {
+		return false
 	}
-	if startNode == nil || endNode == nil {
-		return false, 0, 0, nil, false
+	if len(pos) == 2 {
+		return true
 	}
-	bodyStart, bodyEnd = int(startNode.EndByte()), int(endNode.StartByte())
-	if bodyStart < 0 || bodyEnd < bodyStart || bodyEnd > len(a.src) {
-		return false, 0, 0, nil, false
+	defArg := cgUnwrapParens(pos[2], a.lang)
+	if allowNoneDefault && defArg != nil && a.typ(defArg) == "none" {
+		return true
 	}
-	return strings.ContainsAny(nodeText(startNode, a.src), "rR"), bodyStart, bodyEnd, interps, true
-}
-
-func (a *cgPyAnalyzer) decodeStringStatic(n *gotreesitter.Node) string {
-	isRaw, s, e, _, ok := a.pyStringSpans(n)
-	if !ok || s >= e {
-		return ""
-	}
-	raw := string(a.src[s:e])
-	if isRaw {
-		return raw
-	}
-	return cgUnescapeBody(raw, true)
-}
-
-func (a *cgPyAnalyzer) checkStringPathTraversal(n *gotreesitter.Node) {
-	isRaw, bodyStart, bodyEnd, interps, ok := a.pyStringSpans(n)
-	if !ok {
-		return
-	}
-	checkSpan := func(s, e int) bool {
-		if s >= e {
-			return false
-		}
-		raw := string(a.src[s:e])
-		if !isRaw {
-			raw = cgUnescapeBody(raw, true)
-		}
-		return cgHasPathTraversal(raw)
-	}
-	cur := bodyStart
-	for _, ip := range interps {
-		if checkSpan(cur, min(int(ip.StartByte()), bodyEnd)) {
-			a.col.addNode("CG-PATH-001", n)
-			return
-		}
-		if ie := int(ip.EndByte()); ie > cur {
-			cur = ie
-		}
-	}
-	if checkSpan(cur, bodyEnd) {
-		a.col.addNode("CG-PATH-001", n)
-	}
+	return a.isSafeYAMLLoaderExpr(defArg, allowNoneDefault, safeBaseOnly)
 }

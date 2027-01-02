@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -473,5 +475,88 @@ func TestPageScriptCodeASTOffGuardsAndBenignFetch(t *testing.T) {
 				t.Fatalf("%s benign %q: action=%s findings=%+v", tier, code, v.Action, v.DetailedFindings)
 			}
 		}
+	}
+}
+
+func TestPageScriptScriptKeyLiveClaudeCodeHook(t *testing.T) {
+	previous := ManagedEnterpriseActive()
+	t.Cleanup(func() { SetManagedEnterpriseActive(previous) })
+	SetManagedEnterpriseActive(false)
+
+	postHook := func(t *testing.T, pack, tool string, toolInput map[string]any) (string, []string) {
+		t.Helper()
+		cfg := &config.Config{}
+		cfg.Guardrail.Mode = "action"
+		cfg.Guardrail.Connector = "claudecode"
+		cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), pack)
+		cfg.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: config.CascadeLaneAlert}
+		api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
+		body := pgArgs(t, map[string]any{
+			"session_id":      "sess-pagescript-" + pack,
+			"hook_event_name": "PreToolUse",
+			"tool_name":       tool,
+			"cwd":             t.TempDir(),
+			"tool_input":      toolInput,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/claude-code/hook", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		http.HandlerFunc(api.handleAgentHook("claudecode")).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var answer struct {
+			Action  string   `json:"action"`
+			RuleIDs []string `json:"rule_ids"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("unmarshal response: %v (%s)", err, rec.Body.String())
+		}
+		return answer.Action, answer.RuleIDs
+	}
+
+	tools := []string{
+		"mcp__pw__playwright_evaluate",
+		"mcp__pup__puppeteer_evaluate",
+		"mcp__pw__page_evaluate",
+	}
+	scripts := []struct {
+		name, code    string
+		defaultAction string
+	}{
+		{"eval", `eval(userInput)`, guardrailActionAlert},
+		{"eval-atob", `eval(atob("YWxlcnQoMSk="))`, ""},
+	}
+	for _, tool := range tools {
+		for _, sc := range scripts {
+			t.Run(tool+"/"+sc.name, func(t *testing.T) {
+				actDef, rulesDef := postHook(t, "default", tool, map[string]any{"script": sc.code})
+				if !slices.Contains(rulesDef, inlineDynamicCodeRuleID) {
+					t.Fatalf("default: rule_ids=%v (action=%s), want %s", rulesDef, actDef, inlineDynamicCodeRuleID)
+				}
+				if sc.defaultAction != "" && actDef != sc.defaultAction {
+					t.Fatalf("default: action=%s (rules=%v), want %s", actDef, rulesDef, sc.defaultAction)
+				}
+				count := 0
+				for _, r := range rulesDef {
+					if r == inlineDynamicCodeRuleID {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Fatalf("default: count(%s)=%d in rule_ids=%v, want 1", inlineDynamicCodeRuleID, count, rulesDef)
+				}
+
+				actStrict, rulesStrict := postHook(t, "strict", tool, map[string]any{"script": sc.code})
+				if actStrict != guardrailActionBlock || !slices.Contains(rulesStrict, inlineDynamicCodeRuleID) {
+					t.Fatalf("strict: action=%s rule_ids=%v, want block with %s", actStrict, rulesStrict, inlineDynamicCodeRuleID)
+				}
+			})
+		}
+	}
+
+	actAllow, rulesAllow := postHook(t, "strict", "mcp__pw__playwright_evaluate", map[string]any{"script": "() => document.title"})
+	if actAllow != guardrailActionAllow || len(rulesAllow) != 0 {
+		t.Fatalf("benign script: action=%s rule_ids=%v, want allow with no findings", actAllow, rulesAllow)
 	}
 }

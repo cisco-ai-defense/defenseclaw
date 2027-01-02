@@ -152,6 +152,9 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 			return findings
 		}
 	}
+	if nonShellToolApplies(action, "") {
+		findings = lane.applyPageScripts(ctx, action, findings)
+	}
 	request := codeASTRequest(ctx, action)
 	req := v2RequestFromTrustedAction(request)
 	if req.Login == "" {
@@ -166,7 +169,7 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 	}
 	texts := codeASTCommandTexts(req)
 	if len(texts) == 0 {
-		return lane.applyPageScripts(ctx, action, findings)
+		return findings
 	}
 	if len(forwarded) == 0 && !slices.ContainsFunc(texts, codeASTMayApply) {
 		return findings

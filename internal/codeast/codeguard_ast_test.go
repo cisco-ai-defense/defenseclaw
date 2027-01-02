@@ -480,3 +480,272 @@ func TestAnalyzeCodeGuardRubyPerlExtraForms(t *testing.T) {
 		t.Fatalf("perl extra forms findings = %+v", pres.Findings)
 	}
 }
+
+func TestAnalyzeCodeGuardWave35RecallAndPrecision(t *testing.T) {
+	lines := func(l ...string) string { return strings.Join(l, "\n") }
+
+	t.Run("python-marshal-deser", func(t *testing.T) {
+		unsafe := lines(
+			`import marshal`,
+			`import marshal as m`,
+			`from marshal import loads as ml`,
+			`from marshal import load`,
+			`marshal.load(fp)`,
+			`marshal.loads(buf)`,
+			`m.loads(buf)`,
+			`ml(buf)`,
+			`load(fp)`,
+			`marshal.dumps(obj)`,
+		)
+		res := AnalyzeCodeGuard(".py", unsafe)
+		if !res.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for _, ln := range []int{5, 6, 7, 8, 9} {
+			if !cgHasRuleAt(res, "CG-DESER-001", ln) {
+				t.Errorf("missing CG-DESER-001 at line %d: %+v", ln, res.Findings)
+			}
+		}
+		if cgHasRuleAt(res, "CG-DESER-001", 10) {
+			t.Errorf("marshal.dumps should not trigger CG-DESER-001: %+v", res.Findings)
+		}
+	})
+
+	t.Run("python-1hop-sql", func(t *testing.T) {
+		unsafe := lines(
+			`def run(cursor, db, org, uid, rows):`,
+			`    q1 = f"SELECT * FROM users WHERE org = '{org}'"`,
+			`    cursor.execute(q1)`,
+			`    q2 = "SELECT * FROM users WHERE org = " + org`,
+			`    db.execute(q2)`,
+			`    q3 = "UPDATE users SET org = %s WHERE id = 1" % org`,
+			`    execute(q3)`,
+			`    q4 = "DELETE FROM users WHERE id = {}".format(uid)`,
+			`    cursor.executemany(q4, rows)`,
+		)
+		res := AnalyzeCodeGuard(".py", unsafe)
+		if !res.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for _, ln := range []int{3, 5, 7, 9} {
+			if !cgHasRuleAt(res, "CG-SQL-001", ln) {
+				t.Errorf("missing 1-hop CG-SQL-001 at line %d: %+v", ln, res.Findings)
+			}
+		}
+
+		safe := lines(
+			`def safe(cursor, runner, uid, name):`,
+			`    q = "SELECT * FROM t WHERE id = %s"`,
+			`    cursor.execute(q, (uid,))`,
+			`    q = f"SELECT * FROM t WHERE id = {uid}"`,
+			`    q = "SELECT * FROM t WHERE id = %s"`,
+			`    cursor.execute(q, (uid,))`,
+			`    msg = f"hello {name}"`,
+			`    runner.execute(msg)`,
+		)
+		sres := AnalyzeCodeGuard(".py", safe)
+		if !sres.Handled || cgHasRule(sres, "CG-SQL-001") {
+			t.Fatalf("safe/overwritten/non-SQL 1-hop fired CG-SQL-001: %+v", sres.Findings)
+		}
+	})
+
+	t.Run("python-safe-yaml-aliases-and-subclasses", func(t *testing.T) {
+		safe := lines(
+			`import yaml`,
+			`_L1 = yaml.CSafeLoader`,
+			`_L2 = yaml.SafeLoader`,
+			`_L3 = getattr(yaml, "CSafeLoader", yaml.SafeLoader)`,
+			`class _Mixin:`,
+			`    pass`,
+			`class _StrictLoader(_Mixin, yaml.SafeLoader):`,
+			`    pass`,
+			`class _SubLoader(_StrictLoader):`,
+			`    pass`,
+			`class _AliasSub(_L3):`,
+			`    pass`,
+			`_LIBYAML = getattr(yaml, "CSafeLoader", None)`,
+			`if _LIBYAML is not None:`,
+			`    class _CLoader(_Mixin, _LIBYAML):`,
+			`        pass`,
+			`    _ACTIVE: type = _CLoader`,
+			`else:`,
+			`    _ACTIVE = _SubLoader`,
+			`yaml.load(d, Loader=_L1)`,
+			`yaml.load(d, Loader=_L2)`,
+			`yaml.load(d, Loader=_L3)`,
+			`yaml.load(d, Loader=_StrictLoader)`,
+			`yaml.load(d, Loader=_SubLoader)`,
+			`yaml.load(d, Loader=_AliasSub)`,
+			`yaml.load(d, Loader=_ACTIVE)`,
+		)
+		sres := AnalyzeCodeGuard(".py", safe)
+		if !sres.Handled || cgHasRule(sres, "CG-DESER-001") {
+			t.Fatalf("safe YAML aliases/subclasses fired CG-DESER-001: %+v", sres.Findings)
+		}
+
+		unsafe := lines(
+			`import yaml`,
+			`class _Bad1(yaml.Loader): pass`,
+			`class _Bad2(yaml.FullLoader): pass`,
+			`class _Bad3(yaml.UnsafeLoader): pass`,
+			`class _BadMix(yaml.UnsafeLoader, yaml.SafeLoader): pass`,
+			`_REBOUND = yaml.SafeLoader`,
+			`_REBOUND = yaml.UnsafeLoader`,
+			`yaml.load(d)`,
+			`yaml.load(d, Loader=yaml.Loader)`,
+			`yaml.load(d, Loader=yaml.FullLoader)`,
+			`yaml.load(d, Loader=yaml.UnsafeLoader)`,
+			`yaml.load(d, Loader=_Bad1)`,
+			`yaml.load(d, Loader=_Bad2)`,
+			`yaml.load(d, Loader=_Bad3)`,
+			`yaml.load(d, Loader=_BadMix)`,
+			`yaml.load(d, Loader=_REBOUND)`,
+		)
+		ures := AnalyzeCodeGuard(".py", unsafe)
+		if !ures.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for ln := 8; ln <= 16; ln++ {
+			if !cgHasRuleAt(ures, "CG-DESER-001", ln) {
+				t.Errorf("unsafe yaml.load missing CG-DESER-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+	})
+
+	t.Run("python-path-validator-exemption", func(t *testing.T) {
+		safe := lines(
+			`def is_bad(p):`,
+			`    if "../" in p or "..\\" in p:`,
+			`        return True`,
+			`    if p.startswith("../") or p.endswith("../"):`,
+			`        return True`,
+			`    if p.startswith(("./", "../", ".\\", "..\\")):`,
+			`        return True`,
+			`    if p == "../" or p != "..\\" or p not in {"/", "./", "../"}:`,
+			`        return True`,
+			`    return False`,
+		)
+		if res := AnalyzeCodeGuard(".py", safe); !res.Handled || cgHasRule(res, "CG-PATH-001") {
+			t.Fatalf("validator checks fired CG-PATH-001: %+v", res.Findings)
+		}
+
+		unsafe := lines(
+			`open("../etc/passwd")`,
+			`open(os.path.join(base, "..", name))`,
+			`Path("../secret").read_text()`,
+			`if open("../../etc/passwd") == f: pass`,
+		)
+		ures := AnalyzeCodeGuard(".py", unsafe)
+		for _, ln := range []int{1, 2, 3, 4} {
+			if !cgHasRuleAt(ures, "CG-PATH-001", ln) {
+				t.Errorf("real path traversal missing CG-PATH-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+	})
+
+	t.Run("js-new-function-and-hasOwnProperty-exemption", func(t *testing.T) {
+		unsafe := lines(
+			`const f = new Function("a", body);`,
+			`const g = Function("a", body);`,
+			`const h = new globalThis.Function("return 1");`,
+			`const k = window.Function("return 2");`,
+		)
+		ures := AnalyzeCodeGuard(".ts", unsafe)
+		if !ures.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for _, ln := range []int{1, 2, 3, 4} {
+			if !cgHasRuleAt(ures, "CG-EXEC-001", ln) {
+				t.Errorf("Function constructor missing CG-EXEC-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+
+		safeType := lines(
+			`type Callback = Function;`,
+			`export function run(cb: Function): boolean {`,
+			`  return Object.prototype.hasOwnProperty.call(cb, "name") && /^a/.exec("abc") !== null;`,
+			`}`,
+			`const re = /^foo/;`,
+			`export const m = re.exec("foobar");`,
+		)
+		if sres := AnalyzeCodeGuard(".ts", safeType); !sres.Handled || cgHasRule(sres, "CG-EXEC-001") {
+			t.Fatalf("read-only Object.prototype.hasOwnProperty or Function type fired CG-EXEC-001: %+v", sres.Findings)
+		}
+
+		for _, tc := range []struct{ name, code string }{
+			{"mutate-hasOwnProperty", `Object.prototype.hasOwnProperty = evil; const re = /x/; re.exec(s);`},
+			{"delete-hasOwnProperty", `delete Object.prototype.hasOwnProperty; const re = /x/; re.exec(s);`},
+			{"shadow-Object", `function f(Object) { return Object.prototype.hasOwnProperty.call({}, "a"); } const re = /x/; re.exec(s);`},
+			{"object-proto-exec", `Object.prototype.exec = cp.exec; const re = /x/; re.exec(s);`},
+			{"regexp-proto", `const p = RegExp.prototype; const re = /x/; re.exec(s);`},
+			{"string-proto", `const k = "prototype"; const re = /x/; re.exec(s);`},
+			{"reflect-proto", `Reflect.get(RegExp, "prototype"); const re = /x/; re.exec(s);`},
+		} {
+			if r := AnalyzeCodeGuard(".js", tc.code); !r.Handled || !cgHasRule(r, "CG-EXEC-001") {
+				t.Errorf("%s: expected CG-EXEC-001 kill-switch to fire, got %+v", tc.name, r.Findings)
+			}
+		}
+	})
+
+	t.Run("ruby-deser", func(t *testing.T) {
+		safe := lines(
+			`# Marshal.load(data) YAML.unsafe_load(data)`,
+			`s = "Marshal.load(data) YAML.unsafe_load(data)"`,
+			`YAML.safe_load(data)`,
+		)
+		if sres := AnalyzeCodeGuard(".rb", safe); !sres.Handled || cgHasRule(sres, "CG-DESER-001") {
+			t.Fatalf("ruby safe yaml/comments/strings fired CG-DESER-001: %+v", sres.Findings)
+		}
+
+		unsafe := lines(
+			`Marshal.load(data)`,
+			`Marshal.restore(data)`,
+			`YAML.unsafe_load(data)`,
+			`::YAML.unsafe_load(data)`,
+		)
+		ures := AnalyzeCodeGuard(".rb", unsafe)
+		if !ures.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for _, ln := range []int{1, 2, 3, 4} {
+			if !cgHasRuleAt(ures, "CG-DESER-001", ln) {
+				t.Errorf("ruby missing CG-DESER-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+	})
+
+	t.Run("perl-crypto", func(t *testing.T) {
+		safe := lines(
+			`# Digest::MD5::md5_hex($x)`,
+			`use Digest::SHA qw(sha256_hex);`,
+			`my $h = sha256_hex($data);`,
+			`my $s = Digest::SHA->new(256);`,
+			`my $other = md5_hex($data);`, // not imported
+		)
+		if sres := AnalyzeCodeGuard(".pl", safe); !sres.Handled || cgHasRule(sres, "CG-CRYPTO-001") {
+			t.Fatalf("perl safe crypto fired CG-CRYPTO-001: %+v", sres.Findings)
+		}
+
+		unsafe := lines(
+			`use Digest::MD5 qw(md5_hex md5);`,
+			`use Digest::SHA qw(sha1_hex sha1);`,
+			`my $a = Digest::MD5::md5_hex($x);`,
+			`my $b = Digest::MD5::md5($x);`,
+			`my $c = Digest::MD5->new;`,
+			`my $d = Digest::SHA::sha1_hex($x);`,
+			`my $e = Digest::SHA::sha1($x);`,
+			`my $f = md5_hex($x);`,
+			`my $g = md5($x);`,
+			`my $h = sha1_hex($x);`,
+		)
+		ures := AnalyzeCodeGuard(".pm", unsafe)
+		if !ures.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for ln := 3; ln <= 10; ln++ {
+			if !cgHasRuleAt(ures, "CG-CRYPTO-001", ln) {
+				t.Errorf("perl missing CG-CRYPTO-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+	})
+}

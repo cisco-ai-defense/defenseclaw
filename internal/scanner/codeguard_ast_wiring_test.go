@@ -155,3 +155,29 @@ func TestCodeGuardASTUnregisteredFallsBackToRegex(t *testing.T) {
 		t.Fatalf("unregistered fallback findings = %+v, want CG-EXEC-001", findings)
 	}
 }
+
+func TestCodeGuardASTRubyDeserAndPerlCryptoExtensions(t *testing.T) {
+	s := &scanner.CodeGuardScanner{}
+
+	rbFindings := s.ScanContent("load.rb", "Marshal.load(raw)\nYAML.unsafe_load(raw)\nYAML.safe_load(raw)\n")
+	var rbDeserLines []string
+	for _, f := range rbFindings {
+		if f.RuleID == "CG-DESER-001" && f.CodeGuardBuiltinMatch("CG-DESER-001") {
+			rbDeserLines = append(rbDeserLines, f.Location)
+		}
+	}
+	if len(rbDeserLines) != 2 || rbDeserLines[0] != "load.rb:1" || rbDeserLines[1] != "load.rb:2" {
+		t.Fatalf("ruby CG-DESER-001 locations = %v, want [load.rb:1 load.rb:2] (all=%+v)", rbDeserLines, rbFindings)
+	}
+
+	plFindings := s.ScanContent("hash.pl", "use Digest::MD5 qw(md5_hex);\nmy $h = md5_hex($pw);\nmy $s = Digest::SHA::sha1_hex($pw);\n")
+	var plCryptoLines []string
+	for _, f := range plFindings {
+		if f.RuleID == "CG-CRYPTO-001" && f.CodeGuardBuiltinMatch("CG-CRYPTO-001") {
+			plCryptoLines = append(plCryptoLines, f.Location)
+		}
+	}
+	if len(plCryptoLines) != 2 || plCryptoLines[0] != "hash.pl:2" || plCryptoLines[1] != "hash.pl:3" {
+		t.Fatalf("perl CG-CRYPTO-001 locations = %v, want [hash.pl:2 hash.pl:3] (all=%+v)", plCryptoLines, plFindings)
+	}
+}

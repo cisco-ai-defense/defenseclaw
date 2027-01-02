@@ -17,6 +17,7 @@
 package codeast
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
@@ -60,6 +61,8 @@ type cgJSAnalyzer struct {
 	aliases        map[string]string
 	regexpTampered bool
 	regexpShadowed bool
+	objectShadowed bool
+	safeProtoBytes []uint32
 
 	tin  []int
 	tout []int
@@ -166,6 +169,7 @@ func cgJSCanonicalModule(spec string) string {
 func (a *cgJSAnalyzer) pass1Collect(root *gotreesitter.Node) {
 	type frame struct {
 		node      *gotreesitter.Node
+		parent    *gotreesitter.Node
 		parentTyp string
 		field     string
 		exitScope int
@@ -241,9 +245,14 @@ func (a *cgJSAnalyzer) pass1Collect(root *gotreesitter.Node) {
 			if arg := cgField(n, a.lang, "argument"); arg != nil {
 				a.markAssignedExpr(arg)
 			}
+		case "new_expression":
+			if a.isFunctionCtor(cgField(n, a.lang, "constructor")) {
+				a.regexpTampered = true
+			}
 		case "call_expression":
 			a.recordCallPass1(n)
 		case "member_expression":
+			a.recordSafeProtoRead(n, f.parent, f.parentTyp, f.field)
 			a.recordMemberPass1(n, f.parentTyp, f.field)
 		case "subscript_expression":
 			if obj := cgUnwrapParens(cgField(n, a.lang, "object"), a.lang); obj != nil && a.typ(obj) == "identifier" {
@@ -258,7 +267,8 @@ func (a *cgJSAnalyzer) pass1Collect(root *gotreesitter.Node) {
 				a.recordUse(name, curTin)
 			}
 		case "property_identifier", "string", "string_fragment":
-			if !a.regexpTampered && cgJSContainsTamperWord(nodeText(n, a.src)) {
+			if !a.regexpTampered && cgJSContainsTamperWord(nodeText(n, a.src)) &&
+				!(t == "property_identifier" && slices.Contains(a.safeProtoBytes, n.StartByte())) {
 				a.regexpTampered = true
 			}
 		}
@@ -267,7 +277,7 @@ func (a *cgJSAnalyzer) pass1Collect(root *gotreesitter.Node) {
 		for i := len(kids) - 1; i >= 0; i-- {
 			if c := kids[i]; c != nil && c.IsNamed() {
 				stack = append(stack, frame{
-					node: c, parentTyp: t, field: n.FieldNameForChild(i, a.lang), exitScope: -1,
+					node: c, parent: n, parentTyp: t, field: n.FieldNameForChild(i, a.lang), exitScope: -1,
 				})
 			}
 		}
@@ -301,6 +311,8 @@ func (a *cgJSAnalyzer) recordBind(name string) {
 	a.bindCount[name]++
 	if name == "RegExp" {
 		a.regexpShadowed = true
+	} else if name == "Object" {
+		a.objectShadowed = true
 	}
 }
 
@@ -311,6 +323,8 @@ func (a *cgJSAnalyzer) markNameBad(name string) {
 	a.badNames[name] = true
 	if name == "RegExp" {
 		a.regexpShadowed = true
+	} else if name == "Object" {
+		a.objectShadowed = true
 	}
 }
 
@@ -586,7 +600,7 @@ func (a *cgJSAnalyzer) recordCallPass1(call *gotreesitter.Node) {
 	switch a.typ(fn) {
 	case "identifier":
 		calleeName = nodeText(fn, a.src)
-		if calleeName == "eval" {
+		if calleeName == "eval" || calleeName == "Function" {
 			a.regexpTampered = true
 		}
 	case "member_expression":
@@ -594,7 +608,7 @@ func (a *cgJSAnalyzer) recordCallPass1(call *gotreesitter.Node) {
 		if obj = cgUnwrapParens(obj, a.lang); obj != nil && a.typ(obj) == "identifier" {
 			recv := nodeText(obj, a.src)
 			calleeName = recv + "." + prop
-			if prop == "eval" && (recv == "globalThis" || recv == "window" || recv == "global") {
+			if (prop == "eval" || prop == "Function") && (recv == "globalThis" || recv == "window" || recv == "global") {
 				a.regexpTampered = true
 			}
 			if calleeName == "Reflect.set" || calleeName == "Reflect.defineProperty" || calleeName == "Reflect.setPrototypeOf" {
@@ -647,7 +661,52 @@ func (a *cgJSAnalyzer) recordMemberPass1(m *gotreesitter.Node, parentTyp, field 
 	}
 }
 
+func (a *cgJSAnalyzer) isFunctionCtor(n *gotreesitter.Node) bool {
+	n = cgUnwrapParens(n, a.lang)
+	if n == nil {
+		return false
+	}
+	switch a.typ(n) {
+	case "identifier":
+		return nodeText(n, a.src) == "Function"
+	case "member_expression":
+		obj, prop := a.memberParts(n)
+		if prop != "Function" {
+			return false
+		}
+		if u := cgUnwrapParens(obj, a.lang); u != nil && a.typ(u) == "identifier" {
+			r := nodeText(u, a.src)
+			return r == "globalThis" || r == "window" || r == "global"
+		}
+	}
+	return false
+}
+
+func (a *cgJSAnalyzer) recordSafeProtoRead(m, parent *gotreesitter.Node, parentTyp, field string) {
+	if ((parentTyp == "assignment_expression" || parentTyp == "augmented_assignment_expression") && field == "left") ||
+		(parentTyp == "update_expression" && field == "argument") ||
+		(parentTyp == "unary_expression" && parent != nil && a.hasKeywordToken(parent, "delete")) {
+		return
+	}
+	obj, prop := a.memberParts(m)
+	if prop != "hasOwnProperty" {
+		return
+	}
+	inner := cgUnwrapParens(obj, a.lang)
+	if inner == nil || a.typ(inner) != "member_expression" {
+		return
+	}
+	innerObj, innerProp := cgFields2(inner, a.lang, "object", "property")
+	if innerObj = cgUnwrapParens(innerObj, a.lang); innerObj != nil && a.typ(innerObj) == "identifier" &&
+		nodeText(innerObj, a.src) == "Object" && innerProp != nil && nodeText(innerProp, a.src) == "prototype" {
+		a.safeProtoBytes = append(a.safeProtoBytes, innerProp.StartByte())
+	}
+}
+
 func (a *cgJSAnalyzer) finalizeProvenRegExp() {
+	if a.objectShadowed && len(a.safeProtoBytes) > 0 {
+		a.regexpTampered = true
+	}
 	if a.regexpTampered || len(a.candidates) == 0 {
 		return
 	}
@@ -666,287 +725,4 @@ func (a *cgJSAnalyzer) finalizeProvenRegExp() {
 		}
 		a.provenRegExp[name] = true
 	}
-}
-
-func (a *cgJSAnalyzer) pass2Detect(root *gotreesitter.Node) {
-	type frame struct {
-		node        *gotreesitter.Node
-		parent      *gotreesitter.Node
-		parentTyp   string
-		grandParent *gotreesitter.Node
-		field       string
-	}
-	stack := make([]frame, 0, 64)
-	stack = append(stack, frame{node: root})
-	for len(stack) > 0 {
-		f := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		n := f.node
-		if n == nil {
-			continue
-		}
-		t := a.typ(n)
-		if cgJSIsTypeOnlyNode(t) {
-			continue
-		}
-		switch t {
-		case "call_expression":
-			a.checkCallPass2(n)
-		case "member_expression":
-			obj, prop := a.memberParts(n)
-			if cgJSChildProcessExecMembers[prop] && a.isModuleExpr(obj, "child_process") {
-				a.col.addNode("CG-EXEC-001", n)
-			}
-		case "subscript_expression":
-			obj, idx := cgFields2(n, a.lang, "object", "index")
-			if key, ok := a.staticString(idx); ok && cgJSChildProcessExecMembers[key] && a.isModuleExpr(obj, "child_process") {
-				a.col.addNode("CG-EXEC-001", n)
-			}
-		case "string":
-			if !a.isStaticModuleSpecifier(f.parentTyp, f.grandParent, f.field) {
-				if decoded, ok := a.staticString(n); ok && cgHasPathTraversal(decoded) {
-					a.col.addNode("CG-PATH-001", n)
-				}
-			}
-		case "template_string":
-			isStatic := !cgHasChildType(n, a.lang, "template_substitution")
-			if !(isStatic && a.isStaticModuleSpecifier(f.parentTyp, f.grandParent, f.field)) {
-				for _, c := range n.Children() {
-					if c != nil && a.typ(c) == "string_fragment" && cgHasPathTraversal(cgUnescapeBody(nodeText(c, a.src), false)) {
-						a.col.addNode("CG-PATH-001", n)
-						break
-					}
-				}
-			}
-		}
-		kids := n.Children()
-		for i := len(kids) - 1; i >= 0; i-- {
-			if c := kids[i]; c != nil && c.IsNamed() {
-				stack = append(stack, frame{
-					node: c, parent: n, parentTyp: t, grandParent: f.parent, field: n.FieldNameForChild(i, a.lang),
-				})
-			}
-		}
-	}
-}
-
-func (a *cgJSAnalyzer) checkCallPass2(call *gotreesitter.Node) {
-	fn, argsNode := cgFields2(call, a.lang, "function", "arguments")
-	fn = cgUnwrapParens(fn, a.lang)
-	if fn == nil {
-		return
-	}
-	args := a.callArgs(argsNode)
-	switch a.typ(fn) {
-	case "identifier":
-		name := nodeText(fn, a.src)
-		target := a.aliases[name]
-		if name == "eval" || name == "exec" || name == "system" ||
-			strings.HasPrefix(target, "child_process.exec") {
-			a.col.addNode("CG-EXEC-001", call)
-		}
-		if (name == "query" || name == "execute") && len(args) > 0 && a.isDynamicSQL(args[0]) {
-			a.col.addNode("CG-SQL-001", call)
-		}
-		if target == "crypto.createHash" && len(args) > 0 && a.isWeakHashArg(args[0]) {
-			a.col.addNode("CG-CRYPTO-001", call)
-		}
-		if target == "path.join" || target == "path.resolve" {
-			a.checkPathJoinArgs(call, args)
-		}
-	case "member_expression":
-		obj, prop := a.memberParts(fn)
-		switch prop {
-		case "eval":
-			if u := cgUnwrapParens(obj, a.lang); u != nil && a.typ(u) == "identifier" {
-				if r := nodeText(u, a.src); r == "globalThis" || r == "window" || r == "global" {
-					a.col.addNode("CG-EXEC-001", call)
-				}
-			}
-		case "exec":
-			if !a.isProvenRegExpReceiver(obj) {
-				a.col.addNode("CG-EXEC-001", call)
-			}
-		case "execSync", "execFile", "execFileSync":
-			if a.isModuleExpr(obj, "child_process") {
-				a.col.addNode("CG-EXEC-001", call)
-			}
-		case "query", "execute":
-			if len(args) > 0 && a.isDynamicSQL(args[0]) {
-				a.col.addNode("CG-SQL-001", call)
-			}
-		case "createHash":
-			if a.isModuleExpr(obj, "crypto") && len(args) > 0 && a.isWeakHashArg(args[0]) {
-				a.col.addNode("CG-CRYPTO-001", call)
-			}
-		case "join", "resolve":
-			if a.isModuleExpr(obj, "path") {
-				a.checkPathJoinArgs(call, args)
-			}
-		}
-	case "subscript_expression":
-		obj, idx := cgFields2(fn, a.lang, "object", "index")
-		if key, ok := a.staticString(idx); ok &&
-			(key == "exec" || (cgJSChildProcessExecMembers[key] && a.isModuleExpr(obj, "child_process"))) {
-			a.col.addNode("CG-EXEC-001", call)
-		}
-	}
-}
-
-func (a *cgJSAnalyzer) isProvenRegExpReceiver(obj *gotreesitter.Node) bool {
-	if a.regexpTampered {
-		return false
-	}
-	obj = cgUnwrapParens(obj, a.lang)
-	if obj == nil {
-		return false
-	}
-	switch a.typ(obj) {
-	case "regex":
-		return true
-	case "new_expression":
-		c := cgField(obj, a.lang, "constructor")
-		return !a.regexpShadowed && c != nil && a.typ(c) == "identifier" && nodeText(c, a.src) == "RegExp"
-	case "call_expression":
-		fn := cgField(obj, a.lang, "function")
-		return !a.regexpShadowed && fn != nil && a.typ(fn) == "identifier" && nodeText(fn, a.src) == "RegExp"
-	case "identifier":
-		return a.provenRegExp[nodeText(obj, a.src)]
-	}
-	return false
-}
-
-func (a *cgJSAnalyzer) isModuleExpr(obj *gotreesitter.Node, mod string) bool {
-	obj = cgUnwrapParens(obj, a.lang)
-	if obj == nil {
-		return false
-	}
-	switch a.typ(obj) {
-	case "identifier":
-		name := nodeText(obj, a.src)
-		return name == mod || a.aliases[name] == mod
-	case "call_expression":
-		m, ok := a.requireModule(obj)
-		return ok && m == mod
-	}
-	return false
-}
-
-func (a *cgJSAnalyzer) isRequireCall(call *gotreesitter.Node) bool {
-	fn := cgField(call, a.lang, "function")
-	return fn != nil && a.typ(fn) == "identifier" && nodeText(fn, a.src) == "require"
-}
-
-func (a *cgJSAnalyzer) requireModule(call *gotreesitter.Node) (string, bool) {
-	if a.typ(call) != "call_expression" {
-		return "", false
-	}
-	fn, argsNode := cgFields2(call, a.lang, "function", "arguments")
-	if fn == nil || a.typ(fn) != "identifier" || nodeText(fn, a.src) != "require" {
-		return "", false
-	}
-	args := a.callArgs(argsNode)
-	if len(args) != 1 {
-		return "", false
-	}
-	if s, ok := a.staticString(args[0]); ok {
-		if mod := cgJSCanonicalModule(s); mod != "" {
-			return mod, true
-		}
-	}
-	return "", false
-}
-
-func (a *cgJSAnalyzer) isStaticModuleSpecifier(parentTyp string, grandParent *gotreesitter.Node, field string) bool {
-	switch parentTyp {
-	case "import_statement", "export_statement", "import_require_clause":
-		return field == "source"
-	case "arguments":
-		if grandParent == nil || a.typ(grandParent) != "call_expression" {
-			return false
-		}
-		for i, c := range grandParent.Children() {
-			if c != nil && grandParent.FieldNameForChild(i, a.lang) == "function" {
-				ft := a.typ(c)
-				return ft == "import" || (ft == "identifier" && nodeText(c, a.src) == "require")
-			}
-		}
-	}
-	return false
-}
-
-func (a *cgJSAnalyzer) checkPathJoinArgs(call *gotreesitter.Node, args []*gotreesitter.Node) {
-	for _, arg := range args {
-		if decoded, ok := a.staticString(arg); ok && cgIsPathDotDotArg(decoded) {
-			a.col.addNode("CG-PATH-001", call)
-			return
-		}
-	}
-}
-
-func (a *cgJSAnalyzer) isWeakHashArg(n *gotreesitter.Node) bool {
-	s, ok := a.staticString(n)
-	return ok && cgIsWeakHashName(s)
-}
-
-func (a *cgJSAnalyzer) isDynamicSQL(n *gotreesitter.Node) bool {
-	n = cgUnwrapParens(n, a.lang)
-	if n == nil {
-		return false
-	}
-	switch a.typ(n) {
-	case "template_string":
-		return cgHasChildType(n, a.lang, "template_substitution")
-	case "binary_expression":
-		return cgConcatHasDynamicString(n, a.lang, a.src, "binary_expression", "+",
-			func(x *gotreesitter.Node) *gotreesitter.Node { return cgUnwrapParens(x, a.lang) },
-			func(x *gotreesitter.Node) bool { _, ok := a.staticString(x); return ok })
-	}
-	return false
-}
-
-func (a *cgJSAnalyzer) staticString(n *gotreesitter.Node) (string, bool) {
-	n = cgUnwrapParens(n, a.lang)
-	if n == nil {
-		return "", false
-	}
-	switch a.typ(n) {
-	case "string":
-		raw := nodeText(n, a.src)
-		if len(raw) < 2 {
-			return "", false
-		}
-		return cgUnescapeBody(raw[1:len(raw)-1], false), true
-	case "template_string":
-		if cgHasChildType(n, a.lang, "template_substitution") {
-			return "", false
-		}
-		raw := nodeText(n, a.src)
-		if len(raw) < 2 {
-			return "", false
-		}
-		return cgUnescapeBody(raw[1:len(raw)-1], false), true
-	}
-	return "", false
-}
-
-func (a *cgJSAnalyzer) memberParts(m *gotreesitter.Node) (*gotreesitter.Node, string) {
-	obj, prop := cgFields2(m, a.lang, "object", "property")
-	if prop == nil {
-		return obj, ""
-	}
-	return obj, nodeText(prop, a.src)
-}
-
-func (a *cgJSAnalyzer) callArgs(argsNode *gotreesitter.Node) []*gotreesitter.Node {
-	if argsNode == nil {
-		return nil
-	}
-	var out []*gotreesitter.Node
-	for _, c := range argsNode.Children() {
-		if c != nil && c.IsNamed() && !cgJSIsTypeOnlyNode(a.typ(c)) {
-			out = append(out, c)
-		}
-	}
-	return out
 }
