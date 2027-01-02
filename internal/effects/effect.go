@@ -102,6 +102,8 @@ type Data struct {
 	// any transform). It is excluded from JSON so the harness never logs call
 	// content.
 	Text string `json:"-"`
+	// ExactText holds bounded, proved output sent to a write redirect.
+	ExactText string `json:"-"`
 	// NoExec, on the code a shell reads from a pipe, marks
 	// a shell started with -n or -o noexec among its options (sh -n,
 	// bash -nv, bash -o noexec): it reads the code and runs none of it. It is

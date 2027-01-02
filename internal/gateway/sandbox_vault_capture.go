@@ -735,6 +735,8 @@ func (a *APIServer) applySandboxVaultCapture(
 	if req.HookEventName == "" {
 		req.HookEventName = c.Event
 	}
+	// The capture's message replaces the reason, and the steering in it.
+	resp.steering = steeringResult{}
 	resp = a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, c.message())
 	if c.Connector == "cursor" && cursorTurnRestartEvent(c.Event) {
 		resp.AdditionalContext = ""

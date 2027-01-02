@@ -61,6 +61,7 @@ type V2EvalRequest struct {
 	HomePlaces                               homePlaceView
 	ParentOpensAccess                        bool
 	AliasLookup                              func(effects.Result) []effectAliasUse
+	captureExactWriteText                    bool
 }
 
 // V2EvalResult is the standalone verdict produced solely by Detection Engine v2.
@@ -126,6 +127,7 @@ func v2BuildCall(req V2EvalRequest) (effects.Call, effects.Options, bool) {
 		Account:                 effects.AccountRecord{Home: effHome, Shell: req.ActiveShell},
 		BSDUserland:             effectBSDUserland(effectHostGOOS, flavor),
 		MaxEffects:              1280,
+		CaptureExactWriteText:   req.captureExactWriteText,
 		AllowBenignVirtualPOSIX: flavor == effects.FlavorWindows && dialect == effects.DialectPOSIX,
 	}
 	if flavor == effects.FlavorWindows && windowsShapedPath(req.ActiveHome) {

@@ -332,6 +332,9 @@ func (a *APIServer) sandboxVerdictWithReason(
 	payload map[string]interface{},
 	resp agentHookResponse,
 ) agentHookResponse {
+	// Only a block carries its steering.
+	steering := resp.steering
+	resp.steering = steeringResult{}
 	// A verdict of destination rules alone, for destinations the user
 	// unblocked for this sandbox, is an allow: the proxy lets the sandbox
 	// reach them (#954).
@@ -372,13 +375,16 @@ func (a *APIServer) sandboxVerdictWithReason(
 	plain := sandboxVerdictReason(ctx, connectorName, action, resp.RuleIDs, findings)
 	if action == "block" {
 		plain = withUnclearedReadNote(plain, resp.Reason)
+		blockMessage := ""
 		if cfg := a.decisionConfig(ctx); cfg != nil && !cfg.SecureClientIntegration() &&
 			!toolAlreadyRanEvent(req.HookEventName) {
-			if message := strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connectorName)); message != "" {
+			if blockMessage = strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connectorName)); blockMessage != "" {
 				// Retain the rule-bearing sentence for the sandbox verdict parser.
-				plain += " " + message
+				plain += " " + blockMessage
 			}
 		}
+		plain = applySteeringSentence(plain, blockMessage, steering)
+		resp.steering = steering
 	}
 	return a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, plain)
 }
@@ -441,6 +447,7 @@ func (a *APIServer) failSandboxHookClosedFor(
 	resp.WouldBlock = true
 	resp.Mode = "action"
 	resp.Findings = nil
+	resp.steering = steeringResult{}
 	defer func() {
 		if r := recover(); r != nil {
 			// The callback-free render keeps the native denial: a bare

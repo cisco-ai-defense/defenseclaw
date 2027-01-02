@@ -22,6 +22,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -336,7 +337,7 @@ func TestRulePackValidateSecureClientTextMatchesMain(t *testing.T) {
 
 // A valid pack with more detection-only rules than the validate-pack bridge
 // accepts warnings for keeps its JSON result within that limit: the last
-// warning counts the rules it does not name.
+// warning counts the rest.
 func TestRulePackValidateJSONBoundsItsWarnings(t *testing.T) {
 	previousDir, previousJSON := rulePackValidateDir, rulePackValidateJSON
 	previousOutput, previousErr := rulePackValidateCmd.OutOrStdout(), rulePackValidateCmd.ErrOrStderr()
@@ -376,9 +377,71 @@ func TestRulePackValidateJSONBoundsItsWarnings(t *testing.T) {
 	if !response.Valid || len(response.Warnings) != maxRulePackWireWarnings {
 		t.Fatalf("valid %t with %d warnings, want valid with %d", response.Valid, len(response.Warnings), maxRulePackWireWarnings)
 	}
-	if last := response.Warnings[len(response.Warnings)-1]; !strings.HasPrefix(last, "45 more customer rules") ||
-		!strings.Contains(last, "detection-only") {
-		t.Fatalf("last warning = %q, want the count of the rules not named", last)
+	// The count covers every kind of warning, so it names none.
+	if last := response.Warnings[len(response.Warnings)-1]; !strings.HasPrefix(last, "45 more warnings") {
+		t.Fatalf("last warning = %q, want the count of the warnings left out", last)
+	}
+}
+
+// A pack whose steering the gateway would leave out is valid, and both
+// outputs name each part left out as the gateway does.
+func TestRulePackValidateWarnsAboutSteeringTheGatewayLeavesOut(t *testing.T) {
+	previousDir, previousJSON := rulePackValidateDir, rulePackValidateJSON
+	previousOutput, previousErr := rulePackValidateCmd.OutOrStdout(), rulePackValidateCmd.ErrOrStderr()
+	previousProblem := rulePackServiceReadProblemFn
+	t.Cleanup(func() {
+		rulePackValidateDir, rulePackValidateJSON = previousDir, previousJSON
+		rulePackValidateCmd.SetOut(previousOutput)
+		rulePackValidateCmd.SetErr(previousErr)
+		rulePackServiceReadProblemFn = previousProblem
+	})
+	rulePackServiceReadProblemFn = func(context.Context, string) string { return "" }
+	const good = "  - id: OPS-GOOD\n    finding_pattern: CMD-SUDO\n    instead: Ask the user to run the privileged step.\n"
+	for _, tc := range []struct {
+		name, steering string
+		want           []string
+	}{
+		{"valid", "version: 1\nsteering:\n" + good, nil},
+		{"bad entries", "version: 1\nsteering:\n" + good +
+			"  - id: OPS-BAD\n    finding_pattern: 'CMD-('\n    instead: Ask the user which files to delete first.\n" +
+			"  - id: OPS-SHORT\n    finding_pattern: CMD-RM-RF\n    instead: Ask.\n", []string{
+			"steering_invalid OPS-BAD: finding_pattern is not a valid Go regular expression",
+			"steering_invalid OPS-SHORT: instead is shorter than 16 bytes, too short to strip from scanned text",
+		}},
+		{"unusable file", "version: 2\n", []string{"steering_invalid steering: the pack's steering.yaml must declare version: 1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rulePackValidateDir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(rulePackValidateDir, "steering.yaml"), []byte(tc.steering), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run := func(asJSON bool) (stdout, stderr string) {
+				t.Helper()
+				rulePackValidateJSON = asJSON
+				var out, errOut strings.Builder
+				rulePackValidateCmd.SetOut(&out)
+				rulePackValidateCmd.SetErr(&errOut)
+				if err := rulePackValidateCmd.RunE(rulePackValidateCmd, nil); err != nil {
+					t.Fatalf("the pack is not valid: %v", err)
+				}
+				return out.String(), errOut.String()
+			}
+			wire, _ := run(true)
+			var response rulePackWireResponse
+			if err := json.Unmarshal([]byte(wire), &response); err != nil {
+				t.Fatal(err)
+			}
+			if !response.Valid || !slices.Equal(response.Warnings, tc.want) {
+				t.Errorf("JSON: valid %t with warnings %q, want valid with %q", response.Valid, response.Warnings, tc.want)
+			}
+			var lines string
+			for _, warning := range tc.want {
+				lines += "warning: " + warning + "\n"
+			}
+			if stdout, stderr := run(false); !strings.HasPrefix(stdout, "valid rule pack") || stderr != lines {
+				t.Errorf("text: %q with warnings %q, want a valid pack with %q", stdout, stderr, lines)
+			}
+		})
 	}
 }
 

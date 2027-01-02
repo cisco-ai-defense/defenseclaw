@@ -234,12 +234,13 @@ func TestGAP2035FloorCheckRefusesAnUnreadableConfigBeforeADowngrade(t *testing.T
 	writeFloorCheckConfig(t, "ai_discovery: [unclosed\n")
 	refusedWithFloorExit(t, d.floorCheck("1.0.10"), "could not be read")
 	// 1.0.11 lacks connectors.hermes (1.0.12), 1.0.12 lacks priority/file-drop/semantic keys (1.0.13),
-	// and 1.0.13 lacks emergency_stop (1.0.14).
+	// 1.0.13 lacks emergency_stop (1.0.14), and 1.0.14 lacks the steering keys (1.0.15).
 	refusedWithFloorExit(t, d.floorCheck("1.0.11"), "could not be read")
 	refusedWithFloorExit(t, d.floorCheck("1.0.12"), "could not be read")
 	refusedWithFloorExit(t, d.floorCheck("1.0.13"), "could not be read")
-	if err := d.floorCheck("1.0.14"); err != nil {
-		t.Fatalf("floor-check 1.0.14 = %v; a release that has every key must not read the config", err)
+	refusedWithFloorExit(t, d.floorCheck("1.0.14"), "could not be read")
+	if err := d.floorCheck("1.0.15"); err != nil {
+		t.Fatalf("floor-check 1.0.15 = %v; a release that has every key must not read the config", err)
 	}
 }
 

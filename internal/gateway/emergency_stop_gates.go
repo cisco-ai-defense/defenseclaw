@@ -35,6 +35,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/emergencystop"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector"
 	"github.com/defenseclaw/defenseclaw/internal/gateway/connector/hookexec"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail"
 	"github.com/defenseclaw/defenseclaw/internal/policy"
 )
 
@@ -272,7 +273,8 @@ func (a *APIServer) emergencyStopHook(
 	}
 
 	resp.Action, resp.WouldBlock = failedCheckNativeAction(ctx, profile, connectorName, req, true)
-	resp = a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, reason)
+	resp.steering = a.sourceHookSteering(ctx, connectorName, req, resp, guardrail.SourceEmergencyStop)
+	resp = a.renderSandboxVerdict(ctx, profile, req, rawBody, payload, resp, applySteeringSentence(reason, "", resp.steering))
 	return resp, true
 }
 

@@ -76,12 +76,26 @@ type rulePackScope struct {
 
 func globalRulePackScope(cfg *config.Config) rulePackScope {
 	ref := globalRulePackRef(cfg)
-	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: cfg.EffectiveRulesForConnector("")}
+	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: rulePackLayers(cfg, "")}
 }
 
 func connectorRulePackScope(cfg *config.Config, connector string) rulePackScope {
 	ref := cfg.EffectiveRulePackRefForConnector(connector)
-	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: cfg.EffectiveRulesForConnector(connector)}
+	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: rulePackLayers(cfg, connector)}
+}
+
+// rulePackLayers are the guardrail.rules layers a scope's pack is composed
+// from. steering_enabled is left out: it selects nothing in the pack, so
+// turning steering on keeps the scope's key and its composed pack.
+func rulePackLayers(cfg *config.Config, connector string) []config.GuardrailRulesConfig {
+	var layers []config.GuardrailRulesConfig
+	for _, layer := range cfg.EffectiveRulesForConnector(connector) {
+		layer.SteeringEnabled = nil
+		if !layer.IsZero() {
+			layers = append(layers, layer)
+		}
+	}
+	return layers
 }
 
 // key identifies the composed pack of a scope. Include the named reference:
@@ -328,6 +342,15 @@ func guardrailCustomizations(layers []config.GuardrailRulesConfig) []guardrail.C
 				MinEntitiesForAlert: t.MinEntitiesForAlert,
 			})
 		}
+		for _, s := range layer.Steering {
+			c.Steering = append(c.Steering, guardrail.SteeringEntry{
+				ID:             s.ID,
+				FindingPattern: s.FindingPattern,
+				Instead:        s.Instead,
+				Why:            s.Why,
+				Preventive:     s.Preventive,
+			})
+		}
 		out = append(out, c)
 	}
 	return out
@@ -347,7 +370,7 @@ func installScanRulePack(connector string) *guardrail.RulePack {
 	}
 	selects := func(connector string) bool {
 		ref := g.Config.EffectiveRulePackRefForConnector(connector)
-		return ref.Name != "" || ref.Dir != "" || len(g.Config.EffectiveRulesForConnector(connector)) > 0
+		return ref.Name != "" || ref.Dir != "" || len(g.Config.ScanRulesForConnector(connector)) > 0
 	}
 	if connector = canonicalConnectorRulePackKey(connector); connector != "" && selects(connector) {
 		if pack := g.RulePacks["conn:"+connector]; pack != nil {
@@ -372,5 +395,5 @@ func applicationProtectionRulePackScope(cfg *config.Config) (rulePackScope, bool
 	if ref.Name == "" && ref.Dir == "" {
 		return rulePackScope{}, false
 	}
-	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: cfg.EffectiveRulesForConnector("")}, true
+	return rulePackScope{ref: ref, dir: cfg.ResolveRulePackDir(ref), layers: rulePackLayers(cfg, "")}, true
 }

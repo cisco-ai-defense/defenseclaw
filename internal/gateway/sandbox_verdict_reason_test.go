@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,6 +341,83 @@ func TestSandboxHookBlockCarriesPlainReason(t *testing.T) {
 				t.Fatalf("decisions = %+v", decisions)
 			}
 		})
+	}
+}
+
+// A steered block in a sandbox keeps the sentences the sandbox parsers read
+// and carries its steering after them: on the wire, in the harness output
+// and in the manager's decision, for both harnesses. With steering off the
+// answer is the sandbox's own, and a block that failed closed names no
+// steering.
+func TestSandboxBlockCarriesSteeringAfterItsSentence(t *testing.T) {
+	steeringTestHome(t)
+	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
+	for _, tc := range []struct{ name, path, field string }{
+		{"claudecode", "/api/v1/claude-code/hook", "claude_code_output"},
+		{"codex", "/api/v1/codex/hook", "codex_output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := func(enabled bool) (reason, harness, decision string) {
+				t.Helper()
+				var obs sandboxObserver
+				f := newSandboxIngressFixture(t, obs.observe)
+				f.api.scannerCfg.Guardrail.Rules.SteeringEnabled = &enabled
+				generation := steeringGeneration(t, f.api.scannerCfg, tc.name)
+				f.api.SetGenerationSource(func() *Generation { return generation })
+				token, headers := f.claudeTok, []string(nil)
+				if tc.name == "codex" {
+					token = f.codexTok
+					headers = []string{"X-DefenseClaw-Hook-Event", "PreToolUse", "X-DefenseClaw-Hook-Contract", "codex-hooks-v1"}
+				}
+				body, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-steer", "tool_name": "Bash",
+					"tool_input": map[string]any{"command": steeringDeleteCommand}, "tool_use_id": "toolu_steer", "cwd": "/work/app"})
+				rec := f.do(t, http.MethodPost, tc.path, token, string(body), headers...)
+				var resp map[string]interface{}
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK || resp["action"] != "block" {
+					t.Fatalf("answer %d %s: %v", rec.Code, rec.Body.String(), err)
+				}
+				out, _ := resp[tc.field].(map[string]interface{})
+				specific, _ := out["hookSpecificOutput"].(map[string]interface{})
+				harness, _ = specific["permissionDecisionReason"].(string)
+				decisions, _ := obs.take()
+				if len(decisions) != 1 {
+					t.Fatalf("decisions = %+v", decisions)
+				}
+				reason, _ = resp["reason"].(string)
+				return reason, harness, decisions[0].Reason
+			}
+			off, offHarness, offDecision := answer(false)
+			if off == "" || offHarness != off || offDecision != off || strings.Contains(off, entry.Instead) {
+				t.Fatalf("control: the sandbox block without steering is %q / %q / %q", off, offHarness, offDecision)
+			}
+			on, onHarness, onDecision := answer(true)
+			if want := off + " " + entry.Why + " " + steeringNoRetry + " " + entry.Instead; on != want || onHarness != want || onDecision != want {
+				t.Fatalf("steered sandbox block\n got %q\n     %q\n     %q\nwant %q", on, onHarness, onDecision, want)
+			}
+			if id, _, ok := sandboxapi.VerdictRule(on); !ok || id != "CMD-RM-RF" {
+				t.Fatalf("the sandbox parser lost the rule in %q: %q, %t", on, id, ok)
+			}
+		})
+	}
+	// The audit row names the steering of the answer: a block keeps it, an
+	// allow and a block that failed closed name none.
+	api, profile := &APIServer{}, connector.NewCodexConnector().HookProfile(connector.SetupOpts{})
+	ctx := sandboxCtx(sandboxTestBinding("codex"))
+	req := agentHookRequest{ConnectorName: "codex", HookEventName: "PreToolUse"}
+	body := []byte(`{"hook_event_name":"PreToolUse"}`)
+	steered := agentHookResponse{Action: "block", RawAction: "block", RuleIDs: []string{"CMD-RM-RF"},
+		steering: steeringResult{Sentence: steeringNoRetry + " " + entry.Instead, EntryIDs: []string{entry.ID}, outcome: steerSandboxBlock}}
+	if got := api.applySandboxVerdictReason(ctx, profile, "codex", req, body, map[string]interface{}{}, steered); !slices.Equal(got.steering.EntryIDs, []string{entry.ID}) {
+		t.Fatalf("a sandbox block names steering %v", got.steering.EntryIDs)
+	}
+	allowed := steered
+	allowed.Action, allowed.RawAction = "allow", "allow"
+	if got := api.applySandboxVerdictReason(ctx, profile, "codex", req, body, map[string]interface{}{}, allowed); len(got.steering.EntryIDs) != 0 {
+		t.Fatalf("a sandbox allow names steering %v", got.steering.EntryIDs)
+	}
+	closed := api.failSandboxHookClosed(ctx, profile, "codex", req, body, map[string]interface{}{}, steered)
+	if closed.Reason != sandboxInternalErrorReason || len(closed.steering.EntryIDs) != 0 {
+		t.Fatalf("a block that failed closed: reason %q, steering %v", closed.Reason, closed.steering.EntryIDs)
 	}
 }
 

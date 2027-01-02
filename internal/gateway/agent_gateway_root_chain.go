@@ -139,7 +139,7 @@ func (a *APIServer) applyToolChainRootResult(
 		denyEligible,
 		added,
 	), added)
-	resp = mergeAgentHookFindings(profile, req, resp, chainFindings, intent)
+	resp = a.mergeAgentHookFindings(ctx, profile, req, resp, chainFindings, intent)
 	if added.Status == audit.ToolChainObserveFresh {
 		eval := a.emitHookRuleFindings(
 			ctx,

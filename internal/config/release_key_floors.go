@@ -96,6 +96,19 @@ var releaseKeyFloors = []struct{ path, version string }{
 	{"guardrail.semantic_tool_result_threshold", "1.0.13"},
 	// 1.0.14
 	{"emergency_stop", "1.0.14"},
+	// 1.0.15
+	{"application_protection.connectors.*.guardrail.rules.steering", "1.0.15"},
+	{"application_protection.connectors.*.guardrail.rules.steering_enabled", "1.0.15"},
+	{"application_protection.guardrail.rules.steering", "1.0.15"},
+	{"application_protection.guardrail.rules.steering_enabled", "1.0.15"},
+	{"guardrail.connectors.*.rules.steering", "1.0.15"},
+	{"guardrail.connectors.*.rules.steering_enabled", "1.0.15"},
+	{"guardrail.profiles.*.connectors.*.rules.steering", "1.0.15"},
+	{"guardrail.profiles.*.connectors.*.rules.steering_enabled", "1.0.15"},
+	{"guardrail.profiles.*.rules.steering", "1.0.15"},
+	{"guardrail.profiles.*.rules.steering_enabled", "1.0.15"},
+	{"guardrail.rules.steering", "1.0.15"},
+	{"guardrail.rules.steering_enabled", "1.0.15"},
 }
 
 // releaseValueFloors are values added to an existing key's closed list
@@ -149,13 +162,21 @@ func ReleaseKeyFloorsInRaw(raw []byte) (keys []string, floor string) {
 	return keys, floor
 }
 
-// rawValuesAt is every value at path in node, through maps and lists.
+// rawValuesAt is every value at path in node, through maps and lists; a "*"
+// segment is every value of a map of named entries (a connector, a profile).
 func rawValuesAt(node any, path []string) []any {
 	if len(path) == 0 {
 		return []any{node}
 	}
 	switch n := node.(type) {
 	case map[string]any:
+		if path[0] == "*" {
+			var out []any
+			for _, child := range n {
+				out = append(out, rawValuesAt(child, path[1:])...)
+			}
+			return out
+		}
 		child, ok := n[path[0]]
 		if !ok {
 			return nil

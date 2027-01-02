@@ -168,7 +168,9 @@ func (a *APIServer) deliveredHookDecision(connectorName string, resp agentHookRe
 		return unconfirmedHookDelivery(resp)
 	}
 	if resp.Action == "block" {
-		// The policy block and the closed fallback have the same result.
+		// The policy block and the closed fallback have the same result, but
+		// the agent may have got the fallback's words, not this steering.
+		resp.steering = steeringResult{}
 		return resp
 	}
 	return unconfirmedHookDelivery(resp)
@@ -184,6 +186,7 @@ func failedOpenHookDelivery(resp agentHookResponse, reason string) agentHookResp
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
+	resp.steering = steeringResult{}
 	return resp
 }
 
@@ -256,6 +259,8 @@ func (a *APIServer) clientLeftHookDecision(ctx context.Context, connectorName st
 		!hookexec.NeutralLifecycleEvent(connectorName, req.HookEventName) {
 		return unconfirmedHookDelivery(resp)
 	}
+	// The hook's own answer reached the agent, not this steering.
+	resp.steering = steeringResult{}
 	if resp.Action == "block" {
 		return resp
 	}
@@ -285,6 +290,8 @@ func pendingFailureHookDecision(resp agentHookResponse, secureClient bool) agent
 		return open
 	}
 	if resp.Action == "block" {
+		// The agent gets the 503, not this steering.
+		resp.steering = steeringResult{}
 		return resp
 	}
 	return failedClosedHookDelivery(resp, hookexec.ManagedGatewayNoAnswerReason)
@@ -301,6 +308,7 @@ func failedClosedHookDelivery(resp agentHookResponse, reason string) agentHookRe
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
+	resp.steering = steeringResult{}
 	return resp
 }
 
@@ -313,5 +321,6 @@ func unconfirmedHookDelivery(resp agentHookResponse) agentHookResponse {
 	resp.SourceReason = resp.Reason
 	resp.WouldBlock = false
 	resp.HookOutput = nil
+	resp.steering = steeringResult{}
 	return resp
 }

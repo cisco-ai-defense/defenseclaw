@@ -502,14 +502,23 @@ func RulePackCheckOrder(dirs map[string]string) []string {
 // guardrail.connectors entry, then on a profile-derived configuration the
 // profile's rules and its connectors entry. Empty layers are left out.
 func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesConfig {
+	var layers []GuardrailRulesConfig
+	c.eachRulesLayer(connector, func(rules *GuardrailRulesConfig) {
+		layers = append(layers, *rules)
+	})
+	return layers
+}
+
+// eachRulesLayer calls visit with each layer EffectiveRulesForConnector
+// returns, in its order, without copying them.
+func (c *Config) eachRulesLayer(connector string, visit func(*GuardrailRulesConfig)) {
 	if c == nil {
-		return nil
+		return
 	}
 	g := &c.Guardrail
-	var layers []GuardrailRulesConfig
 	add := func(rules *GuardrailRulesConfig) {
 		if rules != nil && !rules.IsZero() {
-			layers = append(layers, *rules)
+			visit(rules)
 		}
 	}
 	add(&g.Rules)
@@ -528,6 +537,32 @@ func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesCo
 	if strings.TrimSpace(connector) != "" && len(g.profileConnectors) > 0 {
 		if pc, ok := g.profileConnectors[normalizeConnectorKey(connector)]; ok {
 			add(pc.Rules)
+		}
+	}
+}
+
+// SteeringEnabledForConnector reports whether corrective steering is on for
+// the connector: the narrowest guardrail.rules layer that sets
+// steering_enabled decides, and steering is off when none does.
+func (c *Config) SteeringEnabledForConnector(connector string) bool {
+	enabled := false
+	c.eachRulesLayer(connector, func(layer *GuardrailRulesConfig) {
+		if layer.SteeringEnabled != nil {
+			enabled = *layer.SteeringEnabled
+		}
+	})
+	return enabled
+}
+
+// ScanRulesForConnector is EffectiveRulesForConnector without the steering
+// fields, which change what an agent is told and never what a scan finds:
+// the layers a scan outside the gateway's composed pack applies.
+func (c *Config) ScanRulesForConnector(connector string) []GuardrailRulesConfig {
+	var layers []GuardrailRulesConfig
+	for _, layer := range c.EffectiveRulesForConnector(connector) {
+		layer.SteeringEnabled, layer.Steering = nil, nil
+		if !layer.IsZero() {
+			layers = append(layers, layer)
 		}
 	}
 	return layers

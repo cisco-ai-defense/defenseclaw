@@ -59,12 +59,30 @@ type GuardrailRulesConfig struct {
 	Suppressions []GuardrailRuleSuppression `yaml:"suppressions,omitempty"`
 	// SensitiveTools merge into the pack's sensitive tools by name.
 	SensitiveTools []GuardrailSensitiveTool `yaml:"sensitive_tools,omitempty"`
+	// SteeringEnabled turns corrective steering on or off for the scope; nil
+	// inherits the wider scope, and steering is off when no scope sets it.
+	// The json tags keep digests of configs without steering unchanged.
+	SteeringEnabled *bool `yaml:"steering_enabled,omitempty" json:"SteeringEnabled,omitempty"`
+	// Steering entries go ahead of the pack's; one with a pack entry's id
+	// replaces it, and an empty instead turns that entry off.
+	Steering []GuardrailSteeringEntry `yaml:"steering,omitempty" json:"Steering,omitempty"`
 }
 
 // IsZero reports whether no customisation is set.
 func (r GuardrailRulesConfig) IsZero() bool {
 	return len(r.Protections) == 0 && len(r.Enable) == 0 && len(r.Disable) == 0 &&
-		len(r.SeverityOverrides) == 0 && len(r.Suppressions) == 0 && len(r.SensitiveTools) == 0
+		len(r.SeverityOverrides) == 0 && len(r.Suppressions) == 0 && len(r.SensitiveTools) == 0 &&
+		r.SteeringEnabled == nil && len(r.Steering) == 0
+}
+
+// GuardrailSteeringEntry has the shape of a steering.yaml entry
+// (guardrail.SteeringEntry).
+type GuardrailSteeringEntry struct {
+	ID             string `yaml:"id" json:"id"`
+	FindingPattern string `yaml:"finding_pattern,omitempty" json:"finding_pattern,omitempty"`
+	Instead        string `yaml:"instead,omitempty" json:"instead,omitempty"`
+	Why            string `yaml:"why,omitempty" json:"why,omitempty"`
+	Preventive     bool   `yaml:"preventive,omitempty" json:"preventive,omitempty"`
 }
 
 // GuardrailRuleSuppression has the shape of a suppressions.yaml

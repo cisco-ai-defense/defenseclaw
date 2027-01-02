@@ -161,7 +161,12 @@ type codexHookResponse struct {
 	RedactionEnabled     *bool  `json:"-"`
 	SourceReason         string `json:"-"`
 	SuppressNotification bool   `json:"-"`
-	aiDefenseEnforced    bool
+	// steering is the steering the reason carries. Never on the wire.
+	steering steeringResult
+	// modelContext is the CodexOutput text only the model reads, kept so an
+	// answer rendered again keeps it (connector.HookRespondInput.ModelContext).
+	modelContext      string
+	aiDefenseEnforced bool
 	// laneVerdict carries ToolInspectVerdict.laneVerdict: a scan lane
 	// (Cisco AI Defense, LLM judge) took part in the verdict.
 	// liftUnblockedDestinations refuses to lift a response flagged this
@@ -282,7 +287,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			contentScope: ruleContentScopeUntrusted,
 		})
 		if intentEvent {
-			a.observeUserTurn(ctx, req.Prompt, req.Prompt, req.CWD, verdict)
+			a.observeUserTurn(ctx, "codex", req.Prompt, req.Prompt, req.CWD, verdict)
 			a.observeAlignmentTurn(ctx, "codex", req.Prompt, verdict)
 		}
 		if decision, matched := a.codexPromptSkillAssetDecision(ctx, req); matched {
@@ -421,6 +426,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	caps := profile.Capabilities
 	aiDefenseEnforced := verdict.aiDefenseBlock && action == "block"
 	assetContextEligible := false
+	ruleReason := verdict.Reason
 	for _, asset := range assetDecisions {
 		mergedAction, mergedRawAction, mergedSeverity, mergedReason, mergedFindings, assetWouldBlock := mergeAssetDecision(
 			asset.decision, true, asset.targetType, req.HookEventName, action, rawAction, verdict.Severity, verdict.Reason, verdict.Findings,
@@ -463,12 +469,18 @@ func (a *APIServer) evaluateCodexHookForProfile(
 	// A configured block message replaces the agent-facing reason on blocks,
 	// as on the generic hook path. Secure Client keeps the verdict reason
 	// (issue #1092).
-	reason, policy := verdict.Reason, sinkPolicyFor(ctx, verdict.RedactionEnabled)
+	sinkPolicy := sinkPolicyFor(ctx, verdict.RedactionEnabled)
+	reason, policy := verdict.Reason, sinkPolicy
 	if !a.managedAIDOnly() {
 		reason, policy = resolveHookBlockReasonForConfig(a.decisionConfig(ctx), "codex", req.HookEventName, action, reason,
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
+	if steering := a.evaluatedHookSteering(ctx, "codex", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason, verdict, sinkPolicy); steering.Sentence != "" {
+		resp.Reason = applySteeringSentence(resp.Reason, a.blockMessageFor(ctx, "codex"), steering)
+		resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
+		resp.steering = steering
+	}
 	// A tool result cannot be unread; one that carries text aimed at the
 	// agent tells the agent not to follow it (GAP-0605), after the display
 	// reason is shaped.
@@ -490,6 +502,15 @@ func (a *APIServer) evaluateCodexHookForProfile(
 		eligible := assetContextEligible || codexObserveContextEnforcementEligible(verdict)
 		if !eligible || !a.codexAdditionalContextFirstInWindow(req, rawAction, verdict, time.Now()) {
 			clearCodexAdditionalContext(&resp, req.HookEventName)
+		}
+	}
+	// Codex shows a SessionStart systemMessage to the person only, so the
+	// session note goes where only the model reads it.
+	if req.HookEventName == "SessionStart" && resp.Action != "block" {
+		if note, steering := a.steeringSessionNote(ctx, "codex", req.SessionID); note != "" {
+			resp.modelContext = note
+			resp.CodexOutput = connector.CodexWithModelContext(resp.CodexOutput, req.HookEventName, note)
+			resp.steering = steering
 		}
 	}
 	resp.EvaluationID = evalCtx.EvaluationID
@@ -1072,7 +1093,7 @@ func (a *APIServer) inspectCodexToolResult(
 	req = req.withTrustedActiveHome(ctx)
 	content := codexToolResponseString(req.ToolResponse)
 	for _, j := range a.hookSessionJudges(ctx) {
-		j.ObserveToolResult(ctx, content) // decision_model.history_tool_results only
+		j.ObserveToolResult(ctx, a.withoutSteeringEcho(ctx, "codex", content)) // decision_model.history_tool_results only
 	}
 	// The tool-result judges get the call this output answers (judge_packet.go).
 	ctx = withToolResultCall(ctx, req.ToolName, req.ToolInput)

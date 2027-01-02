@@ -345,6 +345,39 @@ def test_validate_pack_command_invalid_exits_one_with_safe_json() -> None:
     assert json.loads(result.output) == result_value.to_wire_dict()
 
 
+@pytest.mark.parametrize("json_flag", [(), ("--json",)])
+@pytest.mark.parametrize(
+    ("files", "refusal"),
+    [
+        ((), ""),
+        (("tiers.yaml",), "DefenseClaw releases before 1.0.11 refuse a custom rule pack holding tiers.yaml"),
+        (
+            ("steering.yaml", "tiers.yaml"),
+            "DefenseClaw releases before 1.0.15 refuse a custom rule pack holding tiers.yaml and steering.yaml",
+        ),
+    ],
+)
+def test_validate_pack_names_the_releases_that_refuse_the_pack(tmp_path, files, refusal, json_flag) -> None:
+    for name in files:
+        (tmp_path / name).write_text("version: 1\n", encoding="utf-8")
+    valid = rulepack_validation.RulePackValidationResult(
+        wire_version=1, kind="validation_result", valid=True, summary=_summary()
+    )
+    with patch.object(rulepack_validation, "validate_rule_pack", return_value=valid):
+        result = CliRunner().invoke(cmd_guardrail.validate_pack_cmd, [str(tmp_path), *json_flag])
+
+    assert result.exit_code == 0, result.output
+    if json_flag:
+        assert json.loads(result.stdout) == valid.to_wire_dict()
+    if refusal:
+        assert (
+            f"warning: {refusal}: a downgrade to one stops, and a rollback to one can put the built-in pack "
+            "of the same name, or default, in its place." in result.stderr
+        )
+    else:
+        assert "refuse" not in result.output
+
+
 def test_validate_pack_command_rejects_whitespace_only_path() -> None:
     with patch.object(rulepack_validation, "validate_rule_pack") as validate:
         result = CliRunner().invoke(

@@ -24,9 +24,10 @@ import (
 	"testing"
 )
 
-// The complete config.yaml example on the configuration reference page must
-// pass the shipped schema, so a key the schema no longer accepts fails CI
-// instead of reaching readers who copy the example.
+// The complete config.yaml example on the configuration reference page, and
+// the config_version 10 sandbox example after it, must pass the shipped
+// schema, so a key or value the schema does not accept fails CI instead of
+// reaching readers who copy the example.
 func TestReferenceConfigurationExampleMatchesSchema(t *testing.T) {
 	page := filepath.Join("..", "..", "docs-site", "content", "docs", "reference", "configuration.mdx")
 	data, err := os.ReadFile(page)
@@ -35,29 +36,31 @@ func TestReferenceConfigurationExampleMatchesSchema(t *testing.T) {
 	}
 	// A Windows checkout has CRLF line ends; the example is read as LF.
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	const fence = "```yaml\nconfig_version: 10"
-	start := strings.Index(text, fence)
-	if start < 0 {
-		t.Fatalf("the complete example (a yaml block that starts with config_version: 10) is missing from %s", page)
-	}
-	body := text[start+len("```yaml\n"):]
-	end := strings.Index(body, "\n```")
-	if end < 0 {
-		t.Fatalf("the complete example in %s has no closing fence", page)
-	}
-	// Validate the example exactly as a reader copies it.
-	example := body[:end]
-	if err := ValidateV8SchemaBytes(page, []byte(example+"\n")); err != nil {
-		t.Fatalf("the complete config example does not match the config_version 9 schema: %v", err)
-	}
-	// A placeholder the schema does not catch (a free-form string) would
-	// still break a copied file, so placeholders live only in comments.
-	for n, line := range strings.Split(example, "\n") {
-		if i := strings.Index(line, "#"); i >= 0 {
-			line = line[:i]
+	for _, version := range []string{"9", "10"} {
+		fence := "```yaml\nconfig_version: " + version
+		start := strings.Index(text, fence)
+		if start < 0 {
+			t.Fatalf("the example (a yaml block that starts with config_version: %s) is missing from %s", version, page)
 		}
-		if placeholder.MatchString(line) {
-			t.Errorf("line %d of the complete example holds a placeholder outside a comment: %q", n+1, line)
+		body := text[start+len("```yaml\n"):]
+		end := strings.Index(body, "\n```")
+		if end < 0 {
+			t.Fatalf("the config_version %s example in %s has no closing fence", version, page)
+		}
+		// Validate the example exactly as a reader copies it.
+		example := body[:end]
+		if err := ValidateV8SchemaBytes(page, []byte(example+"\n")); err != nil {
+			t.Errorf("the config_version %s example does not match its schema: %v", version, err)
+		}
+		// A placeholder the schema does not catch (a free-form string) would
+		// still break a copied file, so placeholders live only in comments.
+		for n, line := range strings.Split(example, "\n") {
+			if i := strings.Index(line, "#"); i >= 0 {
+				line = line[:i]
+			}
+			if placeholder.MatchString(line) {
+				t.Errorf("line %d of the config_version %s example holds a placeholder outside a comment: %q", n+1, version, line)
+			}
 		}
 	}
 }

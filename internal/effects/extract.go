@@ -5182,7 +5182,28 @@ func mustAbs(p string, o Options) string {
 // stdout write to the read effects of the same command (review PX-9: only
 // FD 1 / unspecified carries the command's read bytes).
 func (w *walker) handleRedirs(c *Cmd, dialect Dialect, cmdNo, depth int, cond bool, readIdx []int) {
+	var output *Data
+	stdinReplaced := false
+	captureOutput := w.o.CaptureExactWriteText && w.exactOK && len(w.exactText) <= maxDataText &&
+		!slices.ContainsFunc(c.Words, func(word Word) bool { return word.Glob })
 	for _, r := range c.Redirs {
+		if captureOutput {
+			if r.FD == 1 || r.FD < 0 && r.Op == RedirDup && !r.In {
+				if r.Op != RedirDup || !r.Target.Static || r.Target.Value != "1" {
+					output = nil
+				}
+			}
+			if r.FD == 0 || r.In || r.FD < 0 && (r.Op == RedirRead || r.Op == RedirHeredoc || r.Op == RedirHereString) {
+				switch r.Op {
+				case RedirHeredoc, RedirHereString, RedirRead:
+					stdinReplaced = false
+				case RedirDup:
+					stdinReplaced = stdinReplaced || !r.Target.Static || r.Target.Value != "0"
+				default:
+					stdinReplaced = true
+				}
+			}
+		}
 		switch r.Op {
 		case RedirWrite, RedirAppend, RedirClobber:
 			e := Effect{Kind: KindWrite, Cond: cond, RoleState: RoleStateKnown, TargetState: TargetStateKnown,
@@ -5216,6 +5237,9 @@ func (w *walker) handleRedirs(c *Cmd, dialect Dialect, cmdNo, depth int, cond bo
 						e.Data = &Data{Kind: kind}
 					}
 					e.Data.Text, e.Data.Bytes = w.literalOut, len(w.literalOut)
+					if captureOutput && !r.In {
+						output = e.Data
+					}
 				case c.PipeIn && w.stageIn.literal != "":
 					// The literal fed into this filter, before its transform; the
 					// value lane decodes common re-encodings.
@@ -5266,6 +5290,9 @@ func (w *walker) handleRedirs(c *Cmd, dialect Dialect, cmdNo, depth int, cond bo
 		case RedirHeredoc, RedirHereString:
 			// Body is data fed to stdin, never a path (handled by interpreterStdin).
 		}
+	}
+	if output != nil && (!stdinReplaced || w.literalKind != DataHeredoc) {
+		output.ExactText = w.exactText
 	}
 }
 

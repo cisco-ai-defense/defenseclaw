@@ -141,7 +141,7 @@ func (e *bundleCLIEnv) writeAnchors(t *testing.T, keys map[string]any) {
 	for id, public := range keys {
 		spki, _ := x509.MarshalPKIXPublicKey(public)
 		alg, _ := enterprisebundle.KeyAlg(public)
-		parts = append(parts, fmt.Sprintf(`{"key_id":%q,"alg":%q,"public_key":%q,"not_before":"2026-01-01T00:00:00Z","not_after":"2027-01-01T00:00:00Z","status":"active"}`,
+		parts = append(parts, fmt.Sprintf(`{"key_id":%q,"alg":%q,"public_key":%q,"not_before":"2026-01-01T00:00:00Z","not_after":"2099-01-01T00:00:00Z","status":"active"}`,
 			id, alg, base64.StdEncoding.EncodeToString(spki)))
 	}
 	writeBundleTestFile(t, e.anchors, []byte(`{"schema_version":1,"tenant_id":"acme","device_groups":["eng"],"min_version":0,"keys":[`+strings.Join(parts, ",")+`]}`))

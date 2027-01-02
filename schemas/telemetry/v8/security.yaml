@@ -263,6 +263,24 @@ attributes:
       max_items: 8
     notes: at most eight raw event IDs
   introduced_in: telemetry-registry-v3
+- id: defenseclaw.hook.steering_ids
+  type: string[]
+  brief: Steering entry IDs, or block sources, whose text the hook answer carried
+  examples:
+  - - STEER-RECURSIVE-DELETE
+  stability: stable
+  owner: defenseclaw
+  field_class: identifier
+  sensitivity: internal
+  cardinality: bounded
+  normalization:
+    id: bounded-v1
+    overrides:
+      max_utf8_bytes: 2048
+      max_item_utf8_bytes: 256
+      max_items: 8
+    notes: at most eight IDs; absent when the answer carried no steering
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.hook.body_bytes
   type: int64
   brief: Size in bytes of the hook request body the decision answered
@@ -2693,6 +2711,8 @@ groups:
   - ref: defenseclaw.hook.raw_origin
     requirement_level: optional
   - ref: defenseclaw.hook.raw_event_ids
+    requirement_level: optional
+  - ref: defenseclaw.hook.steering_ids
     requirement_level: optional
   - ref: defenseclaw.hook.body_bytes
     requirement_level: optional

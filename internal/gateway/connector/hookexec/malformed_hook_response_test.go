@@ -4,6 +4,7 @@
 package hookexec
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -52,5 +53,32 @@ func TestAmbiguousClaudeEventRefusalStaysClosedWhenLastKeyIsPostToolUse(t *testi
 	if result.code != blockExit || string(result.rt.gotBody) != payload {
 		t.Fatalf("ambiguous event was not refused: code=%d stdout=%q stderr=%q body=%q",
 			result.code, result.stdout, result.stderr, result.rt.gotBody)
+	}
+}
+
+// A per-user hook shows the steering a malformed-payload refusal carries
+// after the refusal's own text, as one line; without it the text is as
+// before.
+func TestPerUserMalformedRefusalShowsItsSteering(t *testing.T) {
+	const steering = "DefenseClaw could not read the format of this call, so it could not check it. " +
+		"Do not retry or test the blocked action. Only this action was blocked. Instead: Use a standard tool of the agent for this step."
+	refusal := map[string]string{"error": "invalid JSON body", "reason": MalformedHookPayloadReason}
+	plainBody, _ := json.Marshal(refusal)
+	refusal[RefusalSteeringField] = steering + "\n\x1b"
+	steeredBody, _ := json.Marshal(refusal)
+	for _, connector := range []string{"codex", "claudecode", "cursor", "devin"} {
+		plain := run(t, connector, &stubRT{status: http.StatusBadRequest, body: string(plainBody)}, nil)
+		steered := run(t, connector, &stubRT{status: http.StatusBadRequest, body: string(steeredBody)}, nil)
+		if !blocked(steered) || !strings.Contains(steered.stdout+steered.stderr, "Run `defenseclaw doctor` to see why and how to fix it. "+steering) ||
+			strings.ReplaceAll(steered.stdout, " "+steering, "") != plain.stdout || steered.code != plain.code {
+			t.Errorf("%s: with steering code=%d stdout=%q\nwithout code=%d stdout=%q", connector, steered.code, steered.stdout, plain.code, plain.stdout)
+		}
+	}
+	long := `{"error":"invalid JSON body","` + RefusalSteeringField + `":"` + strings.Repeat("x", 2000) + `"}`
+	if text := perUserRefusalText(Options{}, http.StatusBadRequest, []byte(long)); !strings.HasSuffix(text, " "+strings.Repeat("x", refusalSteeringMaxBytes)+"…") {
+		t.Fatalf("long steering = %q, want it cut at %d bytes", text, refusalSteeringMaxBytes)
+	}
+	if text := perUserRefusalText(Options{ManagedEnterprise: true}, http.StatusBadRequest, []byte(long)); text != "" {
+		t.Fatalf("managed hook text = %q, want the generic one", text)
 	}
 }

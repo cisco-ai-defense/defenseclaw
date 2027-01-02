@@ -31,9 +31,9 @@ import (
 
 // In-memory rule-pack composition: a loaded base pack plus the
 // guardrail.rules customisation of config.yaml (protections, enable, disable,
-// severity_overrides, suppressions, sensitive_tools). Nothing is written to
-// disk; the gateway composes once per configuration generation and the
-// composed pack's Summary().Digest feeds the effective policy digest.
+// severity_overrides, suppressions, sensitive_tools, steering). Nothing is
+// written to disk; the gateway composes once per configuration generation and
+// the composed pack's Summary().Digest feeds the effective policy digest.
 
 // PackManifestFile is the optional manifest of a rule-pack directory. Its
 // "posture" field names the pack's default block/alert levels (default,
@@ -68,12 +68,19 @@ type Customization struct {
 	SeverityOverrides map[string]string
 	Suppressions      []FindingSuppression
 	SensitiveTools    []SensitiveToolOverride
+	Steering          []SteeringEntry
 }
 
 // IsZero reports whether the layer changes nothing.
 func (c Customization) IsZero() bool {
-	return len(c.Protections) == 0 && len(c.Enable) == 0 && len(c.Disable) == 0 &&
-		len(c.SeverityOverrides) == 0 && len(c.Suppressions) == 0 && len(c.SensitiveTools) == 0
+	return !c.changesRules() && len(c.Steering) == 0
+}
+
+// changesRules reports whether the layer changes what the pack detects, not
+// only its steering.
+func (c Customization) changesRules() bool {
+	return len(c.Protections) != 0 || len(c.Enable) != 0 || len(c.Disable) != 0 ||
+		len(c.SeverityOverrides) != 0 || len(c.Suppressions) != 0 || len(c.SensitiveTools) != 0
 }
 
 // ComposeError names the guardrail.rules entry that could not be applied.
@@ -92,28 +99,39 @@ func (e *ComposeError) Error() string {
 // same category, or adds the file), enable, disable, severity_overrides,
 // suppressions, sensitive_tools. An unknown rule ID, a rule both enabled
 // and disabled, or a suppression ID that already exists is an error.
+// Steering is laid over the pack's separately (composeSteering); a bad
+// steering entry is left out of the pack's SteeringIndex, never an error,
+// and steering alone leaves every other part of base as it is.
 func Compose(base *RulePack, protections ProtectionSource, layers ...Customization) (*RulePack, error) {
 	if base == nil {
 		return nil, &ComposeError{Field: "rule_pack", Reason: "no base rule pack"}
 	}
-	active := false
+	rulesChanged, steeringChanged := false, false
 	for _, layer := range layers {
-		if !layer.IsZero() {
-			active = true
-			break
-		}
+		rulesChanged = rulesChanged || layer.changesRules()
+		steeringChanged = steeringChanged || len(layer.Steering) != 0
 	}
-	if !active {
+	if !rulesChanged && !steeringChanged {
 		return base, nil
 	}
-	rp := cloneRulePackForCompose(base)
-	for _, layer := range layers {
-		if err := rp.applyCustomization(layer, protections); err != nil {
-			return nil, err
+	var rp *RulePack
+	if rulesChanged {
+		rp = cloneRulePackForCompose(base)
+		for _, layer := range layers {
+			if err := rp.applyCustomization(layer, protections); err != nil {
+				return nil, err
+			}
 		}
+		if err := rp.validate(true); err != nil {
+			return nil, fmt.Errorf("guardrail.rules: composed rule pack: %w", err)
+		}
+	} else {
+		copied := *base
+		copied.steeringIndex = &lazySteeringIndex{}
+		rp = &copied
 	}
-	if err := rp.validate(true); err != nil {
-		return nil, fmt.Errorf("guardrail.rules: composed rule pack: %w", err)
+	if steeringChanged {
+		rp.Steering = composeSteering(base.Steering, layers)
 	}
 	return rp, nil
 }
@@ -305,13 +323,15 @@ func (rp *RulePack) mergeSensitiveTool(override SensitiveToolOverride) {
 }
 
 // cloneRulePackForCompose copies every part Compose edits (rule files and
-// their rules, suppressions, sensitive tools). Judge configurations and
-// local patterns are read-only and stay shared.
+// their rules, suppressions, sensitive tools). Judge configurations, local
+// patterns and steering are read-only and stay shared; the steering index
+// does not, since it is checked against the clone's rules.
 func cloneRulePackForCompose(base *RulePack) *RulePack {
 	out := &RulePack{
 		JudgeConfigs: base.JudgeConfigs, LocalPatterns: base.LocalPatterns,
 		manifestDigest: base.manifestDigest, manifestPosture: base.manifestPosture,
-		compilation: base.compilation,
+		compilation: base.compilation, Steering: base.Steering,
+		steeringFileIssue: base.steeringFileIssue, steeringIndex: &lazySteeringIndex{},
 	}
 	if base.Suppressions != nil {
 		supps := *base.Suppressions

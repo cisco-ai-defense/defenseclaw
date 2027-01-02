@@ -984,6 +984,17 @@ func (c *Config) StandaloneEnterprise() bool {
 	return managed.IsStandaloneProfile(c.EnterpriseProfile())
 }
 
+// PerUserDeployment reports a deployment_mode the loader accepts that,
+// with its aliases resolved, is not managed_enterprise. A mode it cannot
+// resolve is not per-user.
+func (c *Config) PerUserDeployment() bool {
+	if c == nil {
+		return false
+	}
+	mode := normalizeDeploymentMode(c.DeploymentMode)
+	return validateDeploymentMode(mode) == nil && !managed.IsManagedEnterprise(mode)
+}
+
 // SelfUpdateDisabled reports whether a managed deployment turns off the
 // per-user installers and update notices (default true).
 func (e EnterpriseCoexistenceConfig) SelfUpdateDisabled() bool {

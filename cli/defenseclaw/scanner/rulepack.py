@@ -49,6 +49,8 @@ this against the scanner-flip — see session notes):
   Flipping this on is a one-line change if a 1:1 traffic match is later wanted.
 * ``suppressions.yaml`` / ``sensitive-tools.yaml`` / ``judge/*.yaml`` are
   traffic- and LLM-oriented and are not applied to static artifacts here.
+* A custom pack's ``steering.yaml`` is left unread: it changes what the gateway
+  tells an agent and never a finding.
 * The data-loss/PII record rules (the ``enterprise-data`` category and the
   ``pii_data_regexes`` family) are skipped too: they find personal data in
   traffic, and on source code they match field names and example numbers in

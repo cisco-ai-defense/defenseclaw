@@ -77,6 +77,8 @@ type APIServer struct {
 	// requireSandboxAlerts keeps the first unavailable-alert notice and row
 	// for each caller, connector and session. It is empty while unused.
 	requireSandboxAlerts requireSandboxAlertSessions
+	// steeringSessions remembers the sessions told their session note.
+	steeringSessions steeringSessionTracker
 	// alignment is the per-session context of the alignment check
 	// (alignment.go); empty while the lane is off.
 	alignment alignmentStore
@@ -574,10 +576,13 @@ func promptVerdictBlocks(verdict *ToolInspectVerdict) bool {
 // guardrail did not block it: a blocked prompt is not a task DefenseClaw lets
 // later tool calls be excused by. scopeText is the part of the prompt that may
 // name scope targets; "" when it is not known to be what the owner typed.
-func (a *APIServer) observeUserTurn(ctx context.Context, prompt, scopeText, cwd string, verdict *ToolInspectVerdict) {
+// Steering text the prompt repeats is no part of either.
+func (a *APIServer) observeUserTurn(ctx context.Context, connector, prompt, scopeText, cwd string, verdict *ToolInspectVerdict) {
 	if promptVerdictBlocks(verdict) {
 		prompt, scopeText = "", ""
 	} else {
+		prompt = a.taskWithoutSteeringEcho(ctx, connector, prompt)
+		scopeText = a.taskWithoutSteeringEcho(ctx, connector, scopeText)
 		// Only text the owner typed names a run-from host, as for the scope.
 		a.observeUserDownloadRequest(ctx, scopeText)
 	}

@@ -25,6 +25,10 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/watcher"
 )
 
+// mcpBlockCheckFailed follows the server in the reason of an MCP block whose
+// lookup failed.
+const mcpBlockCheckFailed = " block check failed — failing closed: "
+
 // mcpServerRuntimeBlock decides whether a runtime tool call must be denied
 // because it belongs to a denied MCP server: asset_policy.mcp.denied (written
 // by `defenseclaw mcp block <server> [--connector <c>]`) or a server the
@@ -56,7 +60,7 @@ func mcpServerRuntimeBlock(pe *enforce.PolicyEngine, toolName, connector, explic
 	blocked, err := mcpServerDenied(pe, server, connector)
 	if err != nil {
 		// Fail closed: an ambiguous / errored lookup must deny, never allow.
-		return true, server, fmt.Sprintf("mcp server %q block check failed — failing closed: %v", server, err)
+		return true, server, fmt.Sprintf("mcp server %q"+mcpBlockCheckFailed+"%v", server, err)
 	}
 	if blocked {
 		if note := mcpRuntimeDisableNote(pe, server, connector); note != "" {
@@ -126,7 +130,7 @@ func (a *APIServer) mcpAccountRuntimeBlock(ctx context.Context, pe *enforce.Poli
 	}
 	rows, err := a.store.ListActionsByType(watcher.AccountMCPJournalType)
 	if err != nil {
-		return true, fmt.Sprintf("mcp server %q block check failed — failing closed: %v", server, err)
+		return true, fmt.Sprintf("mcp server %q"+mcpBlockCheckFailed+"%v", server, err)
 	}
 	home, _ := callerHomeForAssets(ctx)
 	for _, row := range rows {

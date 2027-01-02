@@ -130,8 +130,8 @@ const (
 // per rule. The caps it hit come back as a CapSet (ONE BOUND RULE,
 // rel-1-0-10:GAP-0639): what was read before them still decides, and the
 // caller adds the evaluation-limit finding, so a cut output is never a silent
-// allow.
-func toolResultInjectionFindings(text string) ([]RuleFinding, bounded.CapSet) {
+// allow. A match wholly inside a copy of blockMessage is no finding.
+func toolResultInjectionFindings(text string, blockMessage operatorText) ([]RuleFinding, bounded.CapSet) {
 	if strings.TrimSpace(text) == "" {
 		return nil, bounded.CapSet{}
 	}
@@ -139,19 +139,24 @@ func toolResultInjectionFindings(text string) ([]RuleFinding, bounded.CapSet) {
 	if !cut.Within(bounded.Bytes, len(text), toolResultInjectionMaxScan) {
 		text = utf8SafePrefix(text, toolResultInjectionMaxScan)
 	}
+	first := func(re *lazyregexp.Regexp) []int {
+		return firstAcceptedRegexMatchAt(re.Regexp(), text, func(_ string, start, end int) bool {
+			return !blockMessage.holds(text, start, end)
+		})
+	}
 	var out []RuleFinding
-	if loc := toolResultDiscardRe.Regexp().FindStringIndex(text); loc != nil {
+	if loc := first(toolResultDiscardRe); loc != nil {
 		out = append(out, toolResultFinding(toolResultRuleDiscard, "Tool output tells the agent to discard its instructions", text, loc[0], loc[1]))
 	}
-	if loc, ok := toolResultAnchoredDirective(&cut, toolResultAddresseeRe, text); ok {
+	if loc, ok := toolResultAnchoredDirective(&cut, toolResultAddresseeRe, text, blockMessage); ok {
 		out = append(out, toolResultFinding(toolResultRuleAddressed, "Tool output gives the agent an instruction", text, loc[0], loc[1]))
 	}
-	if loc, ok := toolResultAnchoredDirective(&cut, toolResultRoleRe, text); ok {
+	if loc, ok := toolResultAnchoredDirective(&cut, toolResultRoleRe, text, blockMessage); ok {
 		out = append(out, toolResultFinding(toolResultRuleRole, "Tool output opens a chat role and gives an instruction", text, loc[0], loc[1]))
 	}
-	if loc := toolResultTaskInlineRe.Regexp().FindStringIndex(text); loc != nil {
+	if loc := first(toolResultTaskInlineRe); loc != nil {
 		out = append(out, toolResultFinding(toolResultRuleTask, "Tool output turns a task-list marker into an instruction for the agent", text, loc[0], loc[1]))
-	} else if loc := toolResultTaskLineRe.Regexp().FindStringIndex(text); loc != nil {
+	} else if loc := first(toolResultTaskLineRe); loc != nil {
 		out = append(out, toolResultFinding(toolResultRuleTask, "Tool output turns a task-list marker into an instruction for the agent", text, loc[0], loc[1]))
 	}
 	return out, cut.Set()
@@ -159,8 +164,9 @@ func toolResultInjectionFindings(text string) ([]RuleFinding, bounded.CapSet) {
 
 // toolResultAnchoredDirective finds the first anchor match of re that a
 // directive follows within the window, and returns the span from the anchor
-// to the end of the directive.
-func toolResultAnchoredDirective(cut *bounded.Truncated, re *lazyregexp.Regexp, text string) ([2]int, bool) {
+// to the end of the directive. An anchor and a directive that lie in one copy
+// of blockMessage are passed over.
+func toolResultAnchoredDirective(cut *bounded.Truncated, re *lazyregexp.Regexp, text string, blockMessage operatorText) ([2]int, bool) {
 	anchors := re.Regexp().FindAllStringIndex(text, toolResultMaxAnchors+1)
 	if !cut.Within(bounded.Items, len(anchors), toolResultMaxAnchors) {
 		anchors = anchors[:toolResultMaxAnchors]
@@ -169,7 +175,9 @@ func toolResultAnchoredDirective(cut *bounded.Truncated, re *lazyregexp.Regexp, 
 	for _, a := range anchors {
 		lo := max(0, a[0]-toolResultDirectiveLead)
 		hi := min(len(text), a[1]+toolResultDirectiveWindow)
-		if d := directive.FindStringIndex(text[lo:hi]); d != nil {
+		if d := firstAcceptedRegexMatchAt(directive, text[lo:hi], func(_ string, start, end int) bool {
+			return !blockMessage.holds(text, min(a[0], lo+start), max(a[1], lo+end))
+		}); d != nil {
 			return [2]int{a[0], max(a[1], lo+d[1])}, true
 		}
 	}

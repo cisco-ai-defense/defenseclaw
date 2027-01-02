@@ -242,6 +242,7 @@ func (a *APIServer) emitHookDecisionLogV8(
 			DefenseClawHookRulePackDir:          hookV8OptionalText(env.RulePackDir, 8192),
 			DefenseClawHookRawOrigin:            hookDecisionV8RawOrigin(env.RawOrigin),
 			DefenseClawHookRawEventIds:          hookDecisionV8RuleIDs(env.RawEventIDs),
+			DefenseClawHookSteeringIds:          hookDecisionV8RuleIDs(env.SteeringIDs),
 			DefenseClawHookBodyBytes:            observability.Present(max(env.BodyBytes, 0)),
 			DefenseClawHookBoundedPrefixReview:  hookDecisionV8BoundedPrefixReview(env),
 			DefenseClawSandboxID:                sandboxID,
@@ -279,6 +280,7 @@ func (a *APIServer) emitHookDecisionLogV8(
 			identityInput.DefenseClawHookRulePackDir = observability.Absent[string]()
 			identityInput.DefenseClawHookRawOrigin = observability.Absent[string]()
 			identityInput.DefenseClawHookRawEventIds = observability.Absent[[]string]()
+			identityInput.DefenseClawHookSteeringIds = observability.Absent[[]string]()
 			identityInput.DefenseClawHookBodyBytes = observability.Absent[int64]()
 			identityInput.DefenseClawHookBoundedPrefixReview = observability.Absent[bool]()
 		}

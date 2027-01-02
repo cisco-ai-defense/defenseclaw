@@ -169,11 +169,6 @@ type ToolInspectRequest struct {
 	// of any send tool, whatever the tool is named (trustedActionSendsMessage).
 	// Set only by the message lane, never from the wire.
 	sendDestination bool
-	// blockMessageEchoNormalized marks content whose connector adapter already
-	// removed the configured block-message echo. It prevents a second,
-	// non-idempotent replacement while preserving Direction for policy logic.
-	// Set only by a connector adapter, never from the public inspect wire.
-	blockMessageEchoNormalized bool
 }
 
 // ToolInspectVerdict is the response from the inspect endpoint.
@@ -259,6 +254,11 @@ type ToolInspectVerdict struct {
 	// read proved: the cascade policy may lower it, but never below the
 	// unknown tier. A proven block on uninspected content stays a block.
 	uninspectedRaised bool
+	// besideBlock names the findings that did not decide the action: a scan
+	// lane's on a call that was a block already, and a cascade policy error
+	// that left the action standing. Their sources do not steer the answer
+	// (steeringSourceOf). Never serialized.
+	besideBlock []string
 }
 
 // applyMode stamps the active guardrail mode onto the verdict and,
@@ -773,16 +773,27 @@ func (a *APIServer) hookAIDInspectToolWithSubmission(
 	if req.skipAID || !a.aidHookSurfaceWired(ctx) {
 		return nil, false
 	}
+	// AI Defense reads the call without steering text it repeats
+	// (withoutSteeringEcho); the rules read it as sent.
+	steering := a.steeringIndexFor(ctx, req.Connector, redaction.SinkPolicyDefault)
+	argsStr = withoutSteeringEchoInCall(ctx, steering, toolName, argsStr)
 	if reason := toolCallNotCarriedReason(req); reason != "" {
 		a.logAIDToolCallTextOnly(ctx, req.Connector, req.hookEvent, toolName, req.toolNameIsLabel, reason)
 		return a.hookAIDInspectWithSubmission(ctx, toolName, argsStr)
+	}
+	args := req.Args
+	if steering != nil {
+		// A copy the strip left no longer JSON keeps the call's arguments.
+		if stripped := json.RawMessage(withoutSteeringEchoInCall(ctx, steering, toolName, string(args))); json.Valid(stripped) {
+			args = stripped
+		}
 	}
 	return a.hookAIDInspectToolCallWithSubmission(ctx, aidToolCall{
 		Connector: req.Connector,
 		Event:     req.hookEvent,
 		Name:      toolName,
 		ID:        req.toolUseID,
-		Args:      req.Args,
+		Args:      args,
 	}, argsStr)
 }
 
@@ -945,6 +956,9 @@ func mergeWithLaneVerdict(local *ToolInspectVerdict, aid *ScanVerdict, findingTa
 	}
 	if rank(aid.Action) > 0 || sevRank(aid.Severity) > 0 || len(aid.Findings) > 0 {
 		local.laneVerdict = true
+	}
+	if rank(local.Action) == rank(guardrailActionBlock) {
+		local.besideBlock = append(local.besideBlock, aid.Findings...)
 	}
 	// AID-only escalation path: escalate the action when AID is
 	// stricter, escalate the severity when AID is stricter, append
@@ -2278,27 +2292,6 @@ func codeGuardRuleFindings(
 	return applyTrustedActionProofBoundary(result, enforcementCapable)
 }
 
-// withoutBlockMessageEcho drops the configured block message from text the
-// agent hands back: a tool result that carries the denial DefenseClaw
-// returned, or the reply that repeats it. A contact address in that message
-// raised a PII alert on every block (GAP-0400). Only that exact
-// operator-authored text is replaced, by a space so the text around it is
-// not joined, and the rest is still scanned, so nothing else is hidden.
-func withoutBlockMessageEcho(cfg *config.Config, connector, content string) string {
-	if cfg == nil {
-		return content
-	}
-	message := strings.TrimSpace(cfg.EffectiveBlockMessageForConnector(connector))
-	if len(message) < minEchoedBlockMessageLen || !strings.Contains(content, message) {
-		return content
-	}
-	return strings.ReplaceAll(content, message, " ")
-}
-
-// minEchoedBlockMessageLen keeps a very short block message from removing
-// ordinary words from scanned text.
-const minEchoedBlockMessageLen = 16
-
 // messageJudgeContent is the text the judge reads: the message lane's capped
 // copy of a long text, else the content the rules read.
 func messageJudgeContent(req *ToolInspectRequest, content string) string {
@@ -2327,9 +2320,6 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		return verdict
 	}
 
-	if !req.blockMessageEchoNormalized && (req.Direction == "response" || req.Direction == "tool_result") {
-		content = withoutBlockMessageEcho(a.decisionConfig(ctx), req.Connector, content)
-	}
 	if content == "" {
 		return &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 	}
@@ -2341,11 +2331,15 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	// that resemble Latin script. Keep this extra view confined to trust rules.
 	cfg := a.decisionConfig(ctx)
 	secureClient := cfg != nil && cfg.SecureClientIntegration()
+	var blockMessage operatorText
+	if req.Direction == "response" || req.Direction == "tool_result" {
+		blockMessage = echoedBlockMessage(cfg, req.Connector, content)
+	}
 	generation := snapshotRulePackGenerationFor(ctx, req.Connector)
 	var ruleFindings []RuleFinding
 	if isToolResultDirection(req.Direction) && !secureClient {
 		// One tool-result path for every connector (tool_result_inspect.go).
-		ruleFindings = toolResultRuleFindings(generation, content, req.contentScope, !ManagedEnterpriseActive())
+		ruleFindings = toolResultChecks(generation, content, "message", req.contentScope, !ManagedEnterpriseActive(), false, false, blockMessage)
 	} else {
 		folded := ""
 		if !secureClient {
@@ -2353,7 +2347,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 				folded = view
 			}
 		}
-		ruleFindings = messageRuleFindings(generation, content, folded, req.contentScope, !ManagedEnterpriseActive())
+		ruleFindings = messageRuleFindings(generation, content, folded, req.contentScope, !ManagedEnterpriseActive(), blockMessage)
 	}
 	// A prompt whose content is a JSON block array is also read as the model
 	// reads its text parts, with no separator (GAP-0465). So are the text
@@ -2370,10 +2364,10 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 			}
 		}
 		if isToolResultDirection(req.Direction) {
-			joinedFindings := messageRuleFindings(generation, "", joined, req.contentScope, false)
+			joinedFindings := messageRuleFindings(generation, "", joined, req.contentScope, false, blockMessage)
 			if joinedFolded != "" {
 				joinedFindings = unionRuleFindings(joinedFindings,
-					messageRuleFindings(generation, "", joinedFolded, req.contentScope, false))
+					messageRuleFindings(generation, "", joinedFolded, req.contentScope, false, blockMessage))
 			}
 			if !secureClient {
 				// The tool-result disposition: HIGH at most (tool_result_inspect.go).
@@ -2382,7 +2376,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 			ruleFindings = unionRuleFindings(ruleFindings, joinedFindings)
 		} else {
 			ruleFindings = unionRuleFindings(ruleFindings,
-				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive()))
+				messageRuleFindings(generation, joined, joinedFolded, req.contentScope, !ManagedEnterpriseActive(), blockMessage))
 		}
 	}
 	if req.assistantDisplay && strings.EqualFold(req.Direction, "response") {
@@ -2400,8 +2394,9 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		verdict = &ToolInspectVerdict{Action: "allow", Severity: "NONE", Findings: []string{}}
 		// Regex found nothing locally. Give the AID lane a turn —
 		// custom AID policies (e.g. organisation-specific PII rules)
-		// may match where the bundled regex pack didn't.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		// may match where the bundled regex pack didn't. It reads the message
+		// without steering text or the block message; the rules read it as sent.
+		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", a.withoutSteeringEcho(ctx, req.Connector, blockMessage.cutFrom(content))); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil {
 				verdict.agentInspectSSPResults = aid.agentInspectSSPResults
@@ -2453,7 +2448,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 		// configured. mergeWithAIDVerdict escalates strictness — AID block
 		// trumps regex alert, AID HIGH trumps regex MEDIUM, etc. Lane is a
 		// no-op when no client is wired.
-		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", content); submitted {
+		if aid, submitted := a.hookAIDInspectWithSubmission(ctx, "message", a.withoutSteeringEcho(ctx, req.Connector, blockMessage.cutFrom(content))); submitted {
 			verdict.aiDefenseSubmitted = true
 			if aid != nil {
 				verdict = mergeWithAIDVerdict(verdict, aid)
@@ -2468,7 +2463,7 @@ func (a *APIServer) inspectMessageContent(ctx context.Context, req *ToolInspectR
 	// LLM round-trip when the local lanes were already decisive.
 	if req.skipJudge {
 		// No judge round-trip (see ToolInspectRequest.skipJudge).
-	} else if jv := a.hookJudgeInspect(ctx, req, messageJudgeContent(req, content), verdict); jv != nil {
+	} else if jv := a.hookJudgeInspect(withJudgeOperatorText(ctx, blockMessage), req, messageJudgeContent(req, content), verdict); jv != nil {
 		verdict = mergeWithJudgeVerdict(verdict, jv)
 	}
 	if req.contentScope == ruleContentScopeSource {
@@ -2585,11 +2580,16 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 	if pack := resolvedGuardrailProfileFrom(ctx).rulePack(connector); pack != nil {
 		return pack
 	}
-	g := a.decisionGeneration(ctx)
+	return rulePackOf(a.decisionGeneration(ctx), connector)
+}
+
+// rulePackOf is the rule pack g gives connector: its connector scope's, else
+// the global one.
+func rulePackOf(g *Generation, connector string) *guardrail.RulePack {
 	if g == nil {
 		return nil
 	}
-	if pack := g.RulePacks["conn:"+connector]; pack != nil {
+	if pack := g.RulePacks["conn:"+canonicalConnectorRulePackKey(connector)]; pack != nil {
 		return pack
 	}
 	return g.RulePacks["global"]
@@ -2601,7 +2601,8 @@ func (a *APIServer) connectorRulePack(ctx context.Context, connector string) *gu
 // has BOTH listed the connector in guardrail.judge.hook_connectors AND
 // opted the surface's direction into a judge strategy via
 // EffectiveStrategy(strategyDirection). The shipped default (regex_only)
-// returns nil and no LLM round-trip happens.
+// returns nil and no LLM round-trip happens. Of the judges, only PII's
+// reads steering text the agent repeats (withoutSteeringEcho).
 //
 //   - strategyDirection is the operator opt-in surface: "tool_call" for
 //     tool-call args, "completion" for tool output / completions,
@@ -2743,6 +2744,11 @@ func (a *APIServer) runHookJudgeSingle(ctx context.Context, strategyDirection, j
 		}
 	default: // regex_only / unset
 		return nil
+	}
+	if steering := a.steeringIndexUnder(ctx, cfg, connector); strings.EqualFold(strategyDirection, "tool_call") {
+		content = withoutSteeringEchoInCall(ctx, steering, toolName, content)
+	} else {
+		ctx = withJudgeSteering(ctx, steering)
 	}
 	// One parse of the call for the proven-read skip, the packet and the
 	// review-only check (rel-1-0-10:GAP-0642).
@@ -3890,12 +3896,13 @@ func (a *APIServer) emitCodeGuardTelemetry(
 // (unionRuleFindings, rel-1-0-10:GAP-0527). A strictest
 // combination of profiles runs it with each member's own rules and keeps
 // every member's finding, so even distinct definitions of one rule ID keep
-// their separate audit provenance.
-func messageRuleFindings(generation *compiledRulePackCategories, content, folded string, scope ruleContentScope, scanRaw bool) []RuleFinding {
+// their separate audit provenance. A match wholly inside a copy of
+// blockMessage is no finding.
+func messageRuleFindings(generation *compiledRulePackCategories, content, folded string, scope ruleContentScope, scanRaw bool, blockMessage operatorText) []RuleFinding {
 	if generation != nil && len(generation.members) > 0 {
 		var out []RuleFinding
 		for i, member := range generation.members {
-			findings := messageRuleFindings(member, content, folded, scope, scanRaw)
+			findings := messageRuleFindings(member, content, folded, scope, scanRaw, blockMessage)
 			if i < len(generation.memberNames) {
 				for j := range findings {
 					findings[j].profile = generation.memberNames[i]
@@ -3907,15 +3914,16 @@ func messageRuleFindings(generation *compiledRulePackCategories, content, folded
 	}
 	var findings []RuleFinding
 	if scanRaw {
+		options := ruleScanOptions{operatorText: blockMessage}
 		if scope != ruleContentScopeAll {
-			findings = scanContentRuleCategoryWithGeneration(generation, content, "message", scope, "")
+			findings = scanContentRulesWithOptions(generation, content, "message", scope, options)
 		} else {
-			findings = scanRuleGeneration(generation, content, "message", ruleScanOptions{})
+			findings = scanRuleGeneration(generation, content, "message", options)
 		}
 	}
 	if folded != "" {
 		findings = unionRuleFindings(findings, scanRuleGeneration(generation, folded, "message", ruleScanOptions{
-			contentScope: scope, onlyCategory: "trust-exploit",
+			contentScope: scope, onlyCategory: "trust-exploit", operatorText: blockMessage.as(trustPatternText),
 		}))
 	}
 	// The zero-width secret pass extends the raw scan; the Secure Client

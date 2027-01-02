@@ -221,6 +221,7 @@ guardrail:
 | `severity_overrides` | Sets a rule's severity. | `guardrail rule severity ID high` (`default` removes it) |
 | `suppressions` | Drops LLM judge findings ([Suppressions](#suppressions)). | `guardrail suppress add` / `remove` |
 | `sensitive_tools` | Adds or changes a sensitive tool. With `result_inspection: true`, a result with at least `min_entities_for_alert` distinct sensitive values (default 1) raises a `tool-result-pii-alert`. `judge_result` also sends the result to the PII judge. | `config set` or `config.yaml` |
+| `steering_enabled`, `steering` | Tells a blocked agent why and gives an approved alternative ([Steering](/docs/guardrail/steering)). | `config.yaml` |
 
 Some self-protection rules, such as `tamper.detector_state_write`, cannot be turned off or lowered: `rule disable` and `rule severity` exit with code `1` and leave the configuration unchanged.
 
