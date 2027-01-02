@@ -119,6 +119,9 @@ type Cmd struct {
 	// line the child cmd runs (its quotes and operators intact).
 	CmdBody    string
 	CmdBodySet bool
+	// PipeText is the string expression a PowerShell pipeline feeds this
+	// command ('code' | python -); read by the second pass only.
+	PipeText Word
 	// Defines, on the statement of a POSIX function definition, is what the
 	// walker knows of the function at that point (rel-1-0-10:GAP-1043).
 	Defines *FuncDef
@@ -204,6 +207,10 @@ type Word struct {
 	// <(...) (it is also in the command's Nested): a consumer that reads the
 	// word as a file (source, a `<` redirect) reads what the body prints.
 	ProcSub *Script
+	// CodeText is the value of a PowerShell string that is fixed but holds
+	// characters a trusted name never does (a newline, brackets): the word stays
+	// dynamic, and only the second pass reads the value, as program text.
+	CodeText string
 	// Tail is the literal text after the last dynamic part of a word that is
 	// not static ($(f)/.ssh/id_rsa -> /.ssh/id_rsa): the classifier's reach
 	// rule reads a protected name in it (R-NAME, rel-1-0-10:GAP-1043).

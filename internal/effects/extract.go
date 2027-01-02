@@ -89,6 +89,9 @@ func extractShell(call Call, o Options) Result {
 	default:
 		script = parsePOSIX(call.Command, o)
 	}
+	if o.codeASTOn() {
+		o.codeUsed = new(int) // one budget for both readings of a guessed dialect
+	}
 	w := newWalker(&res, o)
 	// A guessed dialect must not place a leading / as a drive path (review 6 #1):
 	// path trust uses DialectNone unless the dialect was given explicitly.
@@ -98,7 +101,15 @@ func extractShell(call Call, o Options) Result {
 		w.pathDialect = dialect
 	}
 	w.applyWorkdir(call.Workdir)
+	startCWD := w.cwdNow()
 	w.walkScript(script, 0)
+	if w.code != nil && dialect == DialectPowerShell && (!inferred || !script.RunsNothing) {
+		// The call is itself a PowerShell program, run from its first folder. A
+		// text only guessed to be one, which pwsh cannot parse, is not.
+		w.setCWDState(startCWD)
+		w.readCode(CodeSource{Program: "powershell", Code: call.Command}, -1, false,
+			Origin{Surface: res.Surface, Dialect: dialect, Program: "powershell"}, false)
+	}
 	if inferred && dialect != DialectPOSIX && o.flavor() == FlavorWindows && posixOnlySyntax(call.Command) && !isExplicitPowerShellTool(call.Tool) {
 		unionPOSIXReading(&res, dialect, script.RunsNothing, call, o)
 	}
@@ -169,6 +180,19 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 	// placedAt maps an alt effect (1-based, as Source.Effect) to its 1-based
 	// place in res, so the data sources of the added effects point into res.
 	placedAt := make(map[int]int, len(alt.Effects))
+	// The second-pass records of the POSIX reading follow those of res.
+	outcomes := len(res.CodeASTOutcomes)
+	for i := range alt.Effects {
+		if alt.Effects[i].Origin.ViaCodeAST {
+			alt.Effects[i].Origin.CodeASTIndex += outcomes
+		}
+	}
+	for i := range alt.DynamicUses {
+		alt.DynamicUses[i].Outcome += outcomes
+	}
+	res.CodeASTOutcomes = append(res.CodeASTOutcomes, alt.CodeASTOutcomes...)
+	res.DynamicUses = append(res.DynamicUses, alt.DynamicUses...)
+	res.ScriptOperands = append(res.ScriptOperands, alt.ScriptOperands...)
 	// placed is an added alt effect: its places in res, and the effects of
 	// the guessed reading it takes the place of (misread).
 	type placed struct {
@@ -185,7 +209,7 @@ func unionPOSIXReading(res *Result, guessed Dialect, runsNothing bool, call Call
 		case KindWrite, KindAppend, KindDelete, KindLink, KindPermissionChange:
 			mutation = true
 		}
-		if !posixRuns && (!mutation || !known) {
+		if !posixRuns && (!mutation || !known) && !e.Origin.ViaCodeAST {
 			continue
 		}
 		k := unionKeyOf(e)
@@ -344,19 +368,23 @@ func extractArgv(call Call, o Options) Result {
 // it), the running cwd and home with a scope stack, defined functions and
 // aliases, the link alias map, and the write that last produced each path key.
 type walker struct {
-	res        *Result
-	o          Options
-	cmdNo      int
-	wrapOuts   []wrapperOutput // files the current command's wrappers open themselves (time -o, script FILE)
-	funcs      map[string]bool
-	funcBodies map[string]*Script
-	funcDepth  int
-	localFrame []map[string]localSave
-	aliases    map[string]string
-	links      map[string]string // link key -> target physical path (review R7)
-	unlinked   map[string]bool   // path keys deleted or moved away earlier in this call
-	copiedDirs map[string]string // copied dir key -> source dir path (TrackDirStack parity)
-	writeByKey map[string]int    // path key -> 1-based effect index that wrote it
+	res      *Result
+	o        Options
+	cmdNo    int
+	wrapOuts []wrapperOutput // files the current command's wrappers open themselves (time -o, script FILE)
+	// launchFetches are the packages the current command's runners download
+	// (npx, uvx); code is the second-pass state. Both nil in the first pass.
+	launchFetches []codeFetch
+	code          *codeASTState
+	funcs         map[string]bool
+	funcBodies    map[string]*Script
+	funcDepth     int
+	localFrame    []map[string]localSave
+	aliases       map[string]string
+	links         map[string]string // link key -> target physical path (review R7)
+	unlinked      map[string]bool   // path keys deleted or moved away earlier in this call
+	copiedDirs    map[string]string // copied dir key -> source dir path (TrackDirStack parity)
+	writeByKey    map[string]int    // path key -> 1-based effect index that wrote it
 
 	env         map[string]string
 	dynEnv      map[string]bool  // variables assigned dynamically (value unknown; default op cannot assume unset)
@@ -611,7 +639,14 @@ func newWalker(res *Result, o Options) *walker {
 	if o.loginHome == "" {
 		o.loginHome = o.Home // ~Login stays the passwd home when the call sets HOME
 	}
-	return &walker{res: res, o: o, funcs: map[string]bool{}, funcBodies: map[string]*Script{},
+	var code *codeASTState
+	if o.codeASTOn() {
+		code = &codeASTState{used: o.codeUsed}
+		if code.used == nil {
+			code.used = new(int)
+		}
+	}
+	return &walker{res: res, o: o, code: code, funcs: map[string]bool{}, funcBodies: map[string]*Script{},
 		aliases: map[string]string{}, links: map[string]string{}, copiedDirs: map[string]string{}, writeByKey: map[string]int{},
 		env: env, exported: exported, varsOwned: true, spec: &childSpec{},
 		curCWD: o.CWD, curHome: o.Home, work: walkWorkBudget, copyWork: loopCopyWork, pending: &[]pendingCopy{},
@@ -900,6 +935,10 @@ func (w *walker) loopCopies(st *Stmt, d Dialect, depth int) {
 		sp.assigns = maps.Clone(w.spec.assigns)
 		cw.spec = &sp
 	}
+	if w.code != nil {
+		code := *w.code // where the loop is nested; the byte budget stays shared
+		cw.code = &code
+	}
 	*w.pending = append(*w.pending, pendingCopy{w: cw, st: st, d: d, depth: depth})
 }
 
@@ -943,6 +982,13 @@ func (w *walker) runLoopCopies() {
 // walkCaptured walks a command substitution body: its output is the value
 // of a word, not the call's output, so none of its reads is shown (GAP-1846).
 func (w *walker) walkCaptured(sub *Script, depth int) {
+	if w.code != nil && w.code.own > 0 {
+		// The shell of this command expands the substitution: it runs here, not
+		// where the command's own wrapper starts the child.
+		own := w.code.own
+		w.code.foreignFS, w.code.own = w.code.foreignFS-own, 0
+		defer func() { w.code.foreignFS, w.code.own = w.code.foreignFS+own, own }()
+	}
 	w.hidden++
 	defer func() { w.hidden-- }()
 	w.walkScript(sub, depth)
@@ -1360,6 +1406,9 @@ func (w *walker) emit(e Effect) int {
 		// The shell may never run it: not a fully known mutation (GAP-0218). A
 		// read or run that may not happen keeps its reading, as before.
 		e.addReason(ReasonExecutionState, ScopeRole)
+	}
+	if w.code != nil {
+		w.code.tag(w, &e)
 	}
 	w.forgetFileBody(e)
 	w.res.Effects = append(w.res.Effects, e)
@@ -2220,6 +2269,19 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			wrapEffects = append(wrapEffects, *e)
 		}
 	}
+	for _, f := range w.launchFetches {
+		wrapEffects = append(wrapEffects, w.codeFetchEffect(f, Origin{Surface: w.res.Surface, Dialect: dialect, Command: cmdNo, Program: wrappers[0], Wrappers: wrappers, Depth: depth, Span: c.Span}))
+	}
+	if w.code != nil && foreignFSWrapper(wrappers, spec) {
+		w.code.foreignFS++
+		outer := w.code.own
+		w.code.own = 1
+		defer func() { w.code.foreignFS, w.code.own = w.code.foreignFS-1, outer }()
+	} else if w.code != nil {
+		outer := w.code.own
+		w.code.own = 0
+		defer func() { w.code.own = outer }()
+	}
 	prog := inner[0]
 	if !prog.Static {
 		if w.funcDepth > 0 {
@@ -2479,6 +2541,11 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 			entry, known = lookupPOSIX("git", w.o.flavor(), bsdHost)
 		}
 	}
+	if !known && w.code != nil {
+		if alias := parityProgramAlias(program, dialect); alias != "" {
+			entry, known = lookupProgram(alias, w.o.flavor(), dialect, bsdHost)
+		}
+	}
 	// A flag the BSD tool rejects (GAP-0219): /bin/cp and the rest are the BSD
 	// tools, which exit without a change. The GNU reading is kept (its effects
 	// stay visible) and the whole command is unaccounted: never a fully known
@@ -2537,6 +2604,7 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 	// flag alone leaves envName empty and is not one.
 	envOnly := envUA && envName != "" && !wrapperUA && !declUA && !bsdReject && !entry.BuiltinUnknown
 	nestedStart := -1
+	var codeSpan [2]int // the effects proved from the program text this command runs
 	// Single choke point (review N4-1 / R5-1): any step that leaves an argv
 	// token unaccounted (wrapper, launcher, tar, operands) sets unaccounted;
 	// every effect this command emitted (excluding nested substitutions) is
@@ -2552,6 +2620,9 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		for i := cmdStart; i < end; i++ {
 			e := &w.res.Effects[i]
 			if e.Origin.Program == "" && (e.Kind == KindWrite || e.Kind == KindAppend) {
+				continue
+			}
+			if i >= codeSpan[0] && i < codeSpan[1] {
 				continue
 			}
 			onlyDestMayBeDir := len(e.Reasons) == 1 && e.Reasons[0].Code == ReasonDestMayBeDir
@@ -2586,6 +2657,10 @@ func (w *walker) command(c *Cmd, dialect Dialect, depth int, cond bool) {
 		if idx := w.emit(e); idx != 0 {
 			w.lastPrim = idx
 		}
+	}
+
+	if w.code != nil {
+		codeSpan = w.codeASTCommand(c, known, inner, dialect, depth, cond, origin)
 	}
 
 	// A launcher (wt, conhost, cmd's start, ...) with an argument tail runs a
@@ -5391,8 +5466,14 @@ func (w *walker) unwrapCodeScopedInput(code string, static bool, dialect Dialect
 	savedPD := w.pathDialect
 	w.pathDialect = dialect
 	defer func() { w.pathDialect = savedPD }()
+	readNested := func() {
+		if w.code != nil && dialect == DialectPowerShell {
+			w.readCode(CodeSource{Program: "powershell", Code: code}, depth, cond, origin, false)
+		}
+	}
 	if !childScope {
 		w.positional, w.positionalSet = nil, false
+		readNested()
 		w.walkScript(sub, depth+1)
 		return
 	}
@@ -5413,6 +5494,7 @@ func (w *walker) unwrapCodeScopedInput(code string, static bool, dialect Dialect
 	if dialect == DialectPOSIX || remote {
 		w.curHome = home
 	}
+	readNested()
 	w.walkScript(sub, depth+1)
 	if remote {
 		w.remote--
@@ -5514,6 +5596,9 @@ func (w *walker) childEnvironment(childDialect Dialect) (env map[string]string, 
 				home = ""
 			}
 		}
+	}
+	if w.code != nil && home != "" {
+		exp["HOME"] = true // a child of this child inherits it in turn
 	}
 	return env, exp, home
 }

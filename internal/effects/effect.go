@@ -16,6 +16,12 @@ type Result struct {
 	// trusted (a construct the frontend could not place, a limit hit). They are
 	// in addition to any per-effect reasons.
 	Unknowns []Reason `json:"unknowns,omitempty"`
+	// The second pass only (Options.CodeReader, Options.CodeASTPass): what was
+	// read of each program of the call, the dynamic-code primitives those
+	// programs use, and the script files interpreters run.
+	CodeASTOutcomes []CodeASTOutcome       `json:"code_ast_outcomes,omitempty"`
+	DynamicUses     []CodeASTDynamicReport `json:"dynamic_uses,omitempty"`
+	ScriptOperands  []ScriptOperand        `json:"script_operands,omitempty"`
 }
 
 // Effect is one typed effect of a call.
@@ -127,6 +133,12 @@ type Origin struct {
 	Wrappers []string `json:"wrappers,omitempty"`
 	Depth    int      `json:"depth,omitempty"`
 	Span     [2]int   `json:"span,omitempty"`
+	// ViaCodeAST marks an effect proved from program text by
+	// Options.CodeReader, or by the shell text or child program that text runs.
+	// CodeASTIndex is the 1-based index into Result.CodeASTOutcomes of the
+	// innermost program it was proved from.
+	ViaCodeAST   bool `json:"via_code_ast,omitempty"`
+	CodeASTIndex int  `json:"code_ast_index,omitempty"`
 }
 
 // addReason adds a reason if not already present and keeps precedence order.

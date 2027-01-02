@@ -455,6 +455,13 @@ func (lw *psLower) pipeline(p *psparse.Pipeline, cond bool) {
 				}
 				lw.noteAlias(e, segCond)
 				c := lw.command(e, segCond, idx > 0)
+				if idx == 1 {
+					if prev, ok := seg.Elements[0].(*psparse.ExprStatement); ok {
+						if text, ok := prev.Expr.(*psparse.StringLit); ok {
+							c.PipeText = lw.exprWord(text)
+						}
+					}
+				}
 				if name, literal := psparse.LiteralString(e.Name); !literal && len(lw.funcs) > 0 {
 					if _, block := e.Name.(*psparse.ScriptBlockExpr); !block {
 						c.MayCallFunc = true
@@ -975,6 +982,9 @@ func (lw *psLower) exprWord(e psparse.Expr) Word {
 	if sl, ok := e.(*psparse.StringLit); ok {
 		if wd, ok := psStringWord(sl); ok {
 			return wd // "$HOME\.aws\x", $env:USERPROFILE\.ssh (DET111 R1, GAP-0998)
+		}
+		if sl.Static && !sl.Fused {
+			return Word{Reason: ReasonDynamicExpansion, CodeText: sl.Value}
 		}
 	}
 	return Word{Reason: ReasonDynamicExpansion}

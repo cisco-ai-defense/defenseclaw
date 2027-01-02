@@ -38,7 +38,7 @@ func parsePOSIX(command string, o Options) *Script {
 			return s
 		}
 	}
-	w := &posixWalker{out: s, loops: &loopBudget{}}
+	w := &posixWalker{out: s, loops: &loopBudget{}, stripTabs: o.codeASTOn()}
 	for _, st := range file.Stmts {
 		w.stmt(st, false, false)
 	}
@@ -156,6 +156,9 @@ func comsubHeredocClose(command string) (string, bool) {
 }
 
 type posixWalker struct {
+	// stripTabs removes the leading tabs of a <<- body, as the shell does
+	// before the command reads it (Options.codeASTOn).
+	stripTabs bool
 	// loops is the one per-item loop budget of the parse, shared with every
 	// child walker (subshell, function body, substitution).
 	loops     *loopBudget
@@ -258,7 +261,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 		// A subshell runs in a child; cd inside it does not escape. Lower it to
 		// one Cmd carrying a nested script so the walker can scope cwd/env.
 		sub := &Script{Dialect: DialectPOSIX}
-		nw := &posixWalker{out: sub, loops: w.loops, flowCond: w.flowCond}
+		nw := &posixWalker{out: sub, loops: w.loops, stripTabs: w.stripTabs, flowCond: w.flowCond}
 		for _, inner := range cmd.Stmts {
 			nw.stmt(inner, cond, false)
 		}
@@ -350,7 +353,7 @@ func (w *posixWalker) stmt(st *syntax.Stmt, cond, pipeIn bool) {
 			// it like a subshell so a cd/assignment inside does not leak into
 			// the straight-line cwd (review N2 V6).
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub, loops: w.loops, flowCond: true}
+			nw := &posixWalker{out: sub, loops: w.loops, stripTabs: w.stripTabs, flowCond: true}
 			nw.stmt(cmd.Body, true, false)
 			sub.Funcs = nil // a nested function definition does not shadow outside
 			def := &FuncDef{Cond: cond || pipeIn || w.pipeDepth > 0 || w.bg > 0}
@@ -659,7 +662,7 @@ func (w *posixWalker) scanCmdSubsts(word *syntax.Word, c *Cmd) {
 		}
 		if stmts != nil {
 			sub := &Script{Dialect: DialectPOSIX}
-			nw := &posixWalker{out: sub, loops: w.loops, flowCond: w.flowCond}
+			nw := &posixWalker{out: sub, loops: w.loops, stripTabs: w.stripTabs, flowCond: w.flowCond}
 			for _, inner := range stmts {
 				nw.stmt(inner, true, false)
 			}
@@ -742,14 +745,14 @@ func (w *posixWalker) redirs(st *syntax.Stmt, c *Cmd) {
 		// A here-string's text is the word after <<<; it is the body of that
 		// redirect (round 8 R: a shell fed `<<< "$(..)"` must not look empty).
 		if r.Op == syntax.WordHdoc && r.Word != nil {
-			red.Body, red.BodyExpands = heredocBody(r.Word, bodyHereString)
+			red.Body, red.BodyExpands = heredocBody(r.Word, bodyHereString, false)
 		}
 		if r.Hdoc != nil {
 			mode := bodyHeredocExpanding
 			if quotedDelimiter(r.Word) {
 				mode = bodyHeredocLiteral
 			}
-			red.Body, red.BodyExpands = heredocBody(r.Hdoc, mode)
+			red.Body, red.BodyExpands = heredocBody(r.Hdoc, mode, w.stripTabs && r.Op == syntax.DashHdoc)
 			// A command substitution in an expanding heredoc body runs (review D
 			// PX-3: C40/C41/V22). An unquoted-delimiter heredoc with $( ) / `` is
 			// walked; a quoted-delimiter body has no CmdSubst node, so nothing is
@@ -1404,13 +1407,25 @@ func heredocUnescape(s string) string {
 // the shell reads it (mode); the parser keeps every backslash of the source,
 // so a body read raw is not what the shell runs (bash <<E / rm -rf \\ ...,
 // bash <<< rm\ -rf\ ...). expands is true when a part is not static.
-func heredocBody(w *syntax.Word, mode bodyMode) (string, bool) {
+// stripLeadingTabs is the <<- operator: the tabs at the start of each line of
+// the source are not part of the body. Text right after an expansion is not
+// at the start of a line.
+func heredocBody(w *syntax.Word, mode bodyMode, stripLeadingTabs bool) (string, bool) {
 	if w == nil {
 		return "", false
 	}
 	var b strings.Builder
 	expands := false
+	atLineStart := true
 	for _, part := range w.Parts {
+		lit, isLit := part.(*syntax.Lit)
+		if stripLeadingTabs && isLit {
+			var text string
+			text, atLineStart = stripLineTabs(lit.Value, atLineStart, mode == bodyHeredocExpanding)
+			part = &syntax.Lit{Value: text}
+		} else {
+			atLineStart = false
+		}
 		switch p := part.(type) {
 		case *syntax.Lit:
 			switch mode {
@@ -1450,6 +1465,25 @@ func heredocBody(w *syntax.Word, mode bodyMode) (string, bool) {
 		}
 	}
 	return b.String(), expands
+}
+
+// stripLineTabs removes the tabs at the start of each line of s. atLineStart
+// says whether s itself starts a line; the second result is the same for the
+// text after s. With continuations set (an unquoted delimiter) a backslash
+// before a newline joins the lines first, so the next one is not a line start.
+func stripLineTabs(s string, atLineStart, continuations bool) (string, bool) {
+	var b strings.Builder
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if atLineStart && c == '\t' {
+			continue
+		}
+		atLineStart = c == '\n' && (!continuations || !escaped)
+		escaped = c == '\\' && !escaped
+		b.WriteByte(c)
+	}
+	return b.String(), atLineStart
 }
 
 // unescapePOSIX removes shell backslash escapes. Inside double quotes only a
