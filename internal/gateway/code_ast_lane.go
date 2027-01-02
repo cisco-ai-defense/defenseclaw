@@ -131,6 +131,20 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 	if !ok {
 		return findings
 	}
+	forwarded := hookScriptBodiesFromContext(ctx)
+	// Fast skip before request preparation and rule-pack resolution when the
+	// call carries no forwarded script bodies, no raw JSON args, and no command
+	// text that can invoke an interpreter or runner.
+	if len(forwarded) == 0 && len(action.Input.Args) == 0 {
+		switch {
+		case action.Input.Command == "" && len(action.Input.Argv) == 0:
+			return findings
+		case action.Input.Command != "" && len(action.Input.Argv) == 0 && !codeASTMayApply(action.Input.Command):
+			return findings
+		case action.Input.Command == "" && len(action.Input.Argv) > 0 && !codeASTMayApply(strings.Join(action.Input.Argv, " ")):
+			return findings
+		}
+	}
 	request := codeASTRequest(ctx, action)
 	req := v2RequestFromTrustedAction(request)
 	if req.Login == "" {
@@ -143,23 +157,36 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 		// judged the client's answers.
 		req.Resolver, req.SkipLocalFS = nil, true
 	}
-	req.AliasLookup = func(er effects.Result) []effectAliasUse { return sessionEffectAliases.uses(request, er) }
-	gen := v2ResolveRuleGeneration(ctx, request)
-	req.CloudObservedDeleteEnabled = gen != nil && effectRuleSeverity(gen, "impact.cloud_observed_resource_delete") != ""
-
-	forwarded := hookScriptBodiesFromContext(ctx)
 	texts := codeASTCommandTexts(req)
 	if len(texts) == 0 || len(forwarded) == 0 && !slices.ContainsFunc(texts, codeASTMayApply) {
 		return findings
 	}
+	req.AliasLookup = func(er effects.Result) []effectAliasUse { return sessionEffectAliases.uses(request, er) }
+	gen := v2ResolveRuleGeneration(ctx, request)
+	req.CloudObservedDeleteEnabled = gen != nil && effectRuleSeverity(gen, "impact.cloud_observed_resource_delete") != ""
+
 	reader := newCodeASTTimedReader(lane, parseTime)
 	pass2 := req
-	pass2.codeAST = &v2CodeASTPass{reader: reader.read, sessionFiles: lane.scriptBodies(ctx, request, req, forwarded)}
+	pass2.codeAST = &v2CodeASTPass{reader: reader.read, sessionFiles: forwarded}
 	res := EvaluateV2Standalone(pass2)
+	// Lazily read local per-user script operands only when Pass 2 actually
+	// discovered an unread local script file, avoiding a duplicate effects.Extract
+	// on the 99%+ of calls that have no local script file operand.
+	if bodies := lane.localScriptBodies(ctx, request, req, res, forwarded); len(bodies) > len(forwarded) {
+		pass2.codeAST = &v2CodeASTPass{reader: reader.read, sessionFiles: bodies}
+		res = EvaluateV2Standalone(pass2)
+	}
 	if lane.metrics != nil && len(res.ExtractResult.CodeASTOutcomes) > 0 {
 		if runtime := lane.metrics(); runtime != nil {
 			recordCodeASTMetricsV8(ctx, runtime, action.Connector, lane.readings(res.ExtractResult.CodeASTOutcomes, reader))
 		}
+	}
+	// If Pass 2 read zero programs, found zero dynamic-code uses, and did not
+	// hit any Pass-2 runner or <<- heredoc, it cannot add anything beyond Pass 1.
+	if len(res.ExtractResult.CodeASTOutcomes) == 0 && len(res.ExtractResult.DynamicUses) == 0 &&
+		!slices.ContainsFunc(res.ExtractResult.Effects, func(e effects.Effect) bool { return e.Origin.ViaCodeAST }) &&
+		!slices.ContainsFunc(texts, codeASTHasPass2RunnerOrHeredoc) {
+		return findings
 	}
 
 	added := codeASTNewFindings(req, res, findings)
@@ -257,7 +284,7 @@ func codeASTCommandTexts(req V2EvalRequest) []string {
 // them and the script extensions of the languages the lane reads, lower case.
 var codeASTNames = []string{
 	"py", "node", "deno", "bun", "ruby", "perl", "tsx", "ts-", "pwsh", "powershell",
-	"uv", "npx", "npm", "pnp", "yarn", "poetry", "pdm", "hatch", "rye", "conda", "mamba", "pipx", "mise", "direnv", "xvfb",
+	"uv", "npx", "npm", "pnp", "yarn", "poetry", "pipenv", "pdm", "hatch", "rye", "conda", "mamba", "pipx", "mise", "direnv", "xvfb",
 	".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".rb", ".rake", ".pl", ".pm", ".ps",
 }
 
@@ -281,36 +308,90 @@ func codeASTMayApply(command string) bool {
 
 var codeASTUnquote = strings.NewReplacer("'", "", `"`, "", "\\\n", "", `\`, "", "^", "")
 
-// scriptBodies are the texts of the script files the call runs: those a
-// standalone managed hook read as its user, and on a per-user gateway those it
-// reads here. nil when there are none.
+var codeASTPass2RunnerOrHeredoc = []string{
+	"<<-", "poetry", "pipenv", "pdm", "hatch", "rye", "conda", "mamba", "uv", "npx", "npm", "pnp", "yarn",
+	"bun", "tsx", "ts-", "deno", "xvfb", "mise", "direnv", "pipx",
+}
+
+func codeASTHasPass2RunnerOrHeredoc(command string) bool {
+	if strings.Contains(command, "<<-") {
+		return true
+	}
+	text := strings.ToLower(command)
+	if strings.ContainsAny(text, "'\"\\^") {
+		text = codeASTUnquote.Replace(text)
+	}
+	return slices.ContainsFunc(codeASTPass2RunnerOrHeredoc, func(tok string) bool { return strings.Contains(text, tok) })
+}
+
+func (lane *codeASTLane) canReadLocalScripts(request trustedActionRequest, req V2EvalRequest) bool {
+	// A managed gateway is a service account. It never opens a path a user
+	// names: the hook sends the text instead.
+	return lane.localScripts && !request.ProtectedHomeHook && !request.ManagedInstall &&
+		!request.SkipLocalFilesystemResolution && !req.SkipLocalFS && !ManagedEnterpriseActive()
+}
+
+// scriptBodies reads bounded local script files for req on a per-user gateway.
 func (lane *codeASTLane) scriptBodies(ctx context.Context, request trustedActionRequest, req V2EvalRequest, forwarded map[string]string) map[string]string {
-	bodies := make(map[string]string, len(forwarded)+codeASTMaxScriptFiles)
+	if !lane.canReadLocalScripts(request, req) {
+		if len(forwarded) == 0 {
+			return nil
+		}
+		return forwarded
+	}
+	return readCodeASTLocalScripts(ctx, codeASTScriptPaths(req), forwarded)
+}
+
+// localScriptBodies reads bounded local script files on a per-user gateway
+// only when the first Pass-2 evaluation discovered an unread local script
+// operand (or an MCP command candidate names one).
+func (lane *codeASTLane) localScriptBodies(ctx context.Context, request trustedActionRequest, req V2EvalRequest, res V2EvalResult, forwarded map[string]string) map[string]string {
+	if !lane.canReadLocalScripts(request, req) {
+		return forwarded
+	}
+	var paths []string
+	for _, op := range res.ExtractResult.ScriptOperands {
+		if op.Path != "" && !op.Foreign && !op.InSameCall && !op.BodyKnown && !slices.Contains(paths, op.Path) {
+			if _, known := forwarded[op.Path]; !known {
+				paths = append(paths, op.Path)
+			}
+		}
+	}
+	if len(paths) == 0 && len(v2ParityExpandMCPCommandCandidates(req)) > 0 {
+		for _, path := range codeASTScriptPaths(req) {
+			if _, known := forwarded[path]; !known && !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return forwarded
+	}
+	return readCodeASTLocalScripts(ctx, paths, forwarded)
+}
+
+func readCodeASTLocalScripts(ctx context.Context, paths []string, forwarded map[string]string) map[string]string {
+	bodies := make(map[string]string, len(forwarded)+min(len(paths), codeASTMaxScriptFiles))
 	for path, body := range forwarded {
 		bodies[path] = body
 	}
-	// A managed gateway is a service account. It never opens a path a user
-	// names: the hook sends the text instead.
-	if lane.localScripts && !request.ProtectedHomeHook && !request.ManagedInstall &&
-		!request.SkipLocalFilesystemResolution && !req.SkipLocalFS && !ManagedEnterpriseActive() {
-		read, total := 0, 0
-		for _, path := range codeASTScriptPaths(req) {
-			if _, known := bodies[path]; known {
-				continue
-			}
-			if read == codeASTMaxScriptFiles {
-				break
-			}
-			read++
-			// The dialect only tells the reader that an interpreter was named,
-			// so the file needs no interpreter line and no execute bit.
-			body, _, ok, _ := readPromotedArtifactBounded(ctx, path, actionfacts.DialectPOSIX)
-			if !ok || total+len(body) > codeASTMaxScriptBytes {
-				continue
-			}
-			total += len(body)
-			bodies[path] = string(body)
+	read, total := 0, 0
+	for _, path := range paths {
+		if _, known := bodies[path]; known {
+			continue
 		}
+		if read == codeASTMaxScriptFiles {
+			break
+		}
+		read++
+		// The dialect only tells the reader that an interpreter was named,
+		// so the file needs no interpreter line and no execute bit.
+		body, _, ok, _ := readPromotedArtifactBounded(ctx, path, actionfacts.DialectPOSIX)
+		if !ok || total+len(body) > codeASTMaxScriptBytes {
+			continue
+		}
+		total += len(body)
+		bodies[path] = string(body)
 	}
 	if len(bodies) == 0 {
 		return nil
