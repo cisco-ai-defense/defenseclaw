@@ -152,27 +152,6 @@ func nodeText(n *gotreesitter.Node, src []byte) string {
 	return string(src[s:e])
 }
 
-// nodeLine returns the 1-based line number of n.
-func nodeLine(n *gotreesitter.Node, src []byte) int {
-	if n == nil {
-		return 0
-	}
-	pos := int(n.StartByte())
-	if pos < 0 {
-		pos = 0
-	}
-	if pos > len(src) {
-		pos = len(src)
-	}
-	line := 1
-	for i := 0; i < pos; i++ {
-		if src[i] == '\n' {
-			line++
-		}
-	}
-	return line
-}
-
 // nodeType returns n.Type(lang) safely.
 func nodeType(n *gotreesitter.Node, lang *gotreesitter.Language) string {
 	if n == nil || lang == nil {

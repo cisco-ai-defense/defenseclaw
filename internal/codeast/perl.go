@@ -2433,7 +2433,7 @@ func unescapePerlDoubleQuote(raw string) (string, bool) {
 		return "", false
 	default:
 		if len(raw) == 2 && (raw[1] < '0' || raw[1] > '9') &&
-			!(raw[1] >= 'a' && raw[1] <= 'z') && !(raw[1] >= 'A' && raw[1] <= 'Z') {
+			(raw[1] < 'a' || raw[1] > 'z') && (raw[1] < 'A' || raw[1] > 'Z') {
 			return raw[1:], true
 		}
 		return "", false
@@ -2571,12 +2571,12 @@ func isSimplePerlIdent(s string) bool {
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
 		if i == 0 {
-			if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_') {
+			if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && ch != '_' {
 				return false
 			}
 			continue
 		}
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+		if (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9') && ch != '_' {
 			return false
 		}
 	}

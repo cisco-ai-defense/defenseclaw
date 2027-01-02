@@ -1704,7 +1704,6 @@ func (w *pwshWalker) handleCrossInterpreter(cmd *psparse.Command, progName strin
 // either the index of an inline code argument (-c/-e/--eval/-p/-E) or the
 // index of a script file operand.
 func pwshFindInterpreterPayload(family string, elems []pwshArgElem) (codeIdx int, hasCode bool, scriptIdx int, hasScript bool) {
-	codeIdx, scriptIdx = -1, -1
 	for i := 0; i < len(elems); i++ {
 		el := elems[i]
 		if !el.static {

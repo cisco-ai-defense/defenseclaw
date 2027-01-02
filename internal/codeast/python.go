@@ -739,7 +739,8 @@ func (p *pyProgram) bindParameters(n *gotreesitter.Node, scope *pyScope) {
 		case "identifier":
 			p.fill(c, p.bind(c, scope), pyValue{}, nil)
 		case "default_parameter", "typed_default_parameter", "typed_parameter", "list_splat_pattern", "dictionary_splat_pattern":
-			for _, name := range p.named(c) { // the name comes first
+			if names := p.named(c); len(names) > 0 { // the name comes first
+				name := names[0]
 				if t := p.typ(name); t == "identifier" {
 					p.fill(name, p.bind(name, scope), pyValue{}, nil)
 				} else if strings.HasSuffix(t, "_splat_pattern") {
@@ -747,7 +748,6 @@ func (p *pyProgram) bindParameters(n *gotreesitter.Node, scope *pyScope) {
 						p.fill(id, p.bind(id, scope), pyValue{}, nil)
 					}
 				}
-				break
 			}
 		}
 	}
@@ -2290,7 +2290,7 @@ func (p *pyProgram) callName(n *gotreesitter.Node, name string, args pyArgs, ctx
 		if !isText0 {
 			return pyValue{}
 		}
-		ok := true
+		var ok bool
 		switch member {
 		case "expanduser":
 			text0, ok = p.expandUser(text0)
