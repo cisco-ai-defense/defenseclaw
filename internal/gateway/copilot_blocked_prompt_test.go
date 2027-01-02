@@ -59,6 +59,18 @@ func TestCopilotBlockedPromptOutput(t *testing.T) {
 		"Cisco AI Defense: Sexual Content & Exploitation, Violence & Public Safety Threats.") {
 		t.Fatalf("multi-label text = %q", got)
 	}
+	// Steering follows either notice, and the generic one where an answer
+	// has none.
+	steering := steeringResult{Sentence: "A reason. You can change your message and send it again.", outcome: steerPromptBlock}
+	for notice, output := range map[string]map[string]interface{}{text: out, generic: untouched} {
+		got := withCopilotPromptSteering(agentHookResponse{HookOutput: output, steering: steering}).HookOutput
+		if len(got) != 1 || got["modifiedTransformedPrompt"] != notice+" "+steering.Sentence {
+			t.Fatalf("steered notice = %v, want %q and its steering", got, notice)
+		}
+	}
+	if text != out["modifiedTransformedPrompt"] || len(untouched) != 0 {
+		t.Fatalf("steering changed the output it was given: %v, %v", out, untouched)
+	}
 }
 
 // The gateway response is the source used by hook audit, schema-v8 telemetry,

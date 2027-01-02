@@ -49,7 +49,7 @@ func loadIdentityAnswers(t *testing.T, connector string) map[[2]string]identityA
 }
 
 // With steering off, and with steering on in a deployment that excludes it,
-// every Claude Code and Codex answer is the build before steering's, byte for
+// every answer of identityConnectors is the build before steering's, byte for
 // byte (steering_identity_record_test.go).
 func TestSteeringOffAnswersAreThoseBeforeSteering(t *testing.T) {
 	on, off := true, false
@@ -57,7 +57,7 @@ func TestSteeringOffAnswersAreThoseBeforeSteering(t *testing.T) {
 		Why:     "Deleted files cannot be recovered later.",
 		Instead: "Move the folder to the project trash directory instead of deleting it."}
 	for _, connector := range identityConnectors {
-		want, deployments := loadIdentityAnswers(t, connector), identityDeployments()
+		want, deployments := loadIdentityAnswers(t, connector), identityDeployments(connector)
 		if cases := len(identityCases(connector)); len(want) != cases*len(deployments) {
 			t.Fatalf("%s has %d answers, want %d", steeringOffAnswersFile(connector), len(want), cases*len(deployments))
 		}

@@ -476,7 +476,7 @@ func (a *APIServer) evaluateCodexHookForProfile(
 			evalCtx.RuleIDs, policy)
 	}
 	resp := codexResponseFor(req.HookEventName, action, rawAction, verdict.Severity, reason, verdict.Findings, mode, wouldBlock, policy)
-	if steering := a.evaluatedHookSteering(ctx, "codex", req.HookEventName, action, rawAction, rawActionBeforeAssets, ruleReason, verdict, sinkPolicy); steering.Sentence != "" {
+	if steering := a.evaluatedHookSteering(ctx, "codex", req.HookEventName, action, rawAction, rawActionBeforeAssets, verdict.Reason, ruleReason, verdict, sinkPolicy); steering.Sentence != "" {
 		resp.Reason = applySteeringSentence(resp.Reason, a.blockMessageFor(ctx, "codex"), steering)
 		resp.CodexOutput = codexOutput(req.HookEventName, resp.Action, resp.RawAction, resp.Reason, resp.AdditionalContext)
 		resp.steering = steering

@@ -25,7 +25,7 @@ import (
 // steering it: phase 1, or the plan's workstream.
 type steeringExemption struct{ owner, reason string }
 
-var steeringOwners = []string{"phase 1", "A1", "A2", "A3", "A4", "B", "F"}
+var steeringOwners = []string{"phase 1", "A2", "A3", "A4", "B", "F"}
 
 // packageFuncs are the function declarations of this package's non-test
 // files, keyed by name, or Type.Name for a method.
@@ -132,11 +132,10 @@ const (
 )
 
 var unsteeredHookRenderSites = map[string]steeringExemption{
-	"handleAgentHook: agentHookResponse{}":                    {"A1", "a Hermes call whose event fields disagree, on the generic hook path"},
+	"handleAgentHook: agentHookResponse{}":                    {"phase 1", "a Hermes call whose event fields disagree: no event says how to word its steering"},
 	"handleAgentHook: agentHookResponseForProfile":            {"phase 1", "CONNECTOR-NOT-STARTED: its answer says to restart the gateway or remove the connector"},
 	"handleAgentHook: sessionStartGate.begin":                 {"phase 1", "opens a session's start gate and answers nothing"},
-	"handleAgentHook: copilotDedupe.begin":                    {"A1", "finds an earlier Copilot or Kiro verdict, on the generic hook path"},
-	"handleAgentHook: copilotDedupedResponse":                 {"A1", "repeats a Copilot or Kiro verdict, on the generic hook path"},
+	"handleAgentHook: copilotDedupe.begin":                    {"phase 1", "finds an earlier Copilot or Kiro answer, which copilotDedupedResponse repeats with its steering"},
 	"handleAgentHook: hookPanicResponse":                      {"phase 1", "the closed answer of a call whose check panicked, as a failed check"},
 	"handleAgentHook: pending.NoReceipt.response":             {"phase 1", deliveryFailModeReason},
 	"handleAgentHook: refuseProfileHook":                      {"phase 1", "refuses a call whose identity fact is unproven; no rule or source decided it"},
@@ -150,7 +149,7 @@ var unsteeredHookRenderSites = map[string]steeringExemption{
 	"handleAgentHook: safeApplySandboxVerdictReason":          {"phase 1", "words a sandbox verdict with its steering (sandboxVerdictWithReason)"},
 	"handleAgentHook: safeAddKernelBlockNotice":               {"phase 1", "a post-tool notice of kernel denials: the call already ran"},
 	"handleAgentHook: applySandboxVaultCapture":               {"phase 1", "a vault capture words its own message, and is none of the plan's block sources"},
-	"handleAgentHook: hermesWireBlockText":                    {"A1", "a Hermes block, on the generic hook path"},
+	"handleAgentHook: hermesWireBlockText":                    {"phase 1", "puts the rule's name before a Hermes block's text and keeps the steering in it"},
 	"handleAgentHook: pendingFailureHookDecision":             {"phase 1", deliveryFailModeReason},
 	"handleAgentHook: deliveredHookDecision":                  {"phase 1", deliveryFailModeReason},
 	"handleAgentHook: unreceiptedHookDecision":                {"phase 1", deliveryFailModeReason},
@@ -175,9 +174,8 @@ var unsteeredHookRenderSites = map[string]steeringExemption{
 	"APIServer.applySandboxVaultCapture": {"phase 1", "a vault capture words its own message, and is none of the plan's block sources"},
 	"APIServer.renderSandboxVerdict":     {"phase 1", "renders the reason its caller gives, which the caller steers (emergencyStopHook, the sandbox verdict)"},
 	"sandboxHookOutput":                  {"phase 1", "renders renderSandboxVerdict's reason"},
-	"withCopilotBlockedPrompt":           {"A1", "a Copilot CLI prompt block, on the generic hook path"},
-	"hermesBlockText":                    {"A1", "a Hermes block, on the generic hook path"},
-	"APIServer.evaluateAgentHook":        {"A1", "renders the Copilot blocked-prompt output, on the generic hook path"},
+	"withCopilotBlockedPrompt":           {"phase 1", "the fixed text that replaces a blocked Copilot CLI prompt"},
+	"hermesBlockText":                    {"phase 1", "puts the rule's name before a Hermes block's text and keeps the steering in it"},
 }
 
 // hookHandlerAnswers are the answers handleAgentHook can give: each
