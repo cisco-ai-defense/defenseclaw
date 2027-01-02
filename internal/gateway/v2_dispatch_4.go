@@ -107,7 +107,9 @@ func v2ProtectedHomeHasUnverifiedWrite(request trustedActionRequest, res effects
 		request.ResolvedWriteTargets[hookpaths.BackupUnresolvedKey] != "1" &&
 		(unproven == "" || unproven == "dynamic-argument" || unproven == "copy-directory" || unproven == "function" ||
 			((unproven == "nested-shell" || unproven == "eval-source") && (strings.Contains(bashCmd, "eval :") || strings.Contains(bashCmd, ". /dev/null"))) ||
-			(unproven == "eval-source" && v2ClientProvedEvalOrdinary(request.ResolvedWriteTargets, bashCmd, request.Input.ActiveHome))) &&
+			(unproven == "eval-source" && v2ClientProvedEvalOrdinary(request.ResolvedWriteTargets, bashCmd, request.Input.ActiveHome)) ||
+			// The directory walk grades this one (v2AppendUncertainProgramWrite).
+			(unproven == "dynamic-command" && v2ManagedUncertainProgramWrite(request, bashCmd))) &&
 		!v2CommandHasUnsafeRsync(bashCmd) &&
 		!v2ClientTargetsHaveExplicitUnknownForCmd(request.ResolvedWriteTargets, bashCmd) &&
 		!v2ClientTargetsReachAuthorizedKeys(request.ResolvedWriteTargets, request.Input.ActiveHome) &&

@@ -792,8 +792,10 @@ func actionWordTildePrefix(word *syntax.Word) bool {
 }
 
 // actionBoundProgramWords accepts only a simple program parameter immediately
-// after its one literal assignment. A computed assignment, intervening command
-// or control flow can change the executable before the call runs.
+// after its one literal assignment, or one that the text certainly set before
+// and that no part of it can set to anything else
+// (actionBindCertainProgramWords). A computed assignment, intervening command
+// or control flow can otherwise change the executable before the call runs.
 func actionBoundProgramWords(file *syntax.File, home string) map[*syntax.CallExpr]string {
 	bound := make(map[*syntax.CallExpr]string)
 	for i := 1; i < len(file.Stmts); i++ {
@@ -818,7 +820,73 @@ func actionBoundProgramWords(file *syntax.File, home string) map[*syntax.CallExp
 			bound[call] = value
 		}
 	}
+	actionBindCertainProgramWords(file, home, bound)
 	return bound
+}
+
+// actionBindCertainProgramWords adds to bound the calls of a variable that
+// was certainly assigned before them (TOOL=pytest && $TOOL run, export
+// TOOL=pytest; $TOOL run, a second $TOOL) and that gets one plain program
+// name in the whole text (shellProgramNames).
+func actionBindCertainProgramWords(file *syntax.File, home string, bound map[*syntax.CallExpr]string) {
+	state := shellDirectoryState{programs: &shellProgramNames{file: file}}
+	bind := func(call *syntax.CallExpr) {
+		if len(call.Args) == 0 || bound[call] != "" {
+			return
+		}
+		name, simple := actionSimpleProgramParameter(call.Args[0])
+		if !simple || !state.assigned[name] {
+			return
+		}
+		if value := state.programs.value(name, home); value != "" {
+			bound[call] = value
+		}
+	}
+	var visit func(*syntax.Stmt)
+	// visitAnd returns the variables certainly set after the list: those of
+	// its first command (walkAnd of the directory walk).
+	var visitAnd func(*syntax.BinaryCmd) map[string]bool
+	visitAnd = func(list *syntax.BinaryCmd) map[string]bool {
+		var certain map[string]bool
+		if inner, ok := list.X.Cmd.(*syntax.BinaryCmd); ok && inner.Op == syntax.AndStmt &&
+			!list.X.Negated && !list.X.Background && len(list.X.Redirs) == 0 {
+			certain = visitAnd(inner)
+		} else {
+			visit(list.X)
+			certain = maps.Clone(state.assigned)
+		}
+		visit(list.Y)
+		return certain
+	}
+	visit = func(stmt *syntax.Stmt) {
+		if !stmt.Background && !stmt.Coprocess && !stmt.Negated {
+			switch cmd := stmt.Cmd.(type) {
+			case *syntax.CallExpr:
+				if len(cmd.Args) == 0 && len(stmt.Redirs) == 0 {
+					state.assign(cmd.Assigns)
+				}
+			case *syntax.DeclClause:
+				if len(stmt.Redirs) == 0 {
+					state.assign(cmd.Args)
+				}
+			case *syntax.BinaryCmd:
+				if cmd.Op == syntax.AndStmt {
+					state.assigned = visitAnd(cmd)
+					return
+				}
+			}
+		}
+		// What a call below assigns is not followed.
+		syntax.Walk(stmt, func(node syntax.Node) bool {
+			if call, ok := node.(*syntax.CallExpr); ok {
+				bind(call)
+			}
+			return true
+		})
+	}
+	for _, stmt := range file.Stmts {
+		visit(stmt)
+	}
 }
 
 func actionSimpleProgramParameter(word *syntax.Word) (string, bool) {
