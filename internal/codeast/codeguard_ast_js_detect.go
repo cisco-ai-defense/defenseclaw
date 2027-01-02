@@ -68,7 +68,7 @@ func (a *cgJSAnalyzer) pass2Detect(root *gotreesitter.Node) {
 			}
 		case "template_string":
 			isStatic := !cgHasChildType(n, a.lang, "template_substitution")
-			if !(isStatic && a.isStaticModuleSpecifier(f.parentTyp, f.grandParent, f.field)) {
+			if !isStatic || !a.isStaticModuleSpecifier(f.parentTyp, f.grandParent, f.field) {
 				for _, c := range n.Children() {
 					if c != nil && a.typ(c) == "string_fragment" && cgHasPathTraversal(cgUnescapeBody(nodeText(c, a.src), false)) {
 						a.col.addNode("CG-PATH-001", n)

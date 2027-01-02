@@ -104,14 +104,14 @@ func miscLexQuoted(lang Language, s string, i int, quote byte, line *int) (strin
 }
 
 func miscAwkRegexOK(toks []miscTok) bool {
-	for k := len(toks) - 1; k >= 0; k-- {
-		t := toks[k]
-		if t.kind == mtNewline {
-			return true
-		}
-		return t.kind == mtPunct && t.text != ")" && t.text != "]"
+	if len(toks) == 0 {
+		return true
 	}
-	return true
+	t := toks[len(toks)-1]
+	if t.kind == mtNewline {
+		return true
+	}
+	return t.kind == mtPunct && t.text != ")" && t.text != "]"
 }
 
 func miscLex(lang Language, s string) []miscTok {
@@ -306,15 +306,16 @@ func (m *miscWalker) evalExpr(expr []miscTok) (string, bool) {
 	if m.lang == LangAwk {
 		var sb strings.Builder
 		for _, t := range expr {
-			if t.kind == mtString {
+			switch t.kind {
+			case mtString:
 				sb.WriteString(t.text)
-			} else if t.kind == mtIdent {
+			case mtIdent:
 				v, ok := m.vars.lookupSingle(t.text)
 				if !ok {
 					return "", false
 				}
 				sb.WriteString(v)
-			} else {
+			default:
 				return "", false
 			}
 			if sb.Len() > MaxBodyBytes {

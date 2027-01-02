@@ -289,7 +289,11 @@ func TestResolveConnectorScriptBodiesOneHopImports(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := scriptBodiesDir(t)
 			p := writeScriptBody(t, d, name, "body of "+name+"\n")
-			if got := resolveScriptBodies(t, d, command); !maps.Equal(got, map[string]string{p: "body of " + name + "\n"}) {
+			wantKey := p
+			if runtime.GOOS == "windows" {
+				wantKey = strings.ToLower(p)
+			}
+			if got := resolveScriptBodies(t, d, command); !maps.Equal(got, map[string]string{wantKey: "body of " + name + "\n"}) {
 				t.Fatalf("%s: got %q", command, got)
 			}
 		})

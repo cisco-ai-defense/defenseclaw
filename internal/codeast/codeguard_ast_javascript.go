@@ -268,7 +268,7 @@ func (a *cgJSAnalyzer) pass1Collect(root *gotreesitter.Node) {
 			}
 		case "property_identifier", "string", "string_fragment":
 			if !a.regexpTampered && cgJSContainsTamperWord(nodeText(n, a.src)) &&
-				!(t == "property_identifier" && slices.Contains(a.safeProtoBytes, n.StartByte())) {
+				(t != "property_identifier" || !slices.Contains(a.safeProtoBytes, n.StartByte())) {
 				a.regexpTampered = true
 			}
 		}
@@ -309,9 +309,10 @@ func (a *cgJSAnalyzer) recordBind(name string) {
 		return
 	}
 	a.bindCount[name]++
-	if name == "RegExp" {
+	switch name {
+	case "RegExp":
 		a.regexpShadowed = true
-	} else if name == "Object" {
+	case "Object":
 		a.objectShadowed = true
 	}
 }
@@ -321,9 +322,10 @@ func (a *cgJSAnalyzer) markNameBad(name string) {
 		return
 	}
 	a.badNames[name] = true
-	if name == "RegExp" {
+	switch name {
+	case "RegExp":
 		a.regexpShadowed = true
-	} else if name == "Object" {
+	case "Object":
 		a.objectShadowed = true
 	}
 }

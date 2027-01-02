@@ -29,4 +29,5 @@ var (
 	_ = bounded.Register("effects.maxCodeBody", bounded.Bytes, int(maxCodeBody))
 	_ = bounded.Register("effects.maxCodeCall", bounded.Bytes, int(maxCodeCall))
 	_ = bounded.Register("effects.maxCodeRecords", bounded.Items, int(maxCodeRecords))
+	_ = bounded.Register("effects.maxRelativeImportCandidates", bounded.Items, int(maxRelativeImportCandidates))
 )

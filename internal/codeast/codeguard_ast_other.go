@@ -140,7 +140,7 @@ func (a *cgRubyAnalyzer) walk(root *gotreesitter.Node) {
 			a.checkCall(n)
 		case "string":
 			isStatic := !a.stringHasInterpolation(n)
-			if !(isStatic && a.isStaticRequireArg(f.parentTyp, f.grandParent)) {
+			if !isStatic || !a.isStaticRequireArg(f.parentTyp, f.grandParent) {
 				a.checkStringPathTraversal(n)
 			}
 		}
@@ -285,7 +285,7 @@ func (a *cgRubyAnalyzer) checkStringPathTraversal(n *gotreesitter.Node) {
 			continue
 		}
 		seg := nodeText(c, a.src)
-		decoded := seg
+		var decoded string
 		if singleQuoted {
 			decoded = cgUnescapeSingleQuoted(seg)
 		} else {

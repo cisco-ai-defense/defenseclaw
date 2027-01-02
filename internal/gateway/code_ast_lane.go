@@ -318,7 +318,7 @@ var codeASTPowerShellTokens = []string{
 	"[scriptblock]", "[reflection.", "[diagnostics.", "new-object", "scriptblock",
 	"webclient", "tcpclient", "frombase64string", "downloadstring", "downloadfile",
 	"get-content", "set-content", "add-content", "out-file", "remove-item",
-	"move-item", "start-process", "-enc", "-encodedcommand", "$env:",
+	"start-process", "-enc", "-encodedcommand", "$env:",
 }
 
 // codeASTMayApply is the cheap test in front of the second pass: false only

@@ -67,11 +67,6 @@ var (
 	rubyHTTPSends = rubySet("start request get get2 post post2 put patch delete head options send_request request_get request_post request_head request_put")
 )
 
-// extractRuby proves the operations of a Ruby program.
-func extractRuby(src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
-	return extractRubyDepth(src, timeoutMicros, 0)
-}
-
 func extractRubyDepth(src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	// The program is untrusted: a panic here must not take the gateway down.
 	defer func() {

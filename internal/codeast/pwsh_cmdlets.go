@@ -5,6 +5,7 @@ package codeast
 
 import (
 	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
@@ -197,6 +198,35 @@ func (w *pwshWalker) handleInvokeExpression(cmd *psparse.Command, prevStage pspa
 		return
 	}
 
+	if cmdVal.expr != nil {
+		if lit, ok := cmdVal.expr.(*psparse.StringLit); ok && lit.Static {
+			if s := lit.Value; s != "" && w.decodeDepth == 0 {
+				if left := time.Until(w.deadline).Microseconds(); left > 0 {
+					sub := extractPowerShellDepth(effects.CodeSource{
+						Program: "powershell",
+						Code:    s,
+						CWD:     w.src.CWD,
+						Home:    w.src.Home,
+						Foreign: w.src.Foreign,
+					}, uint64(left), w.decodeDepth+1)
+					if sub.Complete && len(sub.Ops) == 0 && len(sub.Dynamic) == 0 {
+						return
+					}
+					w.out.addDynamic(effects.DynamicEval, "iex", line)
+					if sub.Complete {
+						for _, op := range sub.Ops {
+							op.Cond = op.Cond || cond
+							w.out.addOp(op)
+						}
+						for _, d := range sub.Dynamic {
+							w.out.addDynamic(d.Kind, d.Primitive, d.Line)
+						}
+					}
+					return
+				}
+			}
+		}
+	}
 	w.out.addDynamic(effects.DynamicEval, "iex", line)
 	if s, ok := w.paramString(*cmdVal, scope); ok && s != "" {
 		w.mergeDecodedPass(s, cond)

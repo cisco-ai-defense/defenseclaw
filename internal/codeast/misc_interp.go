@@ -12,10 +12,6 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
 
-func extractMiscInterp(lang Language, src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
-	return extractMiscInterpDepth(lang, src, timeoutMicros, 0)
-}
-
 func extractMiscInterpDepth(lang Language, src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	defer func() {
 		if recover() != nil {

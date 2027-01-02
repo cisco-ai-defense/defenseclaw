@@ -17,6 +17,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 	"github.com/defenseclaw/defenseclaw/internal/toolshape"
+	"github.com/defenseclaw/defenseclaw/internal/winpath"
 )
 
 // codeASTLangEnabled reports whether lang is enabled for the code_ast lane.
@@ -53,7 +54,7 @@ func codeASTFollowLocalImports(ctx context.Context, roots []codeASTLoadedRoot, b
 		if len(bodies) >= codeASTMaxScriptFiles || total >= codeASTMaxScriptBytes {
 			return
 		}
-		rootDir, err := filepath.EvalSymlinks(filepath.Dir(root.path))
+		rootDir, err := winpath.EvalLinks(filepath.Dir(root.path))
 		if err != nil {
 			continue
 		}
@@ -76,7 +77,7 @@ func codeASTFollowLocalImports(ctx context.Context, roots []codeASTLoadedRoot, b
 // codeASTImportWithinDir verifies that candPath's resolved parent directory
 // stays inside resolvedRootDir so symlinked subdirectories cannot escape.
 func codeASTImportWithinDir(resolvedRootDir, candPath string) bool {
-	candDir, err := filepath.EvalSymlinks(filepath.Dir(candPath))
+	candDir, err := winpath.EvalLinks(filepath.Dir(candPath))
 	if err != nil {
 		return false
 	}
