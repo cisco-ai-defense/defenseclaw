@@ -266,6 +266,9 @@ type pyBinding struct {
 	conflict    bool     // they do not agree, or one is not known
 	imported    bool     // an import binds the name; the block it is in does not matter
 	mutated     bool     // the list or dict it names is changed in place
+	escaped     bool     // bound from another scope via global/nonlocal
+	cur         *pyValue // latest straight-line value in curBlock
+	curBlock    *pyBlock // block where cur was assigned
 	blocks      []*pyBlock
 }
 

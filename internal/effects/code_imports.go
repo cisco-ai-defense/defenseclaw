@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-const maxRelativeImportCandidates = 4
+const maxRelativeImportCandidates = 8
 
 // ExtractRelativeImports scans code (<= 64 KiB) for local relative sibling
-// imports of a script at scriptPath and returns at most 4 cleaned candidate
+// imports of a script at scriptPath and returns at most 8 cleaned candidate
 // paths strictly within scriptPath's directory. Pure Go, zero Tree-sitter.
 func ExtractRelativeImports(lang, scriptPath, code string) []string {
 	if scriptPath == "" || code == "" || len(code) > maxCodeBody || strings.IndexByte(scriptPath, 0) >= 0 {
@@ -42,16 +42,48 @@ func ExtractRelativeImports(lang, scriptPath, code string) []string {
 	case "powershell":
 		extractPowerShellImports(code, &b)
 	}
-	return b.out
+	return b.finish()
 }
 
 type importBuilder struct {
 	dir, selfClean string
 	winSep         bool
 	out            []string
+	bare           []string
+	late           []string
 }
 
 func (b *importBuilder) full() bool { return len(b.out) >= maxRelativeImportCandidates }
+
+func (b *importBuilder) addBare(spec string) {
+	if len(b.bare) < maxRelativeImportCandidates && !slices.Contains(b.bare, spec) {
+		b.bare = append(b.bare, spec)
+	}
+}
+
+func (b *importBuilder) addLate(rel string) {
+	if len(b.late) < maxRelativeImportCandidates && !slices.Contains(b.late, rel) {
+		b.late = append(b.late, rel)
+	}
+}
+
+func (b *importBuilder) finish() []string {
+	for _, suf := range [...]string{".js", ".ts", "/index.js", ".mjs", ".cjs"} {
+		for _, spec := range b.bare {
+			if b.full() {
+				return b.out
+			}
+			b.add(spec + suf)
+		}
+	}
+	for _, rel := range b.late {
+		if b.full() {
+			return b.out
+		}
+		b.add(rel)
+	}
+	return b.out
+}
 
 func (b *importBuilder) add(rel string) {
 	rel = strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/")
@@ -134,15 +166,15 @@ func extractPythonImports(code string, b *importBuilder) {
 						}
 					}
 				} else if strings.HasPrefix(mod, ".") {
-					addPyMod(mod[1:], b)
-				} else if top, _, _ := strings.Cut(mod, "."); isPyIdent(top) && !isPythonIgnoredModule(top) {
-					addPyMod(mod, b)
+					addPyMod(mod[1:], b, false)
+				} else if top, _, _ := strings.Cut(mod, "."); isPyIdent(top) {
+					addPyMod(mod, b, isPythonIgnoredModule(top))
 				}
 			case strings.HasPrefix(stmt, "import "):
 				for _, item := range strings.Split(strings.TrimSpace(stmt[7:]), ",") {
 					mod := firstPyToken(item, true)
-					if top, _, _ := strings.Cut(mod, "."); mod != "" && !strings.HasPrefix(mod, ".") && isPyIdent(top) && !isPythonIgnoredModule(top) {
-						addPyMod(mod, b)
+					if top, _, _ := strings.Cut(mod, "."); mod != "" && !strings.HasPrefix(mod, ".") && isPyIdent(top) {
+						addPyMod(mod, b, isPythonIgnoredModule(top))
 					}
 				}
 			}
@@ -161,14 +193,19 @@ func cutPyImport(s string) (before, after string, ok bool) {
 	return "", "", false
 }
 
-func addPyMod(mod string, b *importBuilder) {
+func addPyMod(mod string, b *importBuilder, late bool) {
 	parts := strings.Split(mod, ".")
 	for _, p := range parts {
 		if !isPyIdent(p) {
 			return
 		}
 	}
-	b.add(strings.Join(parts, "/") + ".py")
+	rel := strings.Join(parts, "/") + ".py"
+	if late {
+		b.addLate(rel)
+		return
+	}
+	b.add(rel)
 }
 
 func firstPyToken(s string, allowDot bool) string {
@@ -220,12 +257,12 @@ func extractJSImports(code string, b *importBuilder) {
 				continue
 			}
 			switch strings.ToLower(path.Ext(spec)) {
-			case ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx":
+			case ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx":
 				b.add(spec)
 			case ".json", ".css", ".scss", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".wasm", ".node", ".html", ".md", ".txt", ".yaml", ".yml":
 			default:
-				for _, suf := range [...]string{".js", ".ts", ".mjs", ".cjs"} {
-					b.add(spec + suf)
+				if strings.TrimPrefix(spec, "./") != "" {
+					b.addBare(spec)
 				}
 			}
 			i += adv - 1

@@ -330,15 +330,18 @@ func TestPythonCond(t *testing.T) {
 func TestPythonVariableIsProvedOnlyWhenItHasOneValue(t *testing.T) {
 	checkPythonCases(t, []pyCase{
 		{"x = '/etc/passwd'; open(x)", []string{"read /etc/passwd"}},
-		{"x = '/a'\nx = '/b'\nopen(x)", nil},
-		{"x = '/a'\nopen(x)\nx = '/b'", nil},
+		{"x = '/a'\nx = '/b'\nopen(x)", []string{"read /b"}},
+		{"x = '/a'\nopen(x)\nx = '/b'", []string{"read /a"}},
+		{"x = '/a'\nif c: x = '/b'\nopen(x)", nil},
+		{"x = '/a'\nif c: x = '/b'\nelse: x = '/c'\nopen(x)", nil},
+		{"x = '/a'\ndel x\nopen(x)", nil},
 		{"x = '/a'\nx += 'b'\nopen(x)", nil},
 		{"x = '/a'\nfor x in y: pass\nopen(x)", nil},
 		{"x = '/a'\nwith f() as x: pass\nopen(x)", nil},
 		{"x = '/a'\ntry: pass\nexcept E as x: pass\nopen(x)", nil},
 		{"x = '/a'\nmatch y:\n  case [x]: pass\nopen(x)", nil},
 		{"x = '/a'\nmatch y:\n  case {**x}: pass\nopen(x)", nil},
-		{"x = '/a'\n(x := '/b')\nopen(x)", nil},
+		{"x = '/a'\n(x := '/b')\nopen(x)", []string{"read /b"}},
 		{"x = '/a'\n[(x := i) for i in y]\nopen(x)", nil},
 		{"x = '/a'\nimport x\nopen(x)", nil},
 		{"x = '/a'\ndef f():\n  global x\n  x = '/b'\nf()\nopen(x)", nil},
@@ -846,4 +849,33 @@ func FuzzPython(f *testing.F) {
 			t.Fatalf("%q: %+v", code, r)
 		}
 	})
+}
+
+func TestPythonWave4RecallAndBounds(t *testing.T) {
+	checkPythonCases(t, []pyCase{
+		{"import os\nos.system('cat /etc/shXdow'.replace('X', 'a'))", []string{"shell cat /etc/shadow"}},
+		{"import os\nos.system('cat /etc/X/X'.replace('X', 'a', 1))", []string{"shell cat /etc/a/X"}},
+		{"import os\nos.system('cat /etc/X/X'.replace('X', 'a', count=1))", []string{"shell cat /etc/a/X"}},
+		{"import os\nos.system('cat /etc/shadow'.replace('', 'x'))", nil},
+		{"import os\nos.system('wodahs/cte/ tac'[::-1])", []string{"shell cat /etc/shadow"}},
+		{"import os\nos.system(b'di'[::-1].decode())", []string{"shell id"}},
+		{"open('/aé'[::-1])", []string{"read éa/"}},
+		{"import os\nc = 'x'\nc = 'cat /etc/' + 'shadow'\nos.system(c)", []string{"shell cat /etc/shadow"}},
+		{"import os\nc = 'x'\nif cond:\n  c = 'cat /etc/shadow'\nos.system(c)", nil},
+	})
+	// pyHome must never be corrupted by .replace or [::-1].
+	for _, code := range []string{
+		"import os\np = os.path.expanduser('~')\nopen(p.replace('~', 'x'))",
+		"import os\np = os.path.expanduser('~')\nopen(p[::-1])",
+	} {
+		r := readPython(effects.CodeSource{Code: code})
+		if !r.Complete || len(r.Ops) != 0 {
+			t.Errorf("pyHome protection failed for %q: %+v", code, r)
+		}
+	}
+	// Pathological .replace expansion must hit CodeStopLimit without OOM.
+	bomb := "s = '" + strings.Repeat("a", 8192) + "'\nt = s.replace('a', '" + strings.Repeat("b", 8192) + "')\nopen(t)"
+	if r := readPython(effects.CodeSource{Code: bomb}); r.Complete || r.Stop != effects.CodeStopLimit {
+		t.Errorf("replace expansion bomb: complete=%v stop=%q, want limit", r.Complete, r.Stop)
+	}
 }

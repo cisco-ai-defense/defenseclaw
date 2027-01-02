@@ -748,6 +748,48 @@ func (p *pyProgram) method(n *gotreesitter.Node, obj pyValue, name string, args 
 			if !obj.raw {
 				return p.format(obj.s, args)
 			}
+		case "replace":
+			if args.more || args.others || len(args.pos) < 2 || len(args.pos) > 3 {
+				return pyValue{}
+			}
+			if len(args.named) > 1 || (len(args.named) == 1 && (args.named[0].name != "count" || len(args.pos) == 3)) {
+				return pyValue{}
+			}
+			old, _ := args.at(0)
+			rep, _ := args.at(1)
+			if old.kind != pyStr || rep.kind != pyStr || old.raw != obj.raw || rep.raw != obj.raw || old.s == "" {
+				return pyValue{}
+			}
+			if strings.Contains(obj.s, pyHome) || strings.Contains(old.s, pyHome) || strings.Contains(rep.s, pyHome) {
+				return pyValue{}
+			}
+			n := -1
+			if cntVal, hasCnt := args.at(2, "count"); hasCnt {
+				if cntVal.kind != pyInt {
+					return pyValue{}
+				}
+				if cntVal.n == 0 {
+					return obj
+				}
+				if cntVal.n > 0 {
+					n = int(min(cntVal.n, int64(len(obj.s))))
+				}
+			}
+			cnt := strings.Count(obj.s, old.s)
+			if n >= 0 && cnt > n {
+				cnt = n
+			}
+			diff := len(rep.s) - len(old.s)
+			avail := pyMaxFolded - len(obj.s)
+			if avail < 0 || (diff > 0 && cnt > avail/diff) {
+				p.spend(pyMaxFolded + 1)
+				return pyValue{}
+			}
+			outLen := len(obj.s) + cnt*diff
+			if !p.spend(max(outLen, len(obj.s))) {
+				return pyValue{}
+			}
+			return pyValue{kind: pyStr, raw: obj.raw, decoded: obj.decoded || rep.decoded, s: strings.Replace(obj.s, old.s, rep.s, n)}
 		case "encode", "decode":
 			if (name == "decode") != obj.raw {
 				return pyValue{}

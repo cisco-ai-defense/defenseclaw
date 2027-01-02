@@ -174,12 +174,16 @@ func (p *pyProgram) bind(n *gotreesitter.Node, scope *pyScope) *pyBinding {
 		return nil
 	}
 	name := p.ident(n)
+	target := scope
 	if scope.global[name] {
-		for scope.parent != nil {
-			scope = scope.parent
+		for target.parent != nil {
+			target = target.parent
 		}
 	}
-	b := scope.binding(name)
+	b := target.binding(name)
+	if target != scope {
+		b.escaped = true
+	}
 	b.total++
 	p.binds[n.StartByte()] = b
 	return b
@@ -233,7 +237,9 @@ func (p *pyProgram) moveOut(names []*gotreesitter.Node, scope *pyScope, global b
 		}
 		for s := scope; s != nil; s = s.parent {
 			if s.kind == pyFunction {
-				s.binding(name).conflict = true
+				b := s.binding(name)
+				b.conflict = true
+				b.escaped = true
 			}
 		}
 	}
@@ -301,6 +307,20 @@ func (p *pyProgram) fill(n *gotreesitter.Node, b *pyBinding, v pyValue, block *p
 	if block != nil && len(b.blocks) < pyMaxBlocks && (len(b.blocks) == 0 || b.blocks[len(b.blocks)-1] != block) {
 		b.blocks = append(b.blocks, block)
 	}
+	switch {
+	case block == nil:
+		b.cur, b.curBlock = nil, nil
+	case b.curBlock == nil || b.curBlock == block:
+		b.curBlock = block
+		if v.kind == pyUnknown || v.kind == pyNone {
+			b.cur = nil
+		} else {
+			vc := v
+			b.cur = &vc
+		}
+	default:
+		b.cur, b.curBlock = nil, nil
+	}
 }
 
 // lookup is the value of a name at ctx.
@@ -315,6 +335,13 @@ func (p *pyProgram) lookup(name string, ctx pyCtx) pyValue {
 		reaches := b.imported || b.reaches(ctx.block)
 		if !reaches && (s.kind == pyModule || s.kind == pyClass) && pyEvaluators["builtins."+name] {
 			continue // `if 0: exec = None` leaves exec what it was
+		}
+		if s == ctx.scope && !b.imported && !b.escaped && b.cur != nil && b.curBlock == ctx.block &&
+			(!b.mutated || (b.cur.kind != pySeq && b.cur.kind != pyDict)) {
+			if b.cur.kind == pyRef {
+				return p.constant(b.cur.s)
+			}
+			return *b.cur
 		}
 		if b.value == nil || b.conflict || !reaches || b.done < b.total ||
 			b.mutated && (b.value.kind == pySeq || b.value.kind == pyDict) {
@@ -532,6 +559,31 @@ func (p *pyProgram) visit(n *gotreesitter.Node, ctx pyCtx) pyValue {
 				}
 			case "identifier":
 				p.target(c, pyValue{}, ctx)
+			default:
+				p.visit(c, ctx)
+			}
+		}
+		return pyValue{}
+	case "delete_statement":
+		for _, c := range kids {
+			if !c.IsNamed() {
+				continue
+			}
+			switch p.typ(c) {
+			case "identifier":
+				if b := ctx.scope.names[p.ident(c)]; b != nil {
+					b.cur, b.curBlock, b.conflict = nil, nil, true
+				}
+			case "expression_list":
+				for _, e := range p.kids(c) {
+					if p.typ(e) == "identifier" {
+						if b := ctx.scope.names[p.ident(e)]; b != nil {
+							b.cur, b.curBlock, b.conflict = nil, nil, true
+						}
+					} else if e.IsNamed() {
+						p.visit(e, ctx)
+					}
+				}
 			default:
 				p.visit(c, ctx)
 			}

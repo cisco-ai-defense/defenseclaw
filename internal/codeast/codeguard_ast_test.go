@@ -19,6 +19,7 @@ package codeast
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func cgHasRule(res CodeGuardASTResult, ruleID string) bool {
@@ -745,6 +746,180 @@ func TestAnalyzeCodeGuardWave35RecallAndPrecision(t *testing.T) {
 		for ln := 3; ln <= 10; ln++ {
 			if !cgHasRuleAt(ures, "CG-CRYPTO-001", ln) {
 				t.Errorf("perl missing CG-CRYPTO-001 at line %d: %+v", ln, ures.Findings)
+			}
+		}
+	})
+}
+
+func TestAnalyzeCodeGuardWave4Hardening(t *testing.T) {
+	lines := func(l ...string) string { return strings.Join(l, "\n") }
+
+	t.Run("python-bare-cr-and-pep263", func(t *testing.T) {
+		res := AnalyzeCodeGuard(".py", "# comment\ros.system(cmd)\n")
+		if !res.Handled || !cgHasRuleAt(res, "CG-EXEC-001", 2) {
+			t.Fatalf("bare CR hid os.system: handled=%v findings=%+v", res.Handled, res.Findings)
+		}
+		rot13 := "# -*- coding: rot13 -*-\nbf.flfgrz(pzq)\n"
+		if r := AnalyzeCodeGuard(".py", rot13); r.Handled {
+			t.Fatalf("unsupported PEP-263 encoding should fail closed: %+v", r)
+		}
+		latin1 := "# -*- coding: latin-1 -*-\n# caf\xe9\nos.system(cmd)\n"
+		if r := AnalyzeCodeGuard(".py", latin1); !r.Handled || !cgHasRuleAt(r, "CG-EXEC-001", 3) {
+			t.Fatalf("latin-1 PEP-263 failed: handled=%v findings=%+v", r.Handled, r.Findings)
+		}
+	})
+
+	t.Run("python-dotted-chain-linear-dos-bound", func(t *testing.T) {
+		chain := "a" + strings.Repeat(".b", 60000) + "()\n"
+		start := time.Now()
+		res := AnalyzeCodeGuard(".py", chain)
+		elapsed := time.Since(start)
+		if !res.Handled {
+			t.Fatalf("expected Handled=true on long dotted chain")
+		}
+		t.Logf("120KB dotted chain took %s", elapsed)
+		if elapsed > 5*time.Second { // plain build ~120ms (<500ms); -race adds ~10x overhead
+			t.Errorf("120KB dotted chain took %s, want < 5s", elapsed)
+		}
+	})
+
+	t.Run("python-bypass-proof-calls-refs-and-sinks", func(t *testing.T) {
+		unsafe := lines(
+			`__import__('os').system(cmd)`,
+			`importlib.import_module('os').system(cmd)`,
+			`sys.modules['os'].system(cmd)`,
+			`self.os.system(cmd)`,
+			`def _u():`,
+			`    import json as os`,
+			`    import json as pickle`,
+			`    eval = print`,
+			`os.system(cmd)`,
+			`eval(user_input)`,
+			`pickle.loads(blob)`,
+			`Thread(target=os.system, args=(cmd,))`,
+			`map(pickle.loads, blobs)`,
+			`hmac.new(k, m, hashlib.sha1)`,
+			`subprocess.getoutput(cmd)`,
+			`subprocess.getstatusoutput(cmd)`,
+			`asyncio.create_subprocess_shell(cmd)`,
+			`pickle.Unpickler(fp).load()`,
+			`_pickle.Unpickler(fp).load()`,
+			`cPickle.Unpickler(fp).load()`,
+		)
+		res := AnalyzeCodeGuard(".py", unsafe)
+		if !res.Handled {
+			t.Fatal("expected Handled=true")
+		}
+		for _, want := range []struct {
+			rule string
+			line int
+		}{
+			{"CG-EXEC-001", 1},
+			{"CG-EXEC-001", 2},
+			{"CG-EXEC-001", 3},
+			{"CG-EXEC-001", 4},
+			{"CG-EXEC-001", 9},
+			{"CG-EXEC-001", 10},
+			{"CG-DESER-001", 11},
+			{"CG-EXEC-001", 12},
+			{"CG-DESER-001", 13},
+			{"CG-CRYPTO-001", 14},
+			{"CG-EXEC-001", 15},
+			{"CG-EXEC-001", 16},
+			{"CG-EXEC-001", 17},
+			{"CG-DESER-001", 18},
+			{"CG-DESER-001", 19},
+			{"CG-DESER-001", 20},
+		} {
+			if !cgHasRuleAt(res, want.rule, want.line) {
+				t.Errorf("missing %s at line %d: %+v", want.rule, want.line, res.Findings)
+			}
+		}
+
+		safe := lines(
+			`import platform`,
+			`import platform as plat`,
+			`from platform import system`,
+			`model.eval()`,
+			`platform.system()`,
+			`plat.system()`,
+			`system()`,
+			`hashlib.md5(data, usedforsecurity=False)`,
+		)
+		if sres := AnalyzeCodeGuard(".py", safe); !sres.Handled || len(sres.Findings) != 0 {
+			t.Fatalf("safe python patterns fired: handled=%v findings=%+v", sres.Handled, sres.Findings)
+		}
+	})
+
+	t.Run("js-regexp-tamper-global-eval-and-sinks", func(t *testing.T) {
+		for _, tc := range []struct{ name, code string }{
+			{"shorthand-exec", `const re = /x/; Object.assign(re, {exec}); re.exec(cmd);`},
+			{"pair-exec", `const re = /x/; Object.assign(re, {exec: fn}); re.exec(cmd);`},
+			{"pair-string-exec", `const re = /x/; Object.assign(re, {"exec": fn}); re.exec(cmd);`},
+			{"method-def-exec", `const re = /x/; const o = {exec(){}}; re.exec(cmd);`},
+			{"computed-assign-exec", `const re = /x/; r['ex'+'ec'] = fn; re.exec(cmd);`},
+			{"reflect-computed-assign", `const re = /x/; Reflect['getProto'+'typeOf'](/x/)['ex'+'ec'] = fn; re.exec(cmd);`},
+			{"self-eval", `self.eval(code);`},
+			{"top-eval", `top.eval(code);`},
+			{"parent-Function", `parent.Function(code)();`},
+			{"frames-eval", `frames.eval(code);`},
+			{"this-eval", `this.eval(code);`},
+			{"new-this-Function", `new this.Function(code);`},
+			{"globalThis-subscript-eval", `globalThis['eval'](code);`},
+			{"spawn-shell-true", `const cp = require('child_process'); cp.spawn(cmd, ['-c', x], {shell: true});`},
+			{"spawnSync-shell-true", `import { spawnSync as ss } from 'node:child_process'; ss(cmd, {shell: true});`},
+			{"spawn-alias-shell-true", `const sp = require('child_process').spawn; sp(cmd, {shell: true});`},
+			{"dynamic-import-cp", `const cp = await import('child_process');`},
+			{"dynamic-import-node-cp", `const cp = await import('node:child_process');`},
+		} {
+			if r := AnalyzeCodeGuard(".js", tc.code); !r.Handled || !cgHasRule(r, "CG-EXEC-001") {
+				t.Errorf("%s: expected CG-EXEC-001, got handled=%v findings=%+v", tc.name, r.Handled, r.Findings)
+			}
+		}
+
+		safe := lines(
+			`import { spawn, spawnSync } from 'node:child_process';`,
+			`spawn('ls', ['-la']);`,
+			`spawnSync('ls', ['-la'], { shell: false });`,
+			`const re = /^ok$/;`,
+			`const arr = [];`,
+			`arr[i] = 1;`,
+			`arr[i + 1] = 2;`,
+			`const m = re.exec(s);`,
+		)
+		for _, ext := range []string{".js", ".ts", ".mts", ".cts"} {
+			if sres := AnalyzeCodeGuard(ext, safe); !sres.Handled || len(sres.Findings) != 0 {
+				t.Errorf("%s safe JS/TS fired: handled=%v findings=%+v", ext, sres.Handled, sres.Findings)
+			}
+		}
+		for _, ext := range []string{".mts", ".cts"} {
+			if r := AnalyzeCodeGuard(ext, "eval(x);\n"); !r.Handled || !cgHasRuleAt(r, "CG-EXEC-001", 1) {
+				t.Errorf("%s eval did not fire: %+v", ext, r)
+			}
+		}
+	})
+
+	t.Run("ruby-block-eval-precision", func(t *testing.T) {
+		safe := lines(
+			`User.class_eval do`,
+			`  def greet; "hi"; end`,
+			`end`,
+			`M.module_eval { def helper; 1; end }`,
+			`obj.instance_eval(&blk)`,
+		)
+		if sres := AnalyzeCodeGuard(".rb", safe); !sres.Handled || cgHasRule(sres, "CG-EXEC-001") {
+			t.Fatalf("ruby block *_eval fired CG-EXEC-001: %+v", sres.Findings)
+		}
+
+		unsafe := lines(
+			`User.class_eval("def bad; end")`,
+			`M.module_eval(user_code)`,
+			`obj.instance_eval(src)`,
+		)
+		ures := AnalyzeCodeGuard(".rb", unsafe)
+		for _, ln := range []int{1, 2, 3} {
+			if !cgHasRuleAt(ures, "CG-EXEC-001", ln) {
+				t.Errorf("ruby string *_eval missing CG-EXEC-001 at line %d: %+v", ln, ures.Findings)
 			}
 		}
 	})

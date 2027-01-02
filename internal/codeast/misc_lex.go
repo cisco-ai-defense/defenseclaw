@@ -57,10 +57,23 @@ func miscLuaLongBracket(s string, i int, line *int) (body string, next int, ok b
 	return s[start:], len(s), true
 }
 
+func miscHexDigit(c byte) (int, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0'), true
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10, true
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10, true
+	}
+	return 0, false
+}
+
 func miscLexQuoted(lang Language, s string, i int, quote byte, line *int) (string, bool, int) {
 	i++
 	var b strings.Builder
 	interp := false
+	decodeNum := quote != '\'' || lang == LangLua || lang == LangR
 	for i < len(s) {
 		c := s[i]
 		if c == quote {
@@ -74,6 +87,48 @@ func miscLexQuoted(lang Language, s string, i int, quote byte, line *int) (strin
 			if quote == '\'' && lang == LangPHP && nx != '\'' && nx != '\\' {
 				b.WriteByte(c)
 				i++
+				continue
+			}
+			if decodeNum && nx == 'x' && i+2 < len(s) {
+				if h1, ok1 := miscHexDigit(s[i+2]); ok1 {
+					if i+3 < len(s) {
+						if h2, ok2 := miscHexDigit(s[i+3]); ok2 {
+							b.WriteByte(byte(h1<<4 | h2))
+							i += 4
+							continue
+						}
+					}
+					if lang != LangLua {
+						b.WriteByte(byte(h1))
+						i += 3
+						continue
+					}
+				}
+			}
+			if lang == LangLua && nx >= '0' && nx <= '9' {
+				val, digits := 0, 0
+				for j := i + 1; j < len(s) && digits < 3 && s[j] >= '0' && s[j] <= '9'; j++ {
+					val = val*10 + int(s[j]-'0')
+					digits++
+				}
+				if val <= 255 {
+					b.WriteByte(byte(val))
+					i += 1 + digits
+					continue
+				}
+			}
+			if decodeNum && lang != LangLua && nx >= '0' && nx <= '7' {
+				val, digits := 0, 0
+				for j := i + 1; j < len(s) && digits < 3 && s[j] >= '0' && s[j] <= '7'; j++ {
+					next := val*8 + int(s[j]-'0')
+					if next > 255 {
+						break
+					}
+					val = next
+					digits++
+				}
+				b.WriteByte(byte(val))
+				i += 1 + digits
 				continue
 			}
 			i += 2
@@ -208,6 +263,12 @@ func miscLex(lang Language, s string) []miscTok {
 					toks = append(toks, miscTok{kind: mtPunct, text: two, line: line})
 					i += 2
 					continue
+				case ".=":
+					if lang == LangPHP {
+						toks = append(toks, miscTok{kind: mtPunct, text: two, line: line})
+						i += 2
+						continue
+					}
 				}
 			}
 			toks = append(toks, miscTok{kind: mtPunct, text: s[i : i+1], line: line})
@@ -227,10 +288,14 @@ func miscTrimNL(toks []miscTok) []miscTok {
 	return toks
 }
 
-func miscSplitArgs(toks []miscTok, open int) ([][]miscTok, int) {
+func (m *miscWalker) splitArgs(toks []miscTok, open int) ([][]miscTok, int) {
 	var args [][]miscTok
-	depth, start := 0, open+1
+	depth, start, steps := 0, open+1, 0
 	for i := open + 1; i < len(toks); i++ {
+		steps++
+		if steps&255 == 0 && !m.spend(256) {
+			return nil, -1
+		}
 		if toks[i].kind != mtPunct {
 			continue
 		}
@@ -239,6 +304,9 @@ func miscSplitArgs(toks []miscTok, open int) ([][]miscTok, int) {
 			depth++
 		case ")", "]", "}":
 			if depth == 0 && toks[i].text == ")" {
+				if rem := steps & 255; rem > 0 && !m.spend(rem) {
+					return nil, -1
+				}
 				if i > start {
 					args = append(args, miscTrimNL(toks[start:i]))
 				}
@@ -254,22 +322,68 @@ func miscSplitArgs(toks []miscTok, open int) ([][]miscTok, int) {
 			}
 		}
 	}
+	if rem := steps & 255; rem > 0 {
+		m.spend(rem)
+	}
 	return nil, -1
 }
 
+func (m *miscWalker) splitTopCommas(toks []miscTok) [][]miscTok {
+	if !m.spend(len(toks)) {
+		return nil
+	}
+	var out [][]miscTok
+	depth, start := 0, 0
+	for i, t := range toks {
+		if t.kind != mtPunct {
+			continue
+		}
+		switch t.text {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth > 0 {
+				depth--
+			}
+		case ",":
+			if depth == 0 {
+				out = append(out, miscTrimNL(toks[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if start < len(toks) {
+		out = append(out, miscTrimNL(toks[start:]))
+	}
+	return out
+}
+
 func (m *miscWalker) evalExpr(expr []miscTok) (string, bool) {
+	if m.limited {
+		return "", false
+	}
 	expr = miscTrimNL(expr)
 	for len(expr) >= 2 && expr[0].kind == mtPunct && expr[0].text == "(" && expr[len(expr)-1].kind == mtPunct && expr[len(expr)-1].text == ")" {
-		if _, cl := miscSplitArgs(expr, 0); cl == len(expr)-1 {
+		if !m.spend(len(expr)) {
+			return "", false
+		}
+		if _, cl := m.splitArgs(expr, 0); cl == len(expr)-1 {
 			expr = miscTrimNL(expr[1 : len(expr)-1])
 		} else {
 			break
 		}
 	}
-	if len(expr) == 0 {
+	if len(expr) == 0 || m.limited || !m.spend(len(expr)) {
 		return "", false
 	}
-	if op := map[Language]string{LangPHP: ".", LangLua: ".."}[m.lang]; op != "" {
+	var op string
+	switch m.lang {
+	case LangPHP:
+		op = "."
+	case LangLua:
+		op = ".."
+	}
+	if op != "" {
 		depth := 0
 		for i, t := range expr {
 			if t.kind != mtPunct {
@@ -283,8 +397,11 @@ func (m *miscWalker) evalExpr(expr []miscTok) (string, bool) {
 			case op:
 				if depth == 0 {
 					l, lok := m.evalExpr(expr[:i])
+					if !lok || m.limited {
+						return "", false
+					}
 					r, rok := m.evalExpr(expr[i+1:])
-					if lok && rok && len(l)+len(r) <= MaxBodyBytes {
+					if rok && len(l)+len(r) <= MaxBodyBytes {
 						return l + r, true
 					}
 					return "", false
@@ -325,26 +442,32 @@ func (m *miscWalker) evalExpr(expr []miscTok) (string, bool) {
 		return sb.String(), true
 	}
 	if expr[0].kind == mtIdent && len(expr) >= 3 && expr[1].kind == mtPunct && expr[1].text == "(" {
-		if args, cl := miscSplitArgs(expr, 1); cl == len(expr)-1 {
-			if m.lang == LangPHP && len(args) >= 1 {
-				if lit, ok := m.evalExpr(args[0]); ok {
-					switch strings.ToLower(expr[0].text) {
-					case "base64_decode":
-						return decodeBase64Literal(lit)
-					case "hex2bin":
+		switch m.lang {
+		case LangPHP:
+			fn := strings.ToLower(expr[0].text)
+			if fn == "base64_decode" || fn == "hex2bin" {
+				if args, cl := m.splitArgs(expr, 1); cl == len(expr)-1 && len(args) >= 1 {
+					if lit, ok := m.evalExpr(args[0]); ok {
+						if fn == "base64_decode" {
+							return decodeBase64Literal(lit)
+						}
 						return decodeHexLiteral(lit)
 					}
 				}
-			} else if m.lang == LangR && expr[0].text == "paste0" {
-				var sb strings.Builder
-				for _, a := range args {
-					v, ok := m.evalExpr(a)
-					if !ok || sb.Len()+len(v) > MaxBodyBytes {
-						return "", false
+			}
+		case LangR:
+			if expr[0].text == "paste0" {
+				if args, cl := m.splitArgs(expr, 1); cl == len(expr)-1 {
+					var sb strings.Builder
+					for _, a := range args {
+						v, ok := m.evalExpr(a)
+						if !ok || m.limited || sb.Len()+len(v) > MaxBodyBytes {
+							return "", false
+						}
+						sb.WriteString(v)
 					}
-					sb.WriteString(v)
+					return sb.String(), true
 				}
-				return sb.String(), true
 			}
 		}
 	}
@@ -352,9 +475,14 @@ func (m *miscWalker) evalExpr(expr []miscTok) (string, bool) {
 }
 
 func (m *miscWalker) findStmtEnd(start int) int {
-	depth := 0
+	depth, steps := 0, 0
 	for i := start; i < len(m.toks); i++ {
+		steps++
+		if steps&255 == 0 && !m.spend(256) {
+			return start
+		}
 		if m.toks[i].kind == mtNewline && depth == 0 {
+			m.spend(steps & 255)
 			return i
 		}
 		if m.toks[i].kind == mtPunct {
@@ -363,23 +491,54 @@ func (m *miscWalker) findStmtEnd(start int) int {
 				depth++
 			case ")", "]", "}":
 				if depth == 0 {
+					m.spend(steps & 255)
 					return i
 				}
 				depth--
 			case ";":
 				if depth == 0 {
+					m.spend(steps & 255)
 					return i
 				}
 			}
 		}
 	}
+	m.spend(steps & 255)
 	return len(m.toks)
+}
+
+func (m *miscWalker) evalPHPList(expr []miscTok) ([]string, bool) {
+	expr = miscTrimNL(expr)
+	var elems [][]miscTok
+	if len(expr) >= 2 && expr[0].kind == mtPunct && expr[0].text == "[" && expr[len(expr)-1].kind == mtPunct && expr[len(expr)-1].text == "]" {
+		elems = m.splitTopCommas(expr[1 : len(expr)-1])
+	} else if len(expr) >= 3 && expr[0].kind == mtIdent && strings.EqualFold(expr[0].text, "array") && expr[1].kind == mtPunct && expr[1].text == "(" {
+		if a, cl := m.splitArgs(expr, 1); cl == len(expr)-1 {
+			elems = a
+		} else {
+			return nil, false
+		}
+	} else {
+		return nil, false
+	}
+	out := make([]string, 0, len(elems))
+	for _, el := range elems {
+		if len(el) == 0 {
+			continue
+		}
+		s, ok := m.evalExpr(el)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
 }
 
 func (m *miscWalker) evalRVec(expr []miscTok) ([]string, bool) {
 	expr = miscTrimNL(expr)
 	if len(expr) >= 3 && expr[0].kind == mtIdent && expr[0].text == "c" && expr[1].kind == mtPunct && expr[1].text == "(" {
-		if args, cl := miscSplitArgs(expr, 1); cl == len(expr)-1 {
+		if args, cl := m.splitArgs(expr, 1); cl == len(expr)-1 {
 			out := make([]string, 0, len(args))
 			for _, a := range args {
 				s, ok := m.evalExpr(a)

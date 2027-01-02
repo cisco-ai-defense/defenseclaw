@@ -96,11 +96,18 @@ func (a *cgJSAnalyzer) checkCallPass2(call *gotreesitter.Node) {
 	}
 	args := a.callArgs(argsNode)
 	switch a.typ(fn) {
+	case "import":
+		if len(args) > 0 {
+			if s, ok := a.staticString(args[0]); ok && cgJSCanonicalModule(s) == "child_process" {
+				a.col.addNode("CG-EXEC-001", call)
+			}
+		}
 	case "identifier":
 		name := nodeText(fn, a.src)
 		target := a.aliases[name]
 		if name == "eval" || name == "Function" || name == "exec" || name == "system" ||
-			strings.HasPrefix(target, "child_process.exec") {
+			strings.HasPrefix(target, "child_process.exec") ||
+			((target == "child_process.spawn" || target == "child_process.spawnSync") && a.hasShellTrueOption(args)) {
 			a.col.addNode("CG-EXEC-001", call)
 		}
 		if (name == "query" || name == "execute") && len(args) > 0 && a.isDynamicSQL(args[0]) {
@@ -116,10 +123,8 @@ func (a *cgJSAnalyzer) checkCallPass2(call *gotreesitter.Node) {
 		obj, prop := a.memberParts(fn)
 		switch prop {
 		case "eval", "Function":
-			if u := cgUnwrapParens(obj, a.lang); u != nil && a.typ(u) == "identifier" {
-				if r := nodeText(u, a.src); r == "globalThis" || r == "window" || r == "global" {
-					a.col.addNode("CG-EXEC-001", call)
-				}
+			if a.isGlobalObject(obj) {
+				a.col.addNode("CG-EXEC-001", call)
 			}
 		case "exec":
 			if !a.isProvenRegExpReceiver(obj) {
@@ -127,6 +132,10 @@ func (a *cgJSAnalyzer) checkCallPass2(call *gotreesitter.Node) {
 			}
 		case "execSync", "execFile", "execFileSync":
 			if a.isModuleExpr(obj, "child_process") {
+				a.col.addNode("CG-EXEC-001", call)
+			}
+		case "spawn", "spawnSync":
+			if a.isModuleExpr(obj, "child_process") && a.hasShellTrueOption(args) {
 				a.col.addNode("CG-EXEC-001", call)
 			}
 		case "query", "execute":
@@ -144,9 +153,14 @@ func (a *cgJSAnalyzer) checkCallPass2(call *gotreesitter.Node) {
 		}
 	case "subscript_expression":
 		obj, idx := cgFields2(fn, a.lang, "object", "index")
-		if key, ok := a.staticString(idx); ok &&
-			(key == "exec" || (cgJSChildProcessExecMembers[key] && a.isModuleExpr(obj, "child_process"))) {
-			a.col.addNode("CG-EXEC-001", call)
+		if key, ok := a.staticString(idx); ok {
+			switch {
+			case key == "exec",
+				cgJSChildProcessExecMembers[key] && a.isModuleExpr(obj, "child_process"),
+				(key == "eval" || key == "Function") && a.isGlobalObject(obj),
+				(key == "spawn" || key == "spawnSync") && a.isModuleExpr(obj, "child_process") && a.hasShellTrueOption(args):
+				a.col.addNode("CG-EXEC-001", call)
+			}
 		}
 	}
 }
@@ -307,4 +321,45 @@ func (a *cgJSAnalyzer) callArgs(argsNode *gotreesitter.Node) []*gotreesitter.Nod
 		}
 	}
 	return out
+}
+
+func (a *cgJSAnalyzer) hasShellTrueOption(args []*gotreesitter.Node) bool {
+	for i := 1; i < len(args) && i <= 2; i++ {
+		opt := cgUnwrapParens(args[i], a.lang)
+		if opt == nil || a.typ(opt) != "object" {
+			continue
+		}
+		for _, c := range opt.Children() {
+			if c == nil || a.typ(c) != "pair" {
+				continue
+			}
+			k, v := cgFields2(c, a.lang, "key", "value")
+			if k == nil || v == nil {
+				continue
+			}
+			keyName := ""
+			switch a.typ(k) {
+			case "property_identifier", "identifier":
+				keyName = nodeText(k, a.src)
+			case "string", "template_string":
+				if s, ok := a.staticString(k); ok {
+					keyName = s
+				}
+			}
+			if keyName != "shell" {
+				continue
+			}
+			v = cgUnwrapParens(v, a.lang)
+			if v == nil {
+				continue
+			}
+			if a.typ(v) == "true" {
+				return true
+			}
+			if s, ok := a.staticString(v); ok && s != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

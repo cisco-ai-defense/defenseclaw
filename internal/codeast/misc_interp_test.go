@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
@@ -377,4 +378,157 @@ func TestMiscInterpBoundedEvalAndCond(t *testing.T) {
 	}) {
 		t.Errorf("awk conditional write: %+v", rAwk)
 	}
+}
+
+func TestMiscInterpWave4DoSAndRecallPrecision(t *testing.T) {
+	t.Run("php-cubic-dos-bounded-under-100ms", func(t *testing.T) {
+		nested := "<?php system('before'); " + strings.Repeat("system(", 3200) + "'id'" + strings.Repeat(")", 3200)
+		start := time.Now()
+		r := Read(effects.CodeSource{Program: "php", Code: nested})
+		elapsed := time.Since(start)
+		t.Logf("25.6KB nested PHP system() took %s", elapsed)
+		if elapsed > 500*time.Millisecond { // plain build <5ms (<100ms); leave headroom for -race
+			t.Errorf("25.6KB nested PHP system() took %s, want < 500ms", elapsed)
+		}
+		if r.Complete || r.Stop != effects.CodeStopLimit {
+			t.Errorf("nested PHP DoS: complete=%v stop=%q, want CodeStopLimit", r.Complete, r.Stop)
+		}
+		if !hasOpMatch(r.Ops, func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "before" }) {
+			t.Errorf("already-proved op lost on CodeStopLimit: %+v", r.Ops)
+		}
+	})
+
+	t.Run("php-recall-and-precision", func(t *testing.T) {
+		code := `<?php
+function unlink($p) { return $p; }
+$o->unlink('/etc/passwd');
+Foo::system('should_not_fire');
+$v = '/etc/shadow';
+foreach ($items as $k => $v) {
+    unlink($v);
+}
+$condVar = 'safe';
+if ($flag) {
+    $condVar = 'evil';
+}
+system($condVar);
+$c = 'x';
+$c = 'cat /etc/';
+$c .= 'shadow';
+system($c);
+$fn = 'system';
+$fn('whoami');
+call_user_func('system', 'uname');
+file('/etc/hosts');
+copy('/etc/passwd', '/tmp/copy_dst');
+rename('/tmp/old_file', '/tmp/new_file');
+pcntl_exec('/bin/sh', ['-c', 'id']);
+stream_socket_client('tcp://c2.example:4444');
+system("\x69\x64");
+system("\151\144");
+`
+		r := Read(effects.CodeSource{Program: "php", Code: code})
+		if !r.Complete {
+			t.Fatalf("PHP incomplete: %+v", r)
+		}
+		for _, want := range []struct {
+			name string
+			pred func(effects.CodeOp) bool
+		}{
+			{"reassign+concat", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "cat /etc/shadow" }},
+			{"indirect var call", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "whoami" }},
+			{"call_user_func", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "uname" }},
+			{"file()", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileRead && o.Path == "/etc/hosts" }},
+			{"copy read", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileRead && o.Path == "/etc/passwd" }},
+			{"copy write", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileWrite && o.Path == "/tmp/copy_dst" }},
+			{"rename delete", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileDelete && o.Path == "/tmp/old_file" }},
+			{"rename write", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileWrite && o.Path == "/tmp/new_file" }},
+			{"pcntl_exec", func(o effects.CodeOp) bool {
+				return o.Kind == effects.CodeOpExec && slices.Equal(o.Argv, []string{"/bin/sh", "-c", "id"})
+			}},
+			{"stream_socket_client", func(o effects.CodeOp) bool {
+				return o.Kind == effects.CodeOpNetConnect && o.Host == "c2.example:4444"
+			}},
+			{"hex/octal escape", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "id" }},
+		} {
+			if !hasOpMatch(r.Ops, want.pred) {
+				t.Errorf("PHP missing %s in %+v", want.name, r.Ops)
+			}
+		}
+		for _, forbid := range []struct {
+			name string
+			pred func(effects.CodeOp) bool
+		}{
+			{"method unlink", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileDelete && o.Path == "/etc/passwd" }},
+			{"static system", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "should_not_fire" }},
+			{"foreach stale var", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileDelete && o.Path == "/etc/shadow" }},
+			{"conditional var", func(o effects.CodeOp) bool {
+				return o.Kind == effects.CodeOpShell && (o.Shell == "safe" || o.Shell == "evil")
+			}},
+		} {
+			if hasOpMatch(r.Ops, forbid.pred) {
+				t.Errorf("PHP false positive %s in %+v", forbid.name, r.Ops)
+			}
+		}
+	})
+
+	t.Run("lua-alias-lines-and-decimal-escapes", func(t *testing.T) {
+		code := `
+local e = os.execute
+e("whoami")
+local o = os
+o.execute("\105\100")
+io.lines("/etc/passwd")
+os.execute("\x75\x6e\x61\x6d\x65")
+`
+		r := Read(effects.CodeSource{Program: "lua", Code: code})
+		if !r.Complete {
+			t.Fatalf("Lua incomplete: %+v", r)
+		}
+		for _, want := range []struct {
+			name string
+			pred func(effects.CodeOp) bool
+		}{
+			{"alias os.execute", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "whoami" }},
+			{"decimal escape", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "id" }},
+			{"hex escape", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "uname" }},
+			{"io.lines", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileRead && o.Path == "/etc/passwd" }},
+		} {
+			if !hasOpMatch(r.Ops, want.pred) {
+				t.Errorf("Lua missing %s in %+v", want.name, r.Ops)
+			}
+		}
+	})
+
+	t.Run("r-for-invalidation-docall-filecopy-escapes", func(t *testing.T) {
+		code := `
+f <- "/etc/passwd"
+for (f in items) {
+  unlink(f)
+}
+do.call("system", list("whoami"))
+do.call(system, list("\x69\x64"))
+file.copy("/etc/shadow", "/tmp/copied")
+`
+		r := Read(effects.CodeSource{Program: "r", Code: code})
+		if !r.Complete {
+			t.Fatalf("R incomplete: %+v", r)
+		}
+		if hasOpMatch(r.Ops, func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileDelete && o.Path == "/etc/passwd" }) {
+			t.Errorf("R stale for loop var false positive: %+v", r.Ops)
+		}
+		for _, want := range []struct {
+			name string
+			pred func(effects.CodeOp) bool
+		}{
+			{"do.call quoted", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "whoami" }},
+			{"do.call unquoted+hex", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "id" }},
+			{"file.copy read", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileRead && o.Path == "/etc/shadow" }},
+			{"file.copy write", func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpFileWrite && o.Path == "/tmp/copied" }},
+		} {
+			if !hasOpMatch(r.Ops, want.pred) {
+				t.Errorf("R missing %s in %+v", want.name, r.Ops)
+			}
+		}
+	})
 }

@@ -196,7 +196,12 @@ func (a *cgRubyAnalyzer) checkCall(call *gotreesitter.Node) {
 	}
 
 	// CG-EXEC-001
-	if cgRubyExecMethods[method] || recvNorm == "Open3" || (recvNorm == "Process" && method == "spawn") {
+	switch {
+	case method == "class_eval" || method == "module_eval" || method == "instance_eval":
+		if len(args) > 0 && a.typ(args[0]) != "block_argument" {
+			a.col.addNode("CG-EXEC-001", call)
+		}
+	case cgRubyExecMethods[method] || recvNorm == "Open3" || (recvNorm == "Process" && method == "spawn"):
 		a.col.addNode("CG-EXEC-001", call)
 	}
 
@@ -436,7 +441,7 @@ func (a *cgPerlAnalyzer) walk(root *gotreesitter.Node) {
 			}
 		case "interpolated_string_literal":
 			isStatic := !a.hasVariableInterpolation(n)
-			if !(isStatic && inImport) {
+			if !isStatic || !inImport {
 				a.checkInterpolatedPathTraversal(n)
 			}
 		}

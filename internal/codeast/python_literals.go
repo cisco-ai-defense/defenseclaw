@@ -6,6 +6,7 @@ package codeast
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -488,17 +489,40 @@ func (p *pyProgram) subscript(kids []*gotreesitter.Node, ctx pyCtx) pyValue {
 func (p *pyProgram) slice(obj pyValue, n *gotreesitter.Node, ctx pyCtx) pyValue {
 	bounds, colons := [2]int64{0, int64(len(obj.items))}, 0
 	known := obj.kind == pySeq
+	var hasStart, hasStop bool
+	var step pyValue
 	for _, c := range p.kids(n) {
 		if !c.IsNamed() {
 			colons++
 			continue
 		}
 		v := p.visit(c, ctx)
+		switch colons {
+		case 0:
+			hasStart = true
+		case 1:
+			hasStop = true
+		case 2:
+			step = v
+		}
 		if v.kind != pyInt || v.n < 0 || colons > 1 || colons == 1 && obj.open {
 			known = false
 			continue
 		}
 		bounds[colons] = min(v.n, int64(len(obj.items)))
+	}
+	if obj.kind == pyStr && colons == 2 && !hasStart && !hasStop && step.kind == pyInt && step.n == -1 {
+		if strings.Contains(obj.s, pyHome) || !p.spend(len(obj.s)) {
+			return pyValue{}
+		}
+		if obj.raw {
+			b := []byte(obj.s)
+			slices.Reverse(b)
+			return pyValue{kind: pyStr, raw: true, decoded: obj.decoded, s: string(b)}
+		}
+		r := []rune(obj.s)
+		slices.Reverse(r)
+		return pyValue{kind: pyStr, decoded: obj.decoded, s: string(r)}
 	}
 	if !known || colons > 1 || bounds[0] > bounds[1] {
 		return pyValue{}

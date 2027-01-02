@@ -181,3 +181,27 @@ func TestCodeGuardASTRubyDeserAndPerlCryptoExtensions(t *testing.T) {
 		t.Fatalf("perl CG-CRYPTO-001 locations = %v, want [hash.pl:2 hash.pl:3] (all=%+v)", plCryptoLines, plFindings)
 	}
 }
+
+func TestCodeGuardASTSupportsMTSAndCTS(t *testing.T) {
+	s := &scanner.CodeGuardScanner{}
+	for _, ext := range []string{".mts", ".cts"} {
+		if !scanner.IsCodeFile(ext) {
+			t.Fatalf("IsCodeFile(%q) = false, want true", ext)
+		}
+		file := "mod" + ext
+		clean := "const re: RegExp = /^ok$/;\nexport const m = re.exec(input);\n"
+		if findings := s.ScanContent(file, clean); len(findings) != 0 {
+			t.Errorf("%s clean RegExp.exec fired: %+v", file, findings)
+		}
+		unsafe := "import crypto from 'node:crypto';\neval(code);\ncrypto.createHash('md5');\ndb.query(`SELECT * FROM t WHERE id = ${id}`);\nfetch((url));\n"
+		found := map[string]bool{}
+		for _, f := range s.ScanContent(file, unsafe) {
+			found[f.RuleID] = true
+		}
+		for _, rule := range []string{"CG-EXEC-001", "CG-CRYPTO-001", "CG-SQL-001", "CG-NET-001"} {
+			if !found[rule] {
+				t.Errorf("%s missing %s (found=%v)", file, rule, found)
+			}
+		}
+	}
+}

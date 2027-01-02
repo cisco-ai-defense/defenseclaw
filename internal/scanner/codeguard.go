@@ -276,7 +276,7 @@ var codeExtensions = map[string]bool{
 	".java": true, ".rb": true, ".php": true, ".sh": true,
 	".bash": true, ".zsh": true,
 	".ps1": true, ".psm1": true, ".bat": true, ".cmd": true,
-	".mjs": true, ".cjs": true, ".jsx": true, ".tsx": true,
+	".mjs": true, ".cjs": true, ".jsx": true, ".tsx": true, ".mts": true, ".cts": true,
 	".yaml": true, ".yml": true, ".json": true, ".xml": true,
 	".c": true, ".cpp": true, ".h": true, ".rs": true,
 	".pl": true, ".pm": true,
@@ -427,7 +427,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Unsafe command execution",
 		pattern:     lazyregexp.New(`(?i)(os\.system|subprocess\.call|exec\(|child_process\.exec|eval\(|system\()`),
 		remediation: "Use parameterized execution or an allowlist of commands",
-		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".php", ".pl", ".pm"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".rb", ".php", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-EXEC-002",
@@ -443,7 +443,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Outbound HTTP request to variable URL",
 		pattern:     lazyregexp.New(`(?i)(requests\.(get|post|put|delete)|urllib\.request\.urlopen|fetch\(|http\.Get)\s*\(`),
 		remediation: "Validate and allowlist outbound URLs",
-		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".go"},
 	},
 	{
 		id:          "CG-DESER-001",
@@ -459,7 +459,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Potential SQL injection (string formatting in query)",
 		pattern:     lazyregexp.New(`(?i)(execute|cursor\.execute|query)\s*\(\s*(f["']|["'].*%s|["'].*\+)`),
 		remediation: "Use parameterized queries with bind variables",
-		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".php", ".java", ".pl", ".pm"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".rb", ".php", ".java", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-CRYPTO-001",
@@ -467,7 +467,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Weak cryptographic algorithm (MD5/SHA1)",
 		pattern:     lazyregexp.New(`(?i)(hashlib\.md5|hashlib\.sha1|MD5\.Create|SHA1\.Create|crypto\.createHash\(['"]md5|crypto\.createHash\(['"]sha1|Digest::MD5|Digest::SHA1|Digest::SHA::sha1)`),
 		remediation: "Use SHA-256 or stronger; see codeguard-0-additional-cryptography",
-		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".go", ".rb", ".pl", ".pm"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".java", ".go", ".rb", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-PATH-001",

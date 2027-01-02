@@ -80,7 +80,12 @@ var perlKnownBuiltins = map[string]struct{}{
 	"x": {}, "xor": {}, "y": {},
 }
 
-func extractPerlDepth(src effects.CodeSource, timeoutMicros uint64, depth int) effects.CodeReading {
+func extractPerlDepth(src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
+	defer func() {
+		if recover() != nil {
+			reading = effects.CodeReading{Language: LangPerl.String(), Stop: effects.CodeStopUnread}
+		}
+	}()
 	srcBytes := []byte(src.Code)
 	tree, stop := parse(LangPerl, srcBytes, timeoutMicros)
 	if tree != nil {

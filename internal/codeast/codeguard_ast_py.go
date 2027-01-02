@@ -21,6 +21,8 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
 
 var cgPythonASTBackedRules = map[string]bool{
@@ -28,10 +30,22 @@ var cgPythonASTBackedRules = map[string]bool{
 	"CG-SQL-001": true, "CG-CRYPTO-001": true, "CG-PATH-001": true,
 }
 
+const cgPyMaxDotted = 16
+
 var cgPyExecTargets = map[string]bool{
 	"os.system": true, "os.popen": true, "subprocess.call": true,
-	"eval": true, "builtins.eval": true, "exec": true, "builtins.exec": true,
+	"subprocess.getoutput": true, "subprocess.getstatusoutput": true,
+	"asyncio.create_subprocess_shell": true,
+	"eval":                            true, "builtins.eval": true, "exec": true, "builtins.exec": true,
 	"system": true,
+}
+
+var cgPyDeserTargets = map[string]bool{
+	"pickle.load": true, "pickle.loads": true, "pickle.Unpickler": true,
+	"_pickle.load": true, "_pickle.loads": true, "_pickle.Unpickler": true,
+	"cPickle.load": true, "cPickle.loads": true, "cPickle.Unpickler": true,
+	"marshal.load": true, "marshal.loads": true,
+	"yaml.unsafe_load": true, "yaml.unsafe_load_all": true,
 }
 
 var cgPySafeYAMLLoaders = map[string]bool{
@@ -60,6 +74,13 @@ type cgPyAnalyzer struct {
 }
 
 func analyzeCodeGuardPython(content string) CodeGuardASTResult {
+	if stop := codeGuardPreflight([]byte(content)); stop != StopNone {
+		return CodeGuardASTResult{}
+	}
+	content, _, dec := pyDecode(content, true)
+	if dec != effects.CodeStopNone {
+		return CodeGuardASTResult{}
+	}
 	src := []byte(content)
 	if stop := codeGuardPreflight(src); stop != StopNone {
 		return CodeGuardASTResult{}
@@ -370,10 +391,10 @@ func (a *cgPyAnalyzer) recordFromImport(n *gotreesitter.Node) {
 	}
 }
 
-func (a *cgPyAnalyzer) resolveTarget(n *gotreesitter.Node) string {
+func (a *cgPyAnalyzer) dottedParts(n *gotreesitter.Node) ([]string, bool) {
 	n = cgUnwrapParens(n, a.lang)
 	if n == nil {
-		return ""
+		return nil, false
 	}
 	var rev []string
 	for cur := n; cur != nil; {
@@ -384,30 +405,55 @@ func (a *cgPyAnalyzer) resolveTarget(n *gotreesitter.Node) string {
 		case "attribute":
 			obj, attr := cgFields2(cur, a.lang, "object", "attribute")
 			if attr == nil {
-				return ""
+				return nil, false
 			}
 			rev = append(rev, a.ident(attr))
-			cur = obj
+			if len(rev) >= cgPyMaxDotted {
+				return nil, false
+			}
+			cur = cgUnwrapParens(obj, a.lang)
 		default:
-			return ""
+			return nil, false
 		}
 	}
 	if len(rev) == 0 {
-		return ""
+		return nil, false
 	}
 	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
 		rev[i], rev[j] = rev[j], rev[i]
 	}
-	for end := len(rev); end >= 1; end-- {
-		prefix := strings.Join(rev[:end], ".")
+	return rev, true
+}
+
+func (a *cgPyAnalyzer) spelledName(n *gotreesitter.Node) string {
+	parts, ok := a.dottedParts(n)
+	if !ok {
+		return ""
+	}
+	if len(parts) >= 2 {
+		parts[0] = cgPyCanonicalModule(parts[0])
+	}
+	return strings.Join(parts, ".")
+}
+
+func (a *cgPyAnalyzer) resolveTarget(n *gotreesitter.Node) string {
+	parts, ok := a.dottedParts(n)
+	if !ok {
+		return ""
+	}
+	for end := len(parts); end >= 1; end-- {
+		prefix := strings.Join(parts[:end], ".")
 		if mapped, ok := a.aliases[prefix]; ok {
-			if end == len(rev) {
+			if end == len(parts) {
 				return mapped
 			}
-			return mapped + "." + strings.Join(rev[end:], ".")
+			return mapped + "." + strings.Join(parts[end:], ".")
 		}
 	}
-	return strings.Join(rev, ".")
+	if len(parts) >= 2 {
+		parts[0] = cgPyCanonicalModule(parts[0])
+	}
+	return strings.Join(parts, ".")
 }
 
 func (a *cgPyAnalyzer) walk(root *gotreesitter.Node) {
@@ -462,6 +508,13 @@ func (a *cgPyAnalyzer) walk(root *gotreesitter.Node) {
 			a.col.addNode("CG-EXEC-001", n)
 		case "call":
 			a.checkCall(n)
+		case "attribute":
+			if f.parentTyp != "call" && f.parentTyp != "attribute" {
+				if f.parentTyp != "parenthesized_expression" || f.grandParent == nil ||
+					a.typ(f.grandParent) != "call" || cgField(f.grandParent, a.lang, "function") != f.parent {
+					a.checkReference(n)
+				}
+			}
 		case "string":
 			if !cgHasChildType(n, a.lang, "interpolation") {
 				if f.parentTyp == "module" || f.parentTyp == "block" ||
@@ -532,26 +585,51 @@ func (a *cgPyAnalyzer) extractCallArgs(argsNode *gotreesitter.Node) ([]*gotreesi
 	return pos, kw
 }
 
+func (a *cgPyAnalyzer) checkReference(n *gotreesitter.Node) {
+	target := a.resolveTarget(n)
+	spelled := a.spelledName(n)
+	check := func(name string) {
+		switch name {
+		case "os.system", "os.popen", "subprocess.call",
+			"subprocess.getoutput", "subprocess.getstatusoutput",
+			"asyncio.create_subprocess_shell":
+			a.col.addNode("CG-EXEC-001", n)
+		case "hashlib.md5", "hashlib.sha1":
+			a.col.addNode("CG-CRYPTO-001", n)
+		default:
+			if cgPyDeserTargets[name] {
+				a.col.addNode("CG-DESER-001", n)
+			}
+		}
+	}
+	check(target)
+	if spelled != target {
+		check(spelled)
+	}
+}
+
 func (a *cgPyAnalyzer) checkCall(call *gotreesitter.Node) {
 	fnNode, argsNode := cgFields2(call, a.lang, "function", "arguments")
 	if fnNode == nil {
 		return
 	}
 	target := a.resolveTarget(fnNode)
+	spelled := a.spelledName(fnNode)
+	method := a.callMethodName(fnNode, target)
 	pos, kw := a.extractCallArgs(argsNode)
 
-	if cgPyExecTargets[target] {
+	if cgPyExecTargets[target] || (spelled != "system" && cgPyExecTargets[spelled]) || (method == "system" && target != "platform.system") {
 		a.col.addNode("CG-EXEC-001", call)
 	}
-	if strings.HasPrefix(target, "subprocess.") {
+	if strings.HasPrefix(target, "subprocess.") || strings.HasPrefix(spelled, "subprocess.") {
 		if shellVal, ok := kw["shell"]; ok && a.isTruthyShellArg(shellVal) {
 			a.col.addNode("CG-EXEC-002", call)
 		}
 	}
-	switch target {
-	case "pickle.load", "pickle.loads", "marshal.load", "marshal.loads", "yaml.unsafe_load", "yaml.unsafe_load_all":
+	switch {
+	case cgPyDeserTargets[target] || cgPyDeserTargets[spelled]:
 		a.col.addNode("CG-DESER-001", call)
-	case "yaml.load", "yaml.load_all":
+	case target == "yaml.load" || target == "yaml.load_all" || spelled == "yaml.load" || spelled == "yaml.load_all":
 		loader := kw["Loader"]
 		if loader == nil && len(pos) >= 2 {
 			loader = pos[1]
@@ -560,10 +638,10 @@ func (a *cgPyAnalyzer) checkCall(call *gotreesitter.Node) {
 			a.col.addNode("CG-DESER-001", call)
 		}
 	}
-	if a.isWeakHashCall(target, pos, kw) && !a.isUsedForSecurityFalse(kw) {
+	if (a.isWeakHashCall(target, pos, kw) || (spelled != target && a.isWeakHashCall(spelled, pos, kw))) && !a.isUsedForSecurityFalse(kw) {
 		a.col.addNode("CG-CRYPTO-001", call)
 	}
-	if method := a.callMethodName(fnNode, target); cgPySQLMethods[method] {
+	if cgPySQLMethods[method] {
 		var q *gotreesitter.Node
 		switch {
 		case len(pos) > 0:
@@ -596,7 +674,8 @@ func (a *cgPyAnalyzer) callMethodName(fnNode *gotreesitter.Node, resolved string
 		}
 		return resolved
 	}
-	if a.typ(fnNode) == "attribute" {
+	fnNode = cgUnwrapParens(fnNode, a.lang)
+	if fnNode != nil && a.typ(fnNode) == "attribute" {
 		if attr := cgField(fnNode, a.lang, "attribute"); attr != nil {
 			return a.ident(attr)
 		}
@@ -638,7 +717,10 @@ func (a *cgPyAnalyzer) isSafeYAMLLoaderRef(n *gotreesitter.Node, safeBaseOnly ma
 		return cgPySafeYAMLLoaders[a.resolveTarget(n)]
 	}
 	root := n
-	for root != nil && a.typ(root) == "attribute" {
+	for steps := 0; root != nil && a.typ(root) == "attribute"; steps++ {
+		if steps >= cgPyMaxDotted {
+			return false
+		}
 		root = cgField(root, a.lang, "object")
 	}
 	if root != nil && a.typ(root) == "identifier" {

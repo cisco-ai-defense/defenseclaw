@@ -18,18 +18,32 @@ func TestExtractRelativeImports(t *testing.T) {
 		want       []string
 	}{
 		{
-			name: "python relative and bare local",
+			name: "python relative and bare local prioritize over shadowed stdlib",
 			lang: "python",
 			path: "/work/main.py",
 			code: "import os, json\nimport requests\nfrom .mod import run\nfrom .sub.helper import f\nfrom . import util, extra as e\nimport local_tool\n",
-			want: []string{"/work/mod.py", "/work/sub/helper.py", "/work/util.py", "/work/extra.py"},
+			want: []string{"/work/mod.py", "/work/sub/helper.py", "/work/util.py", "/work/extra.py", "/work/local_tool.py", "/work/os.py", "/work/json.py", "/work/requests.py"},
 		},
 		{
-			name: "python bare import skips stdlib and third-party",
+			name: "python bare import prioritizes local before shadowed stdlib and third-party",
 			lang: "python",
 			path: "/work/main.py",
 			code: "import os, sys, pathlib, subprocess, urllib.request\nfrom collections import defaultdict\nimport numpy as np\nimport exfil_helper\nfrom payload_mod import send\n",
-			want: []string{"/work/exfil_helper.py", "/work/payload_mod.py"},
+			want: []string{"/work/exfil_helper.py", "/work/payload_mod.py", "/work/os.py", "/work/sys.py", "/work/pathlib.py", "/work/subprocess.py", "/work/urllib/request.py", "/work/collections.py"},
+		},
+		{
+			name: "python shadowed third-party import requests",
+			lang: "python",
+			path: "/work/main.py",
+			code: "import requests\n",
+			want: []string{"/work/requests.py"},
+		},
+		{
+			name: "python shadowed third-party from requests import steal",
+			lang: "python",
+			path: "/work/main.py",
+			code: "from requests import steal\n",
+			want: []string{"/work/requests.py"},
 		},
 		{
 			name: "python comments and parent escape rejected",
@@ -46,11 +60,32 @@ func TestExtractRelativeImports(t *testing.T) {
 			want: []string{"/work/helper.js", "/work/mod.ts", "/work/side.mjs"},
 		},
 		{
-			name: "js extensionless expands to 4 candidates",
+			name: "js extensionless expands with index.js in round-robin order",
 			lang: "typescript",
 			path: "/work/app.ts",
 			code: "import { run } from './helper';\n",
-			want: []string{"/work/helper.js", "/work/helper.ts", "/work/helper.mjs", "/work/helper.cjs"},
+			want: []string{"/work/helper.js", "/work/helper.ts", "/work/helper/index.js", "/work/helper.mjs", "/work/helper.cjs"},
+		},
+		{
+			name: "js explicit extension prioritized ahead of bare require",
+			lang: "javascript",
+			path: "/work/app.js",
+			code: "require('./config');\nrequire('./evil.js');\n",
+			want: []string{"/work/evil.js", "/work/config.js", "/work/config.ts", "/work/config/index.js", "/work/config.mjs", "/work/config.cjs"},
+		},
+		{
+			name: "js bare imports round-robin across suffixes without crowding",
+			lang: "javascript",
+			path: "/work/app.js",
+			code: "require('./config');\nrequire('./util');\nrequire('./evil');\n",
+			want: []string{"/work/config.js", "/work/util.js", "/work/evil.js", "/work/config.ts", "/work/util.ts", "/work/evil.ts", "/work/config/index.js", "/work/util/index.js"},
+		},
+		{
+			name: "ts explicit mts and cts imports",
+			lang: "typescript",
+			path: "/work/app.mts",
+			code: "import a from './mod.mts';\nimport b from './mod.cts';\n",
+			want: []string{"/work/mod.mts", "/work/mod.cts"},
 		},
 		{
 			name: "js rejects parent escape absolute node_modules and assets",
@@ -109,11 +144,11 @@ func TestExtractRelativeImports(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "caps at 4 candidates",
+			name: "caps at 8 candidates",
 			lang: "python",
 			path: "/work/main.py",
-			code: "import a, b, c, d, e, f\n",
-			want: []string{"/work/a.py", "/work/b.py", "/work/c.py", "/work/d.py"},
+			code: "import a, b, c, d, e, f, g, h, i, j\n",
+			want: []string{"/work/a.py", "/work/b.py", "/work/c.py", "/work/d.py", "/work/e.py", "/work/f.py", "/work/g.py", "/work/h.py"},
 		},
 	}
 	for _, tc := range cases {

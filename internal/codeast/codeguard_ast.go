@@ -58,13 +58,18 @@ type CodeGuardASTResult struct {
 // extensions. Unsupported extensions, encoding anomalies, syntax errors, and
 // resource limit stops return Handled: false so the caller fails closed to
 // regex scanning.
-func AnalyzeCodeGuard(ext, content string) CodeGuardASTResult {
+func AnalyzeCodeGuard(ext, content string) (res CodeGuardASTResult) {
+	defer func() {
+		if recover() != nil {
+			res = CodeGuardASTResult{}
+		}
+	}()
 	switch strings.ToLower(strings.TrimSpace(ext)) {
 	case ".py":
 		return analyzeCodeGuardPython(content)
 	case ".js", ".mjs", ".cjs", ".jsx":
 		return analyzeCodeGuardJS(LangJavaScript, content)
-	case ".ts":
+	case ".ts", ".mts", ".cts":
 		return analyzeCodeGuardJS(LangTypeScript, content)
 	case ".tsx":
 		return analyzeCodeGuardJS(LangTSX, content)
