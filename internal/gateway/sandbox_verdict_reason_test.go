@@ -346,15 +346,17 @@ func TestSandboxHookBlockCarriesPlainReason(t *testing.T) {
 
 // A steered block in a sandbox keeps the sentences the sandbox parsers read
 // and carries its steering after them: on the wire, in the harness output
-// and in the manager's decision, for both harnesses. With steering off the
+// and in the manager's decision, for each kind of harness. With steering off the
 // answer is the sandbox's own, and a block that failed closed names no
 // steering.
 func TestSandboxBlockCarriesSteeringAfterItsSentence(t *testing.T) {
 	steeringTestHome(t)
 	entry := builtinSteeringEntry(t, "STEER-RECURSIVE-DELETE")
-	for _, tc := range []struct{ name, path, field string }{
-		{"claudecode", "/api/v1/claude-code/hook", "claude_code_output"},
-		{"codex", "/api/v1/codex/hook", "codex_output"},
+	for _, tc := range []struct{ name, path, event, field string }{
+		{"claudecode", "/api/v1/claude-code/hook", "PreToolUse", "claude_code_output.hookSpecificOutput.permissionDecisionReason"},
+		{"codex", "/api/v1/codex/hook", "PreToolUse", "codex_output.hookSpecificOutput.permissionDecisionReason"},
+		{"amp", "/api/v1/amp/hook", "tool.call", "reason"},
+		{"opencode", "/api/v1/opencode/hook", "tool.execute.before", "hook_output.reason"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answer := func(enabled bool) (reason, harness, decision string) {
@@ -365,20 +367,23 @@ func TestSandboxBlockCarriesSteeringAfterItsSentence(t *testing.T) {
 				generation := steeringGeneration(t, f.api.scannerCfg, tc.name)
 				f.api.SetGenerationSource(func() *Generation { return generation })
 				token, headers := f.claudeTok, []string(nil)
-				if tc.name == "codex" {
+				switch tc.name {
+				case "codex":
 					token = f.codexTok
 					headers = []string{"X-DefenseClaw-Hook-Event", "PreToolUse", "X-DefenseClaw-Hook-Contract", "codex-hooks-v1"}
+				case "amp":
+					_, token = f.mint(t, "dc-amp-steer", "amp", "0.0.1785334225", "amp-plugin-v1", "")
+				case "opencode":
+					_, token = f.mint(t, "dc-opencode-steer", "opencode", "2.1.4", "opencode-hooks-v2", "")
 				}
-				body, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "session_id": "sess-steer", "tool_name": "Bash",
+				body, _ := json.Marshal(map[string]any{"hook_event_name": tc.event, "session_id": "sess-steer", "tool_name": "Bash",
 					"tool_input": map[string]any{"command": steeringDeleteCommand}, "tool_use_id": "toolu_steer", "cwd": "/work/app"})
 				rec := f.do(t, http.MethodPost, tc.path, token, string(body), headers...)
 				var resp map[string]interface{}
 				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK || resp["action"] != "block" {
 					t.Fatalf("answer %d %s: %v", rec.Code, rec.Body.String(), err)
 				}
-				out, _ := resp[tc.field].(map[string]interface{})
-				specific, _ := out["hookSpecificOutput"].(map[string]interface{})
-				harness, _ = specific["permissionDecisionReason"].(string)
+				harness = answerValues(t, rec.Body.String())[tc.field]
 				decisions, _ := obs.take()
 				if len(decisions) != 1 {
 					t.Fatalf("decisions = %+v", decisions)

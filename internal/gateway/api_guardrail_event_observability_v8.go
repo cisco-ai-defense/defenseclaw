@@ -35,6 +35,8 @@ type apiGuardrailEventV8Facts struct {
 	meta       llmEventMeta
 	identity   AgentIdentity
 	acp        *acpEvaluationV8Context
+	// steeringIDs name the steering a blocked ACP prompt's answer carried.
+	steeringIDs []string
 }
 
 type acpEvaluationV8Context struct {
@@ -197,6 +199,7 @@ func (a *APIServer) emitGuardrailEventV8(ctx context.Context, facts apiGuardrail
 			DefenseClawAcpSurface:               optionalACPFact(facts.acp, func(value *acpEvaluationV8Context) string { return value.surface }),
 			DefenseClawAcpProfile:               optionalACPFact(facts.acp, func(value *acpEvaluationV8Context) string { return value.profile }),
 			DefenseClawAcpProtocolVersion:       optionalACPFact(facts.acp, func(_ *acpEvaluationV8Context) string { return acp.SchemaVersion }),
+			DefenseClawHookSteeringIds:          hookDecisionV8RuleIDs(facts.steeringIDs),
 		}
 		agentIdentityV8FactsForTraffic(ctx, facts.identity).applyTo(&input)
 		// The verified account behind the evaluation, as the hook decision

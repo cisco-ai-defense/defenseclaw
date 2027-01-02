@@ -312,7 +312,7 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 	}
 	// gateways are those of each connector in tc.cause, by their configuration.
 	gateways := map[string]map[string]*agentGateway{}
-	for _, connector := range []string{"codex", "claudecode", "cursor"} {
+	for _, connector := range []string{"codex", "claudecode", "cursor", "amp", "opencode"} {
 		gateways[connector] = map[string]*agentGateway{}
 		for name, setup := range map[string]struct {
 			enabled   bool
@@ -385,6 +385,11 @@ func TestMalformedHookEventRefusalCarriesItsSteering(t *testing.T) {
 			map[string]string{"codex": beforeTool}},
 		{"another event than the bound one", "PreToolUse", `{"hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"ls"}}`,
 			map[string]string{"codex": unbound}, map[string]string{"codex": beforeTool}},
+		// These two plugins read only the refusal's status.
+		{"a session that is a number", "", `{"hook_event_name":"tool.call","cwd":"/repo","session_id":7,"tool_name":"shell_command"}`,
+			map[string]string{"amp": "malformed hook event: invalid_field_type"}, nil},
+		{"a session that is a number", "", `{"hook_event_name":"tool.execute.before","cwd":"/repo","session_id":7,"tool_name":"shell"}`,
+			map[string]string{"opencode": "malformed hook event: invalid_field_type"}, nil},
 		{"a session start", "SessionStart", `{"hook_event_name":"SessionStart","cwd":"/repo","session_id":"a","session_id":"b"}`,
 			map[string]string{"codex": ambiguous, "claudecode": ambiguous}, nil},
 		{"a compaction", "PreCompact", `{"hook_event_name":"PreCompact","cwd":"/repo","session_id":"a","session_id":"b"}`,

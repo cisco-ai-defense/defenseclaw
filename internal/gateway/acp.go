@@ -331,6 +331,7 @@ func (a *APIServer) handleACPEvaluate(w http.ResponseWriter, r *http.Request) {
 	if reportOnly {
 		verdict.RawAction, verdict.WouldBlock = "block", true
 	}
+	verdict.steering = a.acpPromptSteering(ctx, agent.ConnectorID, req, verdict)
 	result := acp.Verdict{
 		Action: verdict.Action, RawAction: verdict.RawAction, Severity: verdict.Severity,
 		Reason: verdict.Reason, WouldBlock: verdict.WouldBlock, FailMode: acpProfileFailMode(profile, mode),
@@ -348,7 +349,7 @@ func (a *APIServer) handleACPEvaluate(w http.ResponseWriter, r *http.Request) {
 		}
 		ruleIDs := scanner.TopRuleIDs(ruleFindingsToInspect(verdict.DetailedFindings, ""), 8)
 		a.recordACPEvaluationV8(recordCtx, req, result, verdict.Findings, ruleIDs,
-			agent.ConnectorID, profileName, time.Since(started))
+			agent.ConnectorID, profileName, time.Since(started), verdict.steering.EntryIDs...)
 		return evaluation
 	}
 	if len(verdict.DetailedFindings) > 0 {
@@ -369,6 +370,23 @@ func (a *APIServer) handleACPEvaluate(w http.ResponseWriter, r *http.Request) {
 		result.Reason = acpWithheldOutputReason(result.Reason)
 	}
 	a.writeJSON(w, http.StatusOK, result)
+}
+
+// acpPromptSteering is the steering of verdict when it blocks a prompt. The
+// editor shows the person the reason, which the guard cuts at
+// acp.MaxBlockReasonBytes, so steering that would not fit whole is left out.
+func (a *APIServer) acpPromptSteering(ctx context.Context, connector string, req acp.Evaluation, verdict *ToolInspectVerdict) steeringResult {
+	if req.Direction != acp.ClientToAgent || req.Surface != acp.SurfacePrompt || verdict.Action != guardrailActionBlock {
+		return steeringResult{}
+	}
+	steering := a.steeringFor(ctx, connector, steerPromptBlock, verdict, sinkPolicyFor(ctx, verdict.RedactionEnabled))
+	if steering.Sentence == "" {
+		return steeringResult{}
+	}
+	if len(applySteeringSentence(verdict.sanitizeForResponse(false).Reason, "", steering)) > acp.MaxBlockReasonBytes {
+		return steeringResult{}
+	}
+	return steering
 }
 
 // acpProfileFailMode is the Verdict.FailMode of profile in mode: its
@@ -661,7 +679,7 @@ func acpTraceTargetType(req acp.Evaluation) string {
 // "UNKNOWN-<rule id>" (GAP-1946).
 func (a *APIServer) recordACPEvaluationV8(
 	ctx context.Context, req acp.Evaluation, verdict acp.Verdict, findings, ruleIDs []string,
-	connector, profile string, elapsed time.Duration,
+	connector, profile string, elapsed time.Duration, steeringIDs ...string,
 ) {
 	action := strings.ToLower(strings.TrimSpace(verdict.Action))
 	if action == "confirm" {
@@ -694,6 +712,7 @@ func (a *APIServer) recordACPEvaluationV8(
 		client: req.ClientID, agent: req.AgentID, method: req.Method,
 		direction: string(req.Direction), surface: string(req.Surface), profile: profile,
 	}
+	facts.steeringIDs = steeringIDs
 	_ = a.emitGuardrailEventV8(ctx, facts)
 }
 

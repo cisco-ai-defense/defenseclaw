@@ -410,18 +410,18 @@ def test_text_that_is_not_utf_8_is_refused_in_json_too(steer, option) -> None:
 
 
 def test_a_connector_the_gateway_does_not_steer_is_refused(steer) -> None:
-    steer.write(connectors={"codex": {}, "opencode": {}})
+    steer.write(connectors={"codex": {}, "zeptoclaw": {}})
     before = steer.path.read_bytes()
     for args in (
         ("enable",), ("enable", "STEER-ENV-FILE"), ("disable", "STEER-SUDO"), ("list",),
         ("add", "STEER-SUDO", "--instead", SUDO_TEXT),
     ):
-        said = steer(*args, "--connector", "opencode", code=1)
-        assert "DefenseClaw doesn't steer OpenCode." in said and "Codex" not in said
+        said = steer(*args, "--connector", "zeptoclaw", code=1)
+        assert "DefenseClaw doesn't steer ZeptoClaw." in said and "Codex" not in said
     assert steer.path.read_bytes() == before
     # Turning it on everywhere works, and names the agent that stays without it.
     steer.gateway.switches = {}
-    assert "Steering is on for every steered agent. Blocks stay the same. DefenseClaw doesn't steer OpenCode." in steer("enable")
+    assert "Steering is on for every steered agent. Blocks stay the same. DefenseClaw doesn't steer ZeptoClaw." in steer("enable")
 
 
 def test_advice_for_an_agent_without_a_session_note_says_it_does_nothing(steer) -> None:
@@ -650,9 +650,9 @@ def status(steer, monkeypatch):
 
 
 def test_status_shows_steering_per_connector(steer, status, monkeypatch) -> None:
-    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": {}, "opencode": {}})
-    steer.gateway.wire["scopes"].append({"connector": "opencode", "profile": "", "set": None, "on": True})
-    assert status.steering() == {"codex": "on", "claudecode": "off", "opencode": "off"}
+    steer.write({"steering_enabled": True}, connectors={"codex": {}, "claudecode": {}, "zeptoclaw": {}})
+    steer.gateway.wire["scopes"].append({"connector": "zeptoclaw", "profile": "", "set": None, "on": True})
+    assert status.steering() == {"codex": "on", "claudecode": "off", "zeptoclaw": "off"}
     monkeypatch.setattr(cmd_guardrail, "_terminal_width", lambda: 120)
     header, _rule, *rows = [line.split() for line in status().splitlines() if line.startswith("      ")]
     assert header[-1] == "Steer" and [row[-1] for row in rows if row[0] == "Codex"] == ["on"]
@@ -712,11 +712,11 @@ def test_status_names_a_profile_with_its_own_switch(steer, status) -> None:
 
 
 def test_status_never_offers_steering_for_an_agent_that_has_none(steer, status) -> None:
-    steer.write(connectors={"opencode": {}})
-    assert status.line() == status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
-    steer.write(connectors={"codex": {}, "opencode": {}})
-    assert status.line() == f"off - {TURN_ON}'. DefenseClaw doesn't steer OpenCode."
-    assert status.line("--connector", "opencode") == "off. DefenseClaw doesn't steer OpenCode."
+    steer.write(connectors={"zeptoclaw": {}})
+    assert status.line() == status.line("--connector", "zeptoclaw") == "off. DefenseClaw doesn't steer ZeptoClaw."
+    steer.write(connectors={"codex": {}, "zeptoclaw": {}})
+    assert status.line() == f"off - {TURN_ON}'. DefenseClaw doesn't steer ZeptoClaw."
+    assert status.line("--connector", "zeptoclaw") == "off. DefenseClaw doesn't steer ZeptoClaw."
 
 
 def test_status_with_no_connector_says_what_the_config_sets(steer, status, monkeypatch) -> None:

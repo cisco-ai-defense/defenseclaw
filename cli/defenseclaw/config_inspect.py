@@ -382,7 +382,10 @@ def steering_change(rows: Iterable[SteeringScope], on: bool) -> tuple[list[Steer
 # The connectors the gateway steers (steeredHookBlocks) and those whose sessions start with the
 # session note (sessionNoteConnectors), both in internal/gateway, for an answer it isn't asked for.
 STEERED_CONNECTORS = frozenset(
-    {"antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro"}
+    {
+        "amp", "antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro", "openclaw",
+        "opencode",
+    }
 )
 SESSION_NOTE_CONNECTORS = frozenset({"claudecode", "codex"})
 

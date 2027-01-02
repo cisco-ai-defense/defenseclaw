@@ -832,8 +832,9 @@ func (s *proxyState) reject(msg Message, direction Direction) {
 	}
 }
 
-// maxBlockReasonBytes bounds the policy reason echoed to the editor.
-const maxBlockReasonBytes = 512
+// MaxBlockReasonBytes bounds the policy reason echoed to the editor. The
+// guard cuts a longer one.
+const MaxBlockReasonBytes = 512
 
 // evaluationUnavailableReason is what the editor sees for a frame the guard
 // refused because the gateway did not answer its evaluation. Only that frame
@@ -1023,8 +1024,8 @@ func (s *proxyState) noticeUnchecked(opts ProxyOptions, direction Direction, msg
 
 func boundedBlockReason(reason string) string {
 	reason = strings.TrimSpace(reason)
-	if len(reason) > maxBlockReasonBytes {
-		reason = strings.ToValidUTF8(reason[:maxBlockReasonBytes], "") + "..."
+	if len(reason) > MaxBlockReasonBytes {
+		reason = strings.ToValidUTF8(reason[:MaxBlockReasonBytes], "") + "..."
 	}
 	return reason
 }

@@ -76,7 +76,7 @@ func TestRecordSteeringOffAnswers(t *testing.T) {
 	}
 }
 
-var identityConnectors = []string{"claudecode", "codex", "cursor", "copilot", "devin", "hermes", "antigravity", "kiro"}
+var identityConnectors = []string{"claudecode", "codex", "cursor", "copilot", "devin", "hermes", "antigravity", "kiro", "amp", "opencode"}
 
 func steeringOffAnswersFile(connector string) string {
 	return filepath.Join("testdata", "steering_off_"+connector+"_answers.jsonl")
@@ -201,7 +201,8 @@ func (h identityHook) with(what, text string, fields map[string]any) identityCas
 
 // identityHookAgent is a hook agent's events: tools and prompts are the ones
 // it can refuse, the first of each taking the cases an event does not change,
-// and results and starts (a session's or a turn's) the ones it cannot.
+// and results and starts (a session's or a turn's) the ones it cannot. Amp
+// can refuse a result too.
 type identityHookAgent struct {
 	tools, prompts, results, starts []identityHook
 }
@@ -307,6 +308,20 @@ var identityHookAgents = func() map[string]identityHookAgent {
 		return surface("v3", connector.KiroHookSurfaceV3, on(kiro, event, own))
 	}
 
+	amp := fields{"session_id": "T-1", "thread_id": "T-1", "turn_id": "M-1", "message_id": "M-1",
+		"agent_name": "amp", "agent_type": "amp", "executor_kind": "local", "cwd": "/repo"}
+	opencode := fields{"session_id": "ses_1", "cwd": "/repo", "load_heartbeat": true}
+	// opencodeCall is a tool event of OpenCode's plugin.
+	opencodeCall := func(own fields) fields {
+		maps.Copy(own, fields{"tool_name": "shell", "tool_call_id": "call-1", "turn_id": "msg_1", "agent_name": "build",
+			"arguments_authoritative": true, "mcp_identity_status": "not_mcp"})
+		return own
+	}
+	opencodeEvent := func(event string, own fields) fields {
+		maps.Copy(own, fields{"event_type": event, "source_event_id": "evt_1", "event": fields{"sessionID": "ses_1"}})
+		return own
+	}
+
 	return map[string]identityHookAgent{
 		"cursor": {
 			tools: []identityHook{
@@ -381,6 +396,34 @@ var identityHookAgents = func() map[string]identityHookAgent {
 			results: []identityHook{kiroV3("PostToolUse", output("execute_bash", "tool_response", func(text string) any {
 				return fields{"success": true, "result": []any{fields{"text": text}}}
 			}))},
+		},
+		"amp": {
+			tools: []identityHook{on(amp, "tool.call", func(text string) fields {
+				return fields{"tool_call_id": "call-1", "tool_name": "shell_command", "tool_input": fields{"command": text}, "delegation_boundary": false}
+			})},
+			// Amp cannot refuse a prompt: the answer is a note for the model.
+			prompts: []identityHook{on(amp, "agent.start", prompt)},
+			results: []identityHook{on(amp, "tool.result", func(text string) fields {
+				return fields{"tool_call_id": "call-1", "tool_name": "shell_command", "tool_input": fields{"command": "cat notes.txt"},
+					"tool_response": text, "status": "done", "error": ""}
+			})},
+			starts: []identityHook{on(amp, "session.start", none)},
+		},
+		"opencode": {
+			tools: []identityHook{on(opencode, "tool.execute.before", func(text string) fields {
+				return opencodeCall(fields{"tool_input": fields{"command": text}})
+			})},
+			// OpenCode's plugin reports a prompt and a result, and refuses neither.
+			prompts: []identityHook{on(opencode, "session.prompt", func(text string) fields {
+				return opencodeEvent("session.prompt", fields{"prompt": text})
+			})},
+			results: []identityHook{on(opencode, "tool.execute.after", func(text string) fields {
+				result := fields{"opencode_v2_status": "completed", "output": fields{"exit": 0}, "content": []any{fields{"type": "text", "text": text}}}
+				return opencodeCall(fields{"tool_input": fields{"command": "cat notes.txt"}, "tool_response": result, "tool_result": result})
+			})},
+			starts: []identityHook{on(opencode, "session.created", func(string) fields {
+				return opencodeEvent("session.created", fields{})
+			})},
 		},
 	}
 }()

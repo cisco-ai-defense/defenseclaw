@@ -297,8 +297,8 @@ var steeringEchoReaders = map[string]func(t *testing.T, cfg *config.Config, cont
 // No judge but PII's, and no AI Defense, reads steering text a steered
 // connector's agent repeats, on any lane that reaches one; the agent's own
 // words still reach it. The rules read what was sent, as the load-time lint keeps steering text
-// from tripping them. A connector steering is not on for yet, the proxy's and
-// OpenClaw's, sends its readers the text as it is until it is added.
+// from tripping them. The proxy's connector is not steered, so its readers get
+// the text as it is.
 func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 	steeringTestHome(t)
 	for name, read := range steeringEchoReaders {
@@ -306,11 +306,11 @@ func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 			if off := read(t, steeringEchoConfig(false), steeringEchoContent); !strings.Contains(off, steeringEchoInstead) {
 				t.Fatalf("control: with steering off the reader did not get the text, so the test proves nothing:\n%.600s", off)
 			}
-			if connector := steeringEchoConnector(name); steeredHookBlocks[connector] == nil {
+			if steeringEchoConnector(name) == steeringProxyConnector {
 				if on := read(t, steeringEchoConfig(true), steeringEchoContent); !strings.Contains(on, steeringEchoInstead) {
-					t.Fatalf("steering_enabled changed what the reader of unsteered %s got:\n%.600s", connector, on)
+					t.Fatalf("steering_enabled changed what the unsteered proxy's reader got:\n%.600s", on)
 				}
-				steerConnector(t, connector)
+				steerConnector(t, steeringProxyConnector)
 			}
 			on := read(t, steeringEchoConfig(true), steeringEchoContent)
 			if strings.Contains(on, steeringEchoInstead) {
@@ -329,7 +329,6 @@ func TestSteeringEchoIsStrippedFromEveryJudgeAndAIDefenseRead(t *testing.T) {
 func TestPIIJudgeReadsSteeringTextAsSent(t *testing.T) {
 	steeringTestHome(t)
 	steerConnector(t, steeringProxyConnector)
-	steerConnector(t, "openclaw")
 	inspect := func(strategy, direction, prefix string) func(*testing.T, *config.Config, *LLMJudge, string) {
 		return func(t *testing.T, cfg *config.Config, judge *LLMJudge, content string) {
 			g := NewGuardrailInspector("local", nil, judge)
@@ -466,7 +465,6 @@ func TestSteeringStripNeverChangesWhatACallRuns(t *testing.T) {
 		}
 	})
 	t.Run("OpenClaw judge", func(t *testing.T) {
-		steerConnector(t, "openclaw")
 		effects := map[bool]string{}
 		for _, enabled := range []bool{false, true} {
 			effects[enabled] = callEffectsOf(openClawToolCallJudgeRead(t, steeringTestConfig(&enabled), command))

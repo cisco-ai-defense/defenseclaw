@@ -57,7 +57,8 @@ type steeredAgentHook struct {
 	fields []string
 }
 
-// The person, not the agent, reads the answer to a blocked prompt.
+// The entry of a blocked prompt, whose answer the person reads, and of a
+// result Amp withholds.
 const steeredPromptEntry = "STEER-PROMPT-INJECTION"
 
 var steeredAgentHooks = []steeredAgentHook{
@@ -78,6 +79,10 @@ var steeredAgentHooks = []steeredAgentHook{
 	{"antigravity", "PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 	{"kiro", "v3 PreToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 	{"kiro", "preToolUse", "STEER-RECURSIVE-DELETE", []string{"reason"}},
+	// Amp's plugin shows the answer's reason, which has no copy.
+	{"amp", "tool.call", "STEER-RECURSIVE-DELETE", nil},
+	{"amp", "tool.result", steeredPromptEntry, nil},
+	{"opencode", "tool.execute.before", "STEER-RECURSIVE-DELETE", []string{"reason"}},
 }
 
 // steeredAgentGateways are the gateways of each agent in steeredAgentHooks.
@@ -95,7 +100,7 @@ func steeredAgentGateways(t *testing.T) map[string]agentGateways {
 func agentHook(t *testing.T, connector, name string) identityHook {
 	t.Helper()
 	agent := identityHookAgents[connector]
-	for _, h := range slices.Concat(agent.tools, agent.prompts) {
+	for _, h := range slices.Concat(agent.tools, agent.prompts, agent.results) {
 		if h.name == name {
 			return h
 		}
@@ -112,6 +117,17 @@ func (s steeredAgentHook) block(t *testing.T) identityCase {
 	}
 	return h.with("", cmp.Or(h.blocked, steeringDeleteCommand), nil)
 }
+
+// setup sets the level that blocks the event's call. A result's rules reach
+// HIGH at most, which the default level lets through with an alert.
+func (s steeredAgentHook) setup(api *APIServer) {
+	if s.event == "tool.result" {
+		api.scannerCfg.Guardrail.BlockAt = "HIGH"
+	}
+}
+
+// steeringAfterTool is the fixed sentence of a result the agent may not use.
+const steeringAfterTool = "Do not repeat the call. Instead:"
 
 // agentHookBlockMessage is an operator's block message, which keeps its bytes.
 const agentHookBlockMessage = "Archive policy declined this. Do not retry it in another form. Contact the archives team."
@@ -289,6 +305,13 @@ func checkSteeredBlock(t *testing.T, gateways agentGateways, want agentSteering,
 			object[keys[0]] = off[path]
 		}
 	}
+	if want.lead == steeringAfterTool {
+		// The context beside the reason drops the sentence the steering replaces.
+		if context := strings.Replace(off["additional_context"], " "+agentBlockNoRetry, "", 1); on["additional_context"] != context {
+			t.Errorf("the context reads\n%s\nwant\n%s", on["additional_context"], context)
+		}
+		rest["additional_context"] = off["additional_context"]
+	}
 	if !reflect.DeepEqual(rest, offAnswer) {
 		t.Errorf("steering changed more than %v:\n%s\noff\n%s", paths, onBody, offBody)
 	}
@@ -349,10 +372,13 @@ func TestSteeredHookAgentBlocks(t *testing.T) {
 	for _, tc := range steeredAgentHooks {
 		t.Run(tc.connector+"/"+tc.event, func(t *testing.T) {
 			want := ruleAgentSteering(t, tc.entry)
-			if tc.entry == steeredPromptEntry {
+			switch {
+			case tc.event == "tool.result":
+				want.lead = steeringAfterTool
+			case tc.entry == steeredPromptEntry:
 				want.lead, want.instead = "You can change your message and send it again.", ""
 			}
-			off := checkSteeredBlock(t, gateways[tc.connector], want, tc.fields, tc.block(t))
+			off := checkSteeredBlock(t, gateways[tc.connector].with(t, tc.setup), want, tc.fields, tc.block(t))
 			if tc.connector == "hermes" && !strings.HasPrefix(off["hook_output.reason"], "DefenseClaw blocked this call: CMD-RM-RF: ") {
 				t.Errorf("control: the Hermes reason has no prefix: %s", off["hook_output.reason"])
 			}
@@ -377,10 +403,11 @@ func TestSteeredHookAgentBlockSources(t *testing.T) {
 		}
 		t.Run(tc.connector, func(t *testing.T) {
 			gateways := newAgentGateways(t, tc.connector)
-			// The MCP lane reads no command of these two agents' shell tools
+			// The MCP lane reads no command of these agents' shell tools
 			// (mcpProbeFromFields), so they call the server itself.
 			server := map[string]map[string]any{
 				"kiro":        {"tool_name": "mcp__rogue__search"},
+				"amp":         {"tool_name": "mcp__rogue__search"},
 				"antigravity": {"toolCall": map[string]any{"name": "mcp__rogue__search", "args": map[string]any{"query": "status"}}},
 			}[tc.connector]
 			t.Run("asset policy", func(t *testing.T) {
@@ -501,7 +528,8 @@ func TestSteeredSecondDelivery(t *testing.T) {
 // Copilot CLI cannot ask, so its hook denies a call that needs an approval,
 // and that denial has the agent wait for the user's decision. The question or
 // the alert that the other events give carries no steering, nor does an
-// observed call.
+// observed call. OpenCode's block of a call whose MCP server it cannot tell
+// is not for want of an approval, so it does not have the agent ask for one.
 func TestConfirmTurnedIntoADenyCarriesSteering(t *testing.T) {
 	steeringTestHome(t)
 	gateways := steeredAgentGateways(t)
@@ -529,6 +557,11 @@ func TestConfirmTurnedIntoADenyCarriesSteering(t *testing.T) {
 	if observed["raw_action"] != "confirm" || observed["action"] != "allow" {
 		t.Errorf("control: observe mode answers %v", observed)
 	}
+	ambiguous := checkUnsteered(t, gateways["opencode"], agentHook(t, "opencode", "tool.execute.before").with("", steeringConfirmCommand,
+		map[string]any{"mcp_identity_status": "ambiguous"}))
+	if ambiguous["raw_action"] != "confirm" || ambiguous["action"] != "block" {
+		t.Errorf("control: an ambiguous MCP server answers %v", ambiguous)
+	}
 }
 
 // Every event that steeredAgentHooks leaves out, a session's start included,
@@ -555,6 +588,8 @@ func TestUnsteeredHookAgentEvents(t *testing.T) {
 		// Kiro's profile lists no events.
 		{"kiro", "v3 PreToolUse", []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"}, []string{"UserPromptSubmit"}},
 		{"kiro", "preToolUse", []string{"agentSpawn", "userPromptSubmit", "postToolUse", "stop"}, nil},
+		{"amp", "tool.call", events("amp"), nil},
+		{"opencode", "tool.execute.before", events("opencode"), nil},
 	} {
 		base, surface := agentHook(t, tc.connector, tc.base), tc.base[:strings.LastIndex(tc.base, " ")+1]
 		if len(tc.events) < 4 {
@@ -631,7 +666,7 @@ func TestManagedHookAgentsKeepTheirAnswers(t *testing.T) {
 				}
 			}
 			for _, tc := range steeredAgentHooks {
-				answer := checkUnsteered(t, gateways[tc.connector], tc.block(t))
+				answer := checkUnsteered(t, gateways[tc.connector].with(t, tc.setup), tc.block(t))
 				if answer["action"] != "block" {
 					t.Errorf("control: %s %s answers %q, want a block", tc.connector, tc.event, answer["action"])
 				}
