@@ -62,7 +62,8 @@ type codeASTLane struct {
 	localScripts bool
 	// metrics is the runtime the readings of the call are counted in; nil, or
 	// one that gives none, counts nothing.
-	metrics func() hookLifecycleMetricV8Runtime
+	metrics      func() hookLifecycleMetricV8Runtime
+	writtenFiles []codeASTWrittenFile
 }
 
 // codeASTReading is the telemetry of one program text: closed tokens and a
@@ -129,6 +130,7 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logEvaluatorFault("code syntax-tree lane connector="+action.Connector, recovered)
+			lane.writtenFiles = nil
 			out = findings
 		}
 	}()
@@ -184,6 +186,7 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 		pass2.codeAST = &v2CodeASTPass{reader: reader.read, sessionFiles: bodies}
 		res = EvaluateV2Standalone(pass2)
 	}
+	lane.writtenFiles = reader.writes.files
 	if lane.metrics != nil && len(res.ExtractResult.CodeASTOutcomes) > 0 {
 		if runtime := lane.metrics(); runtime != nil {
 			recordCodeASTMetricsV8(ctx, runtime, action.Connector, lane.readings(res.ExtractResult.CodeASTOutcomes, reader))
@@ -639,10 +642,11 @@ func codeASTScriptRefs(req V2EvalRequest) []codeASTScriptRef {
 // number of readings the evaluation makes of the call, and keeps how long it
 // took. A fault of the reader is an unread text.
 type codeASTTimedReader struct {
-	inner effects.CodeReader
-	mu    sync.Mutex
-	seen  map[string]effects.CodeReading
-	took  map[codeASTTextKey]time.Duration
+	inner  effects.CodeReader
+	mu     sync.Mutex
+	seen   map[string]effects.CodeReading
+	took   map[codeASTTextKey]time.Duration
+	writes codeASTWriteCollector
 }
 
 // codeASTTextKey finds the duration of an outcome again.
@@ -660,9 +664,10 @@ func newCodeASTTimedReader(lane *codeASTLane, budget time.Duration) *codeASTTime
 		build = codeReaderOverride
 	}
 	return &codeASTTimedReader{
-		inner: build(codeast.ReaderOptions{LangEnabled: lane.langEnabled, MaxCallTime: budget}),
-		seen:  map[string]effects.CodeReading{},
-		took:  map[codeASTTextKey]time.Duration{},
+		inner:  build(codeast.ReaderOptions{LangEnabled: lane.langEnabled, MaxCallTime: budget}),
+		seen:   map[string]effects.CodeReading{},
+		took:   map[codeASTTextKey]time.Duration{},
+		writes: codeASTWriteCollector{enabled: lane.mode != config.CascadeLaneShadow},
 	}
 }
 
@@ -680,6 +685,7 @@ func (r *codeASTTimedReader) read(src effects.CodeSource) (reading effects.CodeR
 			reading = effects.CodeReading{Language: src.Program, Stop: effects.CodeStopUnread}
 		}
 		r.seen[key] = reading
+		r.writes.collect(src, reading)
 		r.took[codeASTTextKey{src.File, len(src.Code), src.Foreign, len(reading.Ops), len(reading.Dynamic), reading.Stop}] = time.Since(start)
 	}()
 	return r.inner(src)

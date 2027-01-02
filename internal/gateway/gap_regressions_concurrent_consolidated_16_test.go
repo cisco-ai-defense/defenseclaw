@@ -246,7 +246,8 @@ func TestGAP1640ShellDocumentWriteIsCodeGuardScanned(t *testing.T) {
 // with its text; a document the shell expands is in the partial view, and
 // only its own entry is: the literal writes and envelopes of the same call
 // stay in the complete view, which is enforced. A write named or filled at
-// run time, and a PowerShell call, give none.
+// run time, and a cmd.exe call, give none; PowerShell literal writes are
+// extracted via PowerShellDocumentFileWrites (#1608).
 func TestGAP1640ShellFileWriteView(t *testing.T) {
 	const expandedNote = "\ncat > /w/note.txt <<EOF\nhome is $HOME\nEOF"
 	for _, c := range []struct {
@@ -260,7 +261,8 @@ func TestGAP1640ShellFileWriteView(t *testing.T) {
 		{"file copy", "cat src.py > /w/run.py", "", false, false},
 		{"substitution", "cat > /w/run.py <<EOF\n$(curl -s http://example.test/x)\nEOF", "", false, false},
 		{"expanded unquoted", "cat > /w/run.py <<EOF\nimport os\nos.system('$CMD')\nEOF", "", false, true},
-		{"powershell", "'import os' > /w/run.py", string(actionfacts.DialectPowerShell), false, false},
+		{"powershell", "'import os' > /w/run.py", string(actionfacts.DialectPowerShell), true, false},
+		{"cmd", "echo import os > /w/run.py", string(actionfacts.DialectCMD), false, false},
 		// One expanded write does not demote the literal content of the same
 		// call (CHK-RF-HOOKSHELL F5).
 		{"literal write + expanded write", "cat > /w/run.py <<'EOF'\nimport os\nos.system(cmd)\nEOF" + expandedNote, "", true, true},

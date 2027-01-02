@@ -18,14 +18,17 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -117,38 +120,101 @@ func (s *CodeGuardScanner) ScanContent(filename, content string) []Finding {
 // a builtin rule ID.
 func (s *CodeGuardScanner) ScanContentWithProvenance(filename, content string) CodeGuardContentScan {
 	ext := filepath.Ext(filename)
-	var findings []Finding
-	rules := s.allRules()
-	receivers := newJSRegExpReceivers(ext)
+	findings := scanLinesWithRules(filename, ext, content, s.allRules())
+	return CodeGuardContentScan{findings: findings, complete: true}
+}
+
+func newCodeGuardFinding(filename string, r rule, lineNum int, description string) Finding {
+	ln := lineNum
+	return Finding{
+		ID:                  r.id,
+		Severity:            r.severity,
+		Title:               r.title,
+		Description:         description,
+		Location:            fmt.Sprintf("%s:%d", filename, ln),
+		Remediation:         r.remediation,
+		Scanner:             "codeguard",
+		Tags:                []string{"codeguard"},
+		RuleID:              r.id,
+		Category:            codeguardRuleCategory(r.id),
+		LineNumber:          &ln,
+		codeGuardProvenance: r.provenance,
+	}
+}
+
+// scanLinesWithRules evaluates content against rules, delegating supported
+// builtin rules to the registered AST analyzer when available and falling back
+// to line-by-line regex scanning (fail-closed) whenever AST analysis is absent
+// or declines the file. Custom rules (even those reusing a builtin ID) always
+// run via regex.
+func scanLinesWithRules(filename, ext, content string, rules []rule) []Finding {
+	var astRes CodeGuardASTResult
+	if analyzer := loadCodeGuardASTAnalyzer(); analyzer != nil {
+		astRes = analyzer(ext, content)
+	}
+
+	regexRules := make([]rule, 0, len(rules))
+	for _, r := range rules {
+		if len(r.extensions) > 0 && !extMatch(ext, r.extensions) {
+			continue
+		}
+		if astRes.Handled && r.provenance.builtinRuleID != "" && astRes.ASTBackedRules[r.provenance.builtinRuleID] {
+			continue
+		}
+		regexRules = append(regexRules, r)
+	}
 
 	lines := strings.Split(content, "\n")
-	for lineNum, line := range lines {
-		receivers.observe(line)
-		for _, r := range rules {
-			if len(r.extensions) > 0 && !extMatch(ext, r.extensions) {
-				continue
-			}
-			if r.matches(line) {
-				ln := lineNum + 1
-				findings = append(findings, Finding{
-					ID:                  r.id,
-					Severity:            r.severity,
-					Title:               r.title,
-					Description:         strings.TrimSpace(line),
-					Location:            fmt.Sprintf("%s:%d", filename, lineNum+1),
-					Remediation:         r.remediation,
-					Scanner:             "codeguard",
-					Tags:                []string{"codeguard"},
-					RuleID:              r.id,
-					Category:            codeguardRuleCategory(r.id),
-					LineNumber:          &ln,
-					codeGuardProvenance: r.provenance,
-				})
+	var findings []Finding
+	if len(regexRules) > 0 {
+		for lineNum, rawLine := range lines {
+			line := strings.TrimSuffix(rawLine, "\r")
+			for _, r := range regexRules {
+				if r.matches(line) {
+					findings = append(findings, newCodeGuardFinding(filename, r, lineNum+1, strings.TrimSpace(line)))
+				}
 			}
 		}
 	}
 
-	return CodeGuardContentScan{findings: receivers.drop(findings), complete: true}
+	if astRes.Handled && len(astRes.Findings) > 0 {
+		regexCount := len(findings)
+		for _, af := range astRes.Findings {
+			r, ok := builtinRuleByID(af.RuleID)
+			if !ok {
+				continue
+			}
+			if len(r.extensions) > 0 && !extMatch(ext, r.extensions) {
+				continue
+			}
+			ln := af.Line
+			if ln < 1 {
+				ln = 1
+			}
+			desc := ""
+			if ln <= len(lines) {
+				desc = strings.TrimSpace(lines[ln-1])
+			}
+			if desc == "" {
+				desc = strings.TrimSpace(af.Description)
+			}
+			findings = append(findings, newCodeGuardFinding(filename, r, ln, desc))
+		}
+		if regexCount > 0 && len(findings) > regexCount {
+			sort.SliceStable(findings, func(i, j int) bool {
+				li, lj := 0, 0
+				if findings[i].LineNumber != nil {
+					li = *findings[i].LineNumber
+				}
+				if findings[j].LineNumber != nil {
+					lj = *findings[j].LineNumber
+				}
+				return li < lj
+			})
+		}
+	}
+
+	return findings
 }
 
 func (s *CodeGuardScanner) Scan(ctx context.Context, target string) (*ScanResult, error) {
@@ -213,6 +279,7 @@ var codeExtensions = map[string]bool{
 	".mjs": true, ".cjs": true, ".jsx": true, ".tsx": true,
 	".yaml": true, ".yml": true, ".json": true, ".xml": true,
 	".c": true, ".cpp": true, ".h": true, ".rs": true,
+	".pl": true, ".pm": true,
 }
 
 // IsCodeFile reports whether the given file extension is one CodeGuard
@@ -360,7 +427,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Unsafe command execution",
 		pattern:     lazyregexp.New(`(?i)(os\.system|subprocess\.call|exec\(|child_process\.exec|eval\(|system\()`),
 		remediation: "Use parameterized execution or an allowlist of commands",
-		extensions:  []string{".py", ".js", ".ts", ".rb", ".php"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".php", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-EXEC-002",
@@ -376,7 +443,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Outbound HTTP request to variable URL",
 		pattern:     lazyregexp.New(`(?i)(requests\.(get|post|put|delete)|urllib\.request\.urlopen|fetch\(|http\.Get)\s*\(`),
 		remediation: "Validate and allowlist outbound URLs",
-		extensions:  []string{".py", ".js", ".ts", ".go"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go"},
 	},
 	{
 		id:          "CG-DESER-001",
@@ -392,7 +459,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Potential SQL injection (string formatting in query)",
 		pattern:     lazyregexp.New(`(?i)(execute|cursor\.execute|query)\s*\(\s*(f["']|["'].*%s|["'].*\+)`),
 		remediation: "Use parameterized queries with bind variables",
-		extensions:  []string{".py", ".js", ".ts", ".rb", ".php", ".java"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".rb", ".php", ".java", ".pl", ".pm"},
 	},
 	{
 		id:          "CG-CRYPTO-001",
@@ -400,7 +467,7 @@ var builtinRules = codeOwnedBuiltinRules([]rule{
 		title:       "Weak cryptographic algorithm (MD5/SHA1)",
 		pattern:     lazyregexp.New(`(?i)(hashlib\.md5|hashlib\.sha1|MD5\.Create|SHA1\.Create|crypto\.createHash\(['"]md5|crypto\.createHash\(['"]sha1)`),
 		remediation: "Use SHA-256 or stronger; see codeguard-0-additional-cryptography",
-		extensions:  []string{".py", ".js", ".ts", ".java", ".go", ".rb"},
+		extensions:  []string{".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".java", ".go", ".rb"},
 	},
 	{
 		id:          "CG-PATH-001",
@@ -434,9 +501,30 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	defer f.Close()
 
 	ext := filepath.Ext(path)
-	var findings []Finding
+	var reader io.Reader = f
+	if loadCodeGuardASTAnalyzer() != nil {
+		if fi, serr := f.Stat(); serr == nil && fi.Mode().IsRegular() && fi.Size() <= codeGuardASTMaxFileBytes {
+			data, rerr := io.ReadAll(io.LimitReader(f, codeGuardASTMaxFileBytes+1))
+			if rerr != nil {
+				return nil, rerr
+			}
+			if len(data) <= codeGuardASTMaxFileBytes {
+				return scanLinesWithRules(path, ext, string(data), rules), nil
+			}
+			reader = io.MultiReader(bytes.NewReader(data), f)
+		}
+	}
 
-	sc := bufio.NewScanner(f)
+	applicable := make([]rule, 0, len(rules))
+	for _, r := range rules {
+		if len(r.extensions) > 0 && !extMatch(ext, r.extensions) {
+			continue
+		}
+		applicable = append(applicable, r)
+	}
+
+	var findings []Finding
+	sc := bufio.NewScanner(reader)
 	// Avarice F-2953: bufio.Scanner's default token size (64 KiB)
 	// makes a single oversized line stop scanning and silently
 	// hide every subsequent line from CodeGuard. Generated code
@@ -445,38 +533,18 @@ func scanFileWithRules(path string, rules []rule) ([]Finding, error) {
 	// scanner-invisible. Raise the buffer to 8 MiB which is well
 	// above any realistic source-line length.
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	receivers := newJSRegExpReceivers(ext)
 	lineNum := 0
 	for sc.Scan() {
 		lineNum++
 		line := sc.Text()
-		receivers.observe(line)
-
-		for _, r := range rules {
-			if len(r.extensions) > 0 && !extMatch(ext, r.extensions) {
-				continue
-			}
+		for _, r := range applicable {
 			if r.matches(line) {
-				ln := lineNum
-				findings = append(findings, Finding{
-					ID:                  r.id,
-					Severity:            r.severity,
-					Title:               r.title,
-					Description:         strings.TrimSpace(line),
-					Location:            fmt.Sprintf("%s:%d", path, lineNum),
-					Remediation:         r.remediation,
-					Scanner:             "codeguard",
-					Tags:                []string{"codeguard"},
-					RuleID:              r.id,
-					Category:            codeguardRuleCategory(r.id),
-					LineNumber:          &ln,
-					codeGuardProvenance: r.provenance,
-				})
+				findings = append(findings, newCodeGuardFinding(path, r, lineNum, strings.TrimSpace(line)))
 			}
 		}
 	}
 
-	return receivers.drop(findings), sc.Err()
+	return findings, sc.Err()
 }
 
 // RuleMeta exposes rule metadata for skill generation without leaking the
@@ -615,7 +683,7 @@ func parseSeverity(s string) Severity {
 
 func extMatch(ext string, exts []string) bool {
 	for _, e := range exts {
-		if ext == e {
+		if strings.EqualFold(ext, e) {
 			return true
 		}
 	}

@@ -1279,6 +1279,7 @@ func (a *APIServer) scanClaudeCodeEventFile(ctx context.Context, req claudeCodeH
 	if cfg := a.decisionConfig(ctx); cfg != nil {
 		rulesDir = cfg.Scanners.CodeGuard
 	}
+	ensureCodeGuardASTRegistered()
 	var result *scanner.ScanResult
 	if req.sandboxView != nil {
 		// The payload names a sandbox path (or a path under the mapped
@@ -1345,6 +1346,7 @@ func (a *APIServer) scanClaudeCodeChangedFiles(ctx context.Context, req claudeCo
 	if cfg := a.decisionConfig(ctx); cfg != nil {
 		rulesDir = cfg.Scanners.CodeGuard
 	}
+	ensureCodeGuardASTRegistered()
 	var results []*scanner.ScanResult
 	if req.sandboxView != nil {
 		results = sandboxCodeGuardScan(ctx, req.sandboxView, rulesDir, targets)
@@ -1663,6 +1665,7 @@ func (a *APIServer) scanClaudeCodeComponent(ctx context.Context, component, targ
 		if cfg := a.decisionConfig(ctx); cfg != nil {
 			rulesDir = cfg.Scanners.CodeGuard
 		}
+		ensureCodeGuardASTRegistered()
 		cg := scanner.NewCodeGuardScanner(rulesDir)
 		result, err = cg.Scan(scanCtx, target)
 	}

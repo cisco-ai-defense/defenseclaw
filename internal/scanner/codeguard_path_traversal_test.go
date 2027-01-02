@@ -116,3 +116,34 @@ func TestCodeGuardScansShellAndWindowsScriptFiles(t *testing.T) {
 		t.Errorf("a Markdown file was scanned as code: %v", got)
 	}
 }
+
+func TestCodeGuardPathTraversalASTCommentImmunityAndPerlSupport(t *testing.T) {
+	for _, ext := range []string{".pl", ".pm", ".PL", ".PM"} {
+		if !IsCodeFile(ext) {
+			t.Errorf("IsCodeFile(%q) = false, want true", ext)
+		}
+	}
+	s := &CodeGuardScanner{}
+	fires := func(filename, content string) bool {
+		for _, f := range s.ScanContent(filename, content) {
+			if f.RuleID == "CG-PATH-001" {
+				return true
+			}
+		}
+		return false
+	}
+	// Comments mentioning traversal must not fire under AST scanning.
+	for _, tc := range []struct{ file, content string }{
+		{"app.py", "# read ../../etc/passwd\nprint('ok')\n"},
+		{"app.js", "// ../../etc/passwd\nconst ok = 1;\n"},
+		{"app.rb", "# ../../etc/passwd\nputs 'ok'\n"},
+		{"app.pl", "# ../../etc/passwd\nrequire '../lib/Helper.pm';\n"},
+	} {
+		if fires(tc.file, tc.content) {
+			t.Errorf("CG-PATH-001 fired on comment/static-require in %s", tc.file)
+		}
+	}
+	if !fires("app.pl", "my $p = '../../etc/passwd';\n") {
+		t.Error("CG-PATH-001 did not fire on Perl path traversal")
+	}
+}

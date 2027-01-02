@@ -3725,6 +3725,7 @@ func (a *APIServer) scanCodexChangedFiles(ctx context.Context, req codexHookRequ
 	if req.sandboxView != nil {
 		results = sandboxCodeGuardScan(ctx, req.sandboxView, rulesDir, targets)
 	} else {
+		ensureCodeGuardASTRegistered()
 		cg := scanner.NewCodeGuardScanner(rulesDir)
 		for _, target := range targets {
 			result, err := cg.Scan(ctx, target)

@@ -1482,7 +1482,12 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 	if waitCodeGuard != nil {
 		cgScan = waitCodeGuard()
 	}
-	cgFindings := codeGuardRuleFindings(cgScan, true, action.EnforcementCapable)
+	directCGFindings := codeGuardRuleFindings(cgScan, true, action.EnforcementCapable)
+	codeASTCGFindings := a.scanCodeASTWrittenFiles(ctx, action.codeAST, action.EnforcementCapable, directCGFindings)
+	cgFindings := directCGFindings
+	if len(codeASTCGFindings) > 0 {
+		cgFindings = append(slices.Clone(directCGFindings), codeASTCGFindings...)
+	}
 
 	var verdict *ToolInspectVerdict
 	if len(ruleFindings) == 0 && len(cgFindings) == 0 {
@@ -1513,15 +1518,9 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		// The rule findings decided above, each under its own member: their
 		// severity folded in here let an action member enforce an observe
 		// member's rule (GAP-1708).
-		if _, codeGuardSeverity := aggregateCodeGuardSeverity(cgFindings, "NONE", "NONE"); codeGuardSeverity != "NONE" {
-			codeGuardAction, _, rawCodeGuardAction := profileMeetDecisionWithRawForFindings(
-				ctx, a.decisionConfig(ctx), req.Connector, []RuleFinding{{Severity: codeGuardSeverity}}, true, false,
-			)
-			runtimeAction = strongerGuardrailAction(runtimeAction, codeGuardAction)
-			rawRuntimeAction = strongerGuardrailAction(rawRuntimeAction, rawCodeGuardAction)
-			// A CodeGuard confirm or block is the levels' own.
-			floorConfirm = floorConfirm && codeGuardAction != guardrailActionConfirm && runtimeAction == guardrailActionConfirm
-		}
+		runtimeAction, floorConfirm, rawRuntimeAction = a.applyCodeGuardDecisions(
+			ctx, req.Connector, directCGFindings, codeASTCGFindings, runtimeAction, floorConfirm, rawRuntimeAction,
+		)
 
 		reasons := make([]string, 0, minInt(len(ruleFindings), 5))
 		for i, f := range ruleFindings {
@@ -1733,7 +1732,7 @@ func codeGuardShellPatchArgs(input actionfacts.Input) (complete, shown json.RawM
 		}
 	}
 	var literalWrites, expandedWrites []actionfacts.ShellFileWrite
-	for _, write := range actionfacts.ShellDocumentFileWrites(codeGuardShellCommand(input)) {
+	for _, write := range codeGuardShellDocumentWrites(input) {
 		if write.Expanded {
 			expandedWrites = append(expandedWrites, write)
 		} else {
@@ -1881,6 +1880,7 @@ func codeGuardScanWriteArgs(rulesDir, tool string, raw json.RawMessage) codeGuar
 		return codeGuardArgsScan{}
 	}
 
+	ensureCodeGuardASTRegistered()
 	cg := scanner.NewCodeGuardScanner(rulesDir)
 	scan := cg.ScanContentWithProvenance(filePath, content)
 	return codeGuardArgsScan{
@@ -1907,6 +1907,7 @@ func codeGuardScanPatch(rulesDir string, parsed map[string][]json.RawMessage, be
 			continue
 		}
 		if cg == nil {
+			ensureCodeGuardASTRegistered()
 			cg = scanner.NewCodeGuardScanner(rulesDir)
 		}
 		scan := cg.ScanContentWithProvenance(file.path, file.content)

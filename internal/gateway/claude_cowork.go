@@ -391,6 +391,7 @@ func (a *APIServer) inspectClaudeCodeCoworkPageContent(ctx context.Context, req 
 		if cfg := a.decisionConfig(ctx); cfg != nil {
 			rulesDir = cfg.Scanners.CodeGuard
 		}
+		ensureCodeGuardASTRegistered()
 		scan := scanner.NewCodeGuardScanner(rulesDir).ScanContentWithProvenance(coworkBrowserScriptPath, content)
 		codeFindings := codeGuardRuleFindings(codeGuardArgsScan{findings: scan.Findings(), complete: scan.Complete()}, true, false)
 		if len(codeFindings) > 0 {

@@ -6,13 +6,14 @@ package scanner
 import (
 	"context"
 	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+const codeGuardExecRuleID = "CG-EXEC-001"
 
 // rel-1-0-10:GAP-1152: CG-EXEC-001 read RegExp.prototype.exec on a name the
 // file binds to a regular expression as command execution (a Copilot patch
@@ -101,15 +102,29 @@ func TestCodeGuardExecReadsProvenRegExpExecAsMatching(t *testing.T) {
 	}
 }
 
-// A custom rule that reuses the builtin ID is not narrowed: the RegExp
-// reading belongs to the builtin pattern only.
+// A custom rule that reuses the builtin ID is not narrowed: the AST RegExp
+// reading belongs to the builtin rule only.
 func TestCodeGuardExecRegExpReadingKeepsCustomRules(t *testing.T) {
-	findings := []Finding{{ID: codeGuardExecRuleID, RuleID: codeGuardExecRuleID, Scanner: "codeguard", Description: "re.exec(s)"}}
-	receivers := newJSRegExpReceivers(".js")
-	receivers.observe("const re = /x/;")
-	receivers.observe("re.exec(s)")
-	if got := receivers.drop(findings); len(got) != 1 {
-		t.Fatalf("custom CG-EXEC-001 finding dropped: %v", got)
+	rulesDir := t.TempDir()
+	custom := `version: 1
+rules:
+  - id: CG-EXEC-001
+    severity: high
+    title: Custom exec detector
+    pattern: re\.exec\(
+    extensions: [.js]
+`
+	if err := os.WriteFile(filepath.Join(rulesDir, "custom.yaml"), []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewCodeGuardScanner(rulesDir)
+	scan := s.ScanContentWithProvenance("src/parser.js", "const re = /x/;\nre.exec(s);\n")
+	findings := scan.Findings()
+	if len(findings) != 1 || findings[0].RuleID != codeGuardExecRuleID {
+		t.Fatalf("custom CG-EXEC-001 finding = %+v, want 1 custom finding", findings)
+	}
+	if findings[0].CodeGuardBuiltinMatch(codeGuardExecRuleID) {
+		t.Fatalf("custom CG-EXEC-001 finding acquired builtin provenance: %+v", findings[0])
 	}
 }
 
@@ -399,65 +414,22 @@ func TestCodeGuardExecRegExpProofIsLinear(t *testing.T) {
 	}
 }
 
-// rel-1-0-10:GAP-1271: innermost and block read the bracket pairs through
-// binary searches and the innermost { } of each pair; they give what walking
-// up the parents of the pair that opened last gives.
-func TestJSGroupsInnermostMatchesTheParentWalk(t *testing.T) {
-	walkInnermost := func(g *jsGroups, pos int) int {
-		i := -1
-		for k := range g.list {
-			if g.list[k].open < pos {
-				i = k
+// rel-1-0-10:GAP-1271: AST lexical-block containment proves a const RegExp
+// inside nested blocks and rejects uses outside its declaring block.
+func TestCodeGuardExecASTBlockContainment(t *testing.T) {
+	s := &CodeGuardScanner{}
+	fires := func(content string) bool {
+		for _, f := range s.ScanContent("src/nested.js", content) {
+			if f.RuleID == codeGuardExecRuleID {
+				return true
 			}
 		}
-		for i >= 0 && g.list[i].close < pos {
-			i = g.list[i].parent
-		}
-		return i
+		return false
 	}
-	walkBlock := func(g *jsGroups, pos int) (int, int) {
-		for i := walkInnermost(g, pos); i >= 0; i = g.list[i].parent {
-			if g.kind(i) == '{' {
-				return g.list[i].open, g.list[i].close + 1
-			}
-		}
-		return 0, len(g.code)
+	if fires("{\n  const re = /x/;\n  {\n    {\n      re.exec(s);\n    }\n  }\n}\n") {
+		t.Error("inner block use of enclosing const RegExp fired CG-EXEC-001")
 	}
-	r := rand.New(rand.NewSource(1271))
-	opens, fillers := "([{", []string{"a", " ", "\n", ";"}
-	for iter := 0; iter < 20000; iter++ {
-		var b strings.Builder
-		var open []byte
-		for n := r.Intn(40); n >= 0; n-- {
-			switch k := r.Intn(3); {
-			case k == 0:
-				c := opens[r.Intn(len(opens))]
-				open = append(open, c)
-				b.WriteByte(c)
-			case k == 1 && len(open) > 0:
-				b.WriteByte(jsCloses[open[len(open)-1]])
-				open = open[:len(open)-1]
-			default:
-				b.WriteString(fillers[r.Intn(len(fillers))])
-			}
-		}
-		for len(open) > 0 {
-			b.WriteByte(jsCloses[open[len(open)-1]])
-			open = open[:len(open)-1]
-		}
-		g, ok := jsGroupsOf(b.String())
-		if !ok {
-			t.Fatalf("%q: brackets do not pair", b.String())
-		}
-		for pos := 0; pos <= len(g.code); pos++ {
-			if got, want := g.innermost(pos), walkInnermost(g, pos); got != want {
-				t.Fatalf("%q at %d: innermost %d, parent walk %d", g.code, pos, got, want)
-			}
-			gs, ge := g.block(pos)
-			ws, we := walkBlock(g, pos)
-			if gs != ws || ge != we {
-				t.Fatalf("%q at %d: block [%d,%d), parent walk [%d,%d)", g.code, pos, gs, ge, ws, we)
-			}
-		}
+	if !fires("{\n  {\n    const re = /x/;\n  }\n  re.exec(s);\n}\n") {
+		t.Error("sibling/outer block use of inner const RegExp did not fire CG-EXEC-001")
 	}
 }
