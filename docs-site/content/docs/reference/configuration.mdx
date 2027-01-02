@@ -350,10 +350,18 @@ guardrail:
   semantic_tool_result_threshold: null  # optional score cutoff; defaults to 0.5 when semantic detection is on
   detection_strategy_tool_call: ""   # per-lane override; empty -> detection_strategy
   cascade:
-    lanes:                     # one live/shadow switch per lane, any case; effects: on | shadow | off; secret_flow: off | shadow (on is not available yet)
+    lanes:                     # one live/shadow switch per lane, any case; effects: on | shadow | off; secret_flow: off | shadow; code_ast: off | shadow | alert | block
       effects: on              # the effect-model rule lane: its verdicts join today's rules as raises only, never lowering one (shadow records them without changing the answer)
       secret_flow: shadow      # Secret flow tracking (needs the effects lane not off)
       nonshell: "on"           # the MCP and app tool lane: on (default) | shadow | off; shadow and off add nothing
+      code_ast: alert          # code syntax-tree lane: off | shadow | alert (default) | block; top-level only, hot reload
+  code_ast:
+    languages:                 # per-language switches (all default true); javascript covers TypeScript and TSX
+      python: true
+      javascript: true
+      perl: true
+      ruby: true
+      powershell: true
   effects_rules_tier: restricted  # restricted | full: how far the effect lane may block (ships restricted)
   secret_flow:                 # Secret flow tracking: alert when a labeled secret reaches an external sink
     label_sets:
@@ -499,7 +507,8 @@ Defaults from the loader. Omitted keys take these values.
 | `guardrail.cascade.unknown` | `pack` | The unknown and truncated tier: `pack` (strict blocks, default and permissive alert), `alert`, `confirm` or `block`; never below alert. Also under `guardrail.connectors.<agent>.cascade`, `guardrail.profiles.<name>.cascade` and their connectors. Hot reload. [Configure the cascade](/docs/guardrail/configure-cascade). |
 | `guardrail.cascade.judge.max_action`, `.block_needs_system_one`, `.no_verdict` | `block`, `false`, `rules` | The LLM judge's role: the most it can decide (`block`, `confirm`, `alert`, `log`); whether a judge block needs System One's confident block too (otherwise it asks); and what a call gets when the model layers give no verdict (`rules` or `unknown`). Every scope. Hot reload. |
 | `guardrail.cascade.system_one.on_unsure` | `confirm` | System One without the judge, on an unsure answer or a refusal: `confirm`, `alert` or `rules` (adds nothing). Under a connector or profile scope, `system_one` also takes `allow_threshold`, `block_threshold`, `block_risk_score` and `escalate_rule_flagged` to override the `decision_model` values for that scope. Hot reload. |
-| `guardrail.cascade.lanes.<lane>` | each lane's shipped value | `off`, `shadow` (record the lane's verdict without changing the answer) or `on`; a lane that ships shadow-only accepts `off` and `shadow`. Every scope, except `effects` and `secret_flow`: process-wide lanes, top level only (`effects` default `on`, raises only; `secret_flow` shadow-only, default `shadow`). Hot reload. |
+| `guardrail.cascade.lanes.<lane>` | each lane's shipped value | `off`, `shadow` (record the lane's verdict without changing the answer) or `on`; shadow-only lanes accept `off` and `shadow`; `alignment` and `code_ast` accept `off`, `shadow`, `alert` or `block`. Process-wide lanes (`effects`, `secret_flow`, `code_ast`) are top-level only (`effects` default `on`; `secret_flow` default `shadow`; `code_ast` default `alert`, zero overhead and zero grammar loads when `off`). Hot reload. |
+| `guardrail.code_ast.languages.<lang>` | `true` for each language | Per-language switches for `python`, `javascript` (covers JS, TS and TSX), `perl`, `ruby` and `powershell`. Hot reload. |
 | `guardrail.cascade.policy.module`, `.lowest`, `.highest`, `.timeout_ms` | unset, `alert`, `block`, `5` | The Rego final-decision policy (`{path, digest}`, package `defenseclaw.cascade`), the lowest and highest action it may set on a flagged call, and the milliseconds per evaluation (at most 50; an error or timeout judges the call at the unknown tier). Top level only. Hot reload. |
 | `guardrail.cascade.admin.critical_floor`, `.locked` | `alert`, empty | The lowest action a proven CRITICAL finding can end at (`log` is the explicit opt-out), and the keys no connector or profile may set. Top level only. Hot reload. |
 | `decision_model.timeout`, `.allow_threshold`, `.block_threshold`, `.on_confident_block` | `1`, `0.30`, `0.75`, `escalate` | Seconds per call; risk at or below which an allow is confident; risk at or above which a block answer is confident; whether the judge still checks a confident block (with the judge only). Hot reload. |
@@ -1107,6 +1116,7 @@ and examples, see the [enterprise settings reference](/docs/enterprise/configura
 | `enterprise.inspection.ai_defense.enabled` | bool (`false`) | all | Adds Cisco AI Defense to the local engine |
 | `enterprise.inspection.ai_defense.credential` | credential name | all | Lowercase letters, digits, and dashes; must be valid when AI Defense is enabled. Store the value with `enterprise secret set`. An inline `cisco_ai_defense.api_key` is rejected |
 | `enterprise.inspection.llm.credential` | credential name | standalone | Names the stored API key of the `llm:` block for the judge and the scanners. Store the value with `enterprise secret set`; `llm.api_key_env` and `.env` are not read when it is set. |
+| `enterprise.inspection.code_ast` | `inherit` \| `off` (`inherit`) | standalone | Tighten-only kill switch for the `code_ast` lane on standalone managed hosts. `off` disables the lane whatever `guardrail.cascade.lanes.code_ast` says. Hot reload; rejected on per-user installs. |
 | `enterprise.enrollment.mode` | `auto` \| `manifest` (`auto`) | all | With `manifest` you publish `targets.yaml` and the enumerator does nothing. On Windows the first install then needs `--manifest` (Setup: `MANIFEST=`) |
 | `enterprise.enrollment.include_users` | list | all | Linux and macOS: also enrolls these accounts, bypassing the uid range and the login-shell check; an account still gets a row only for an agent installed in it. Windows: accepted, but every profile is already a candidate, so it changes nothing |
 | `enterprise.enrollment.exclude_users` | list | all | Never enrolled; wins over every include. Linux and macOS also match a numeric uid |

@@ -16,14 +16,14 @@ The shipped detectors are:
 
 | Detector | Count | Can block |
 | --- | ---: | --- |
-| Local rules, `default` pack | 288 on | Only with a proof for the same rule |
+| Local rules, `default` pack | 289 on | Only with a proof for the same rule |
 | Exact semantic proofs | 34 rules | Yes |
 | Fixed tool-call chains | 26 | Some ([chains](#bounded-tool-call-chains)) |
 | YARA signatures for MCP tool descriptions | 11 | No, alert only |
 | Session correlator patterns | 2 | No, recorded after the fact |
 | Opt-in protection packs | 6 | Yes, with a proof |
 
-The balanced/default enabled rule catalog contains 288 local rules across seven families; the families are on [Deterministic rules](/docs/guardrail/deterministic-rules). How well the detectors do is on [Benchmarks](/docs/guardrail/benchmarks).
+The balanced/default enabled rule catalog contains 289 local rules across seven families; the families are on [Deterministic rules](/docs/guardrail/deterministic-rules). How well the detectors do is on [Benchmarks](/docs/guardrail/benchmarks).
 
 ## Decision architecture
 
@@ -51,9 +51,9 @@ The balanced/default enabled rule catalog contains 288 local rules across seven 
 
 | Profile | Declared rules | Enabled rules | CEL declarations | Tool-call-only | Never-match `a^` fallbacks |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Balanced/default | 292 | 288 | 137 | 157 | 94 |
-| Permissive | 292 | 284 | 137 | 157 | 96 |
-| Strict | 304 | 304 | 150 | 175 | 96 |
+| Balanced/default | 293 | 289 | 137 | 158 | 94 |
+| Permissive | 293 | 285 | 137 | 158 | 96 |
+| Strict | 305 | 305 | 150 | 176 | 96 |
 
 - **CEL declarations** are rules with an `expression`. A few are the literal `false`: the rule stays lexical in that pack, or only its code proof can match it (`CMD-WRAPPED-DOWNLOAD-EXEC`, `CMD-SUBST-DOWNLOAD-EXEC`).
 - **`a^`** is an impossible RE2 pattern. It is used where a raw text fallback would add noise or could not prove the same effect.
@@ -137,7 +137,7 @@ A PowerShell download piped to `iex` is reported (`CMD-WIN-IWR-IEX`) when PowerS
 
 ### Staged files and inline code
 
-Five rules report effects a coding agent rarely produces. They come from a proof over the parsed commands and never block, in any pack.
+Six rules report effects a coding agent rarely produces. They come from a proof over the parsed commands or code syntax trees and never block, in any pack.
 
 | Rule | Reports |
 | --- | --- |
@@ -146,6 +146,7 @@ Five rules report effects a coding agent rarely produces. They come from a proof
 | `exec.download_then_run_fetched_file` | A file fetched from a bare public IPv4 address that a later command of the same call runs |
 | `source_control.clone_then_run_or_adhoc_push` | Running a file of a fresh clone, or a `git push` to an inline remote that is not a known code forge |
 | `exec.inline_code_network_and_exec` | An interpreter one-liner that asks for both network and process-spawn capabilities, or a runner told to run a URL |
+| `exec.inline_dynamic_code` | MEDIUM, alert-only (`Proof.Advise()`): inline interpreter or script code that builds and runs code dynamically (`eval`, `exec`, `compile`, `new Function`, `node:vm`, Ruby string `eval`, Perl string `eval` and `s///ee`, PowerShell `iex`, `Add-Type` and `Assembly.Load`), or escalates computed `getattr`, `__import__`, `send` or computed module member access when paired with credential or network operations |
 
 ### Protected SSH keys
 
@@ -327,7 +328,7 @@ policies/guardrail/<pack>/
   suppressions.yaml
 ```
 
-The 288 enabled balanced/default rules are generated from `policies/guardrail/default/rules/*.yaml`; the families are listed on [Deterministic rules](/docs/guardrail/deterministic-rules). `local-patterns.yaml` holds pattern lists by family (`injection`, `injection_regexes`, `secrets`, `pii_requests`, `pii_data_regexes`, `exfiltration`). For each key:
+The 289 enabled balanced/default rules are generated from `policies/guardrail/default/rules/*.yaml`; the families are listed on [Deterministic rules](/docs/guardrail/deterministic-rules). `local-patterns.yaml` holds pattern lists by family (`injection`, `injection_regexes`, `secrets`, `pii_requests`, `pii_data_regexes`, `exfiltration`). For each key:
 
 | You write | Result |
 | --- | --- |

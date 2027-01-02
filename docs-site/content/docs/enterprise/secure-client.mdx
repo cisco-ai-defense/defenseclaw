@@ -815,10 +815,10 @@ A Secure Client config that carries any of these fails to load:
 
 | Refused | Standalone or per-user feature |
 | --- | --- |
-| Every `enterprise.*` key except `profile` | Enrollment, machine policy, identity, Tetragon, OpenShell, account join key, Cowork VM sensor, `enterprise.inspection` credentials |
+| Every `enterprise.*` key except `profile` | Enrollment, machine policy, identity, Tetragon, OpenShell, account join key, Cowork VM sensor, `enterprise.inspection` credentials and `enterprise.inspection.code_ast` |
 | `llm_providers`, `decision_model` | Provider routing and the decision model |
 | `guardrail.profiles`, `guardrail.profile_assignments`, `guardrail.default_profile` | Guardrail profiles, including a profile's `sandbox` section |
-| `guardrail.cascade` | The detection cascade |
+| `guardrail.cascade`, `guardrail.code_ast` | The detection cascade and code syntax-tree lane (including `X-DefenseClaw-Script-Bodies` script forwarding, which is untouched and ignored on Secure Client hosts) |
 | `routing.admin`, `routing.route_only` | Routing policy |
 | `connectors.agent_gateway`, `guardrail.chains.root_scope` | Trusted connectors |
 | `connectors.openclaw` | The OpenClaw connector block |

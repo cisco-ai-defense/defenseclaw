@@ -397,6 +397,37 @@ Devices before 1.0.13 refuse these keys; the control plane gives their device
 groups a compatibility render (the default policy's machine settings and
 strictest profile selection).
 
+## Code syntax-tree inspection on standalone hosts
+
+Standalone managed hosts support the [code syntax-tree lane](/docs/guardrail/configure-cascade#code-syntax-tree-lane) with two administrator controls and user-context script forwarding:
+
+```yaml title="Managed config.yaml"
+enterprise:
+  inspection:
+    code_ast: inherit          # inherit (default) | off; tighten-only, hot-reloadable
+guardrail:
+  cascade:
+    lanes:
+      code_ast: alert          # off | shadow | alert | block
+    admin:
+      locked: [lanes.code_ast] # requires DefenseClaw 1.0.15 or later
+```
+
+| Control | Scope and behavior |
+| --- | --- |
+| `enterprise.inspection.code_ast` | Closed enum: `inherit` (default) or `off`. Hot-reloadable and tighten-only (`off` disables the lane whatever `guardrail.cascade.lanes.code_ast` says). Valid only on standalone managed enterprise hosts; rejected on per-user installs. |
+| `guardrail.cascade.admin.locked: [lanes.code_ast]` | Locks `guardrail.cascade.lanes.code_ast` at its top-level value on standalone managed hosts so no connector or profile can loosen it. Requires DefenseClaw 1.0.15 or later. |
+
+### Script-body forwarding under `ProtectHome=true`
+
+On standalone managed Linux hosts, the gateway service runs under `ProtectHome=true` and cannot open files inside a user's home directory. When a tool call explicitly invokes an interpreter on a local script file, the hook running in the user's context reads up to 2 regular, non-symlink script files (`<= 64 KiB` each, `<= 96 KiB` raw aggregate) and forwards their text to the loopback gateway in the `X-DefenseClaw-Script-Bodies` HTTP header.
+
+- **Additive-only.** Forwarded script bodies can only add guardrail findings; they never suppress, clear or lower a finding.
+- **No logging or persistence.** Neither the hook nor the gateway logs, audits or stores forwarded script text, paths or decode errors.
+- **Disabled when off.** Forwarding does not run and the gateway ignores the header whenever `guardrail.cascade.lanes.code_ast` is `off` or `enterprise.inspection.code_ast` is `off`.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
+
 ## Inspect, export and verify
 
 These commands read the managed config and machine policy; they never write it. Run them as root (Linux and macOS) or from an elevated PowerShell 7 session (Windows). They find the managed config themselves.
