@@ -778,8 +778,8 @@ func TestAnalyzeCodeGuardWave4Hardening(t *testing.T) {
 			t.Fatalf("expected Handled=true on long dotted chain")
 		}
 		t.Logf("120KB dotted chain took %s", elapsed)
-		if elapsed > 5*time.Second { // plain build ~120ms (<500ms); -race adds ~10x overhead
-			t.Errorf("120KB dotted chain took %s, want < 5s", elapsed)
+		if !raceDetector && elapsed > time.Second { // plain build ~136ms; -race -coverprofile is 15-40x slower on CI
+			t.Errorf("120KB dotted chain took %s, want < 1s", elapsed)
 		}
 	})
 

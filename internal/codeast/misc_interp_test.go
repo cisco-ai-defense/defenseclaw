@@ -387,14 +387,27 @@ func TestMiscInterpWave4DoSAndRecallPrecision(t *testing.T) {
 		r := Read(effects.CodeSource{Program: "php", Code: nested})
 		elapsed := time.Since(start)
 		t.Logf("25.6KB nested PHP system() took %s", elapsed)
-		if elapsed > 500*time.Millisecond { // plain build <5ms (<100ms); leave headroom for -race
-			t.Errorf("25.6KB nested PHP system() took %s, want < 500ms", elapsed)
+		if !raceDetector && elapsed > 100*time.Millisecond { // plain build <2ms; -race -coverprofile atomic counters add >100x overhead
+			t.Errorf("25.6KB nested PHP system() took %s, want < 100ms", elapsed)
 		}
 		if r.Complete || r.Stop != effects.CodeStopLimit {
 			t.Errorf("nested PHP DoS: complete=%v stop=%q, want CodeStopLimit", r.Complete, r.Stop)
 		}
 		if !hasOpMatch(r.Ops, func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "before" }) {
 			t.Errorf("already-proved op lost on CodeStopLimit: %+v", r.Ops)
+		}
+	})
+
+	t.Run("php-large-normal-script-within-work-budget", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("<?php\n")
+		for i := 0; i < 1000; i++ {
+			b.WriteString("$v = 'hello world safe statement padding';\n")
+		}
+		b.WriteString("system('tail');\n")
+		r := Read(effects.CodeSource{Program: "php", Code: b.String()})
+		if !r.Complete || !hasOpMatch(r.Ops, func(o effects.CodeOp) bool { return o.Kind == effects.CodeOpShell && o.Shell == "tail" }) {
+			t.Fatalf("48KB normal PHP script should complete within miscMaxWork: complete=%v stop=%q ops=%+v", r.Complete, r.Stop, r.Ops)
 		}
 	})
 

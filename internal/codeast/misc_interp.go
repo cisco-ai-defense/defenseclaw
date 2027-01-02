@@ -12,7 +12,7 @@ import (
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
 
-const miscMaxWork = 4_000_000
+const miscMaxWork = 500_000
 
 func extractMiscInterpDepth(lang Language, src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	defer func() {
