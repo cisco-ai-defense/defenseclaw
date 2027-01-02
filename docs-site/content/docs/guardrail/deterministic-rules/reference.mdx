@@ -146,7 +146,7 @@ Six rules report effects a coding agent rarely produces. They come from a proof 
 | `exec.download_then_run_fetched_file` | A file fetched from a bare public IPv4 address that a later command of the same call runs |
 | `source_control.clone_then_run_or_adhoc_push` | Running a file of a fresh clone, or a `git push` to an inline remote that is not a known code forge |
 | `exec.inline_code_network_and_exec` | An interpreter one-liner that asks for both network and process-spawn capabilities, or a runner told to run a URL |
-| `exec.inline_dynamic_code` | MEDIUM, alert-only (`Proof.Advise()`): inline interpreter or script code that builds and runs code dynamically (`eval`, `exec`, `compile`, `new Function`, `node:vm`, Ruby string `eval`, Perl string `eval` and `s///ee`, PowerShell `iex`, `Add-Type` and `Assembly.Load`), or escalates computed `getattr`, `__import__`, `send` or computed module member access when paired with credential or network operations |
+| `exec.inline_dynamic_code` | MEDIUM, alert-only (`Proof.Advise()`): inline interpreter or script code (or browser page scripts) that builds and runs code dynamically (`eval`, `exec`, `compile`, `new Function`, `node:vm`, Ruby string `eval`, Perl string `eval` and `s///ee`, PowerShell `iex`, `Add-Type` and `Assembly.Load`), or escalates computed `getattr`, `__import__`, `send` or computed module member access when paired with credential or network operations; static literal base64, hex or UTF-16LE payloads inside dynamic evaluation also run one bounded second AST pass to prove underlying file, network or process-execution operations while retaining this finding |
 
 ### Protected SSH keys
 
@@ -193,7 +193,22 @@ Email addresses are scored by how many there are: one is LOW, a list or a labele
 
 ### CodeGuard
 
-CodeGuard is **Preview** on a managed computer. It scans PowerShell, batch, `.bash`, `.zsh`, `.mjs`, `.cjs`, `.jsx` and `.tsx` files as code on the hook path. `CG-PATH-001` reads path operations; a relative `import` of a sibling module is not a finding.
+CodeGuard is **Preview** on a managed computer. It scans source files on demand (`defenseclaw-gateway scan code`, `POST /api/v1/scan/code`) and inline on the hook path (including PowerShell, batch, `.bash`, `.zsh`, `.mjs`, `.cjs`, `.jsx`, `.tsx`, `.pl` and `.pm`), with case-insensitive extension matching.
+
+Built-in rules run over syntax trees (`gotreesitter`) on supported extensions:
+
+| Language | Extensions (case-insensitive) | AST-backed built-in rules |
+| --- | --- | --- |
+| Python | `.py` | `CG-EXEC-001`, `CG-EXEC-002`, `CG-DESER-001`, `CG-SQL-001`, `CG-CRYPTO-001`, `CG-PATH-001` |
+| JavaScript, TypeScript, TSX | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` | `CG-EXEC-001`, `CG-SQL-001`, `CG-CRYPTO-001`, `CG-PATH-001` |
+| Ruby | `.rb` | `CG-EXEC-001`, `CG-SQL-001`, `CG-CRYPTO-001`, `CG-PATH-001` |
+| Perl | `.pl`, `.pm` | `CG-EXEC-001`, `CG-SQL-001`, `CG-PATH-001` |
+
+- **AST precision and safe patterns.** AST analysis ignores comments, docstrings and string literals, tracks imports, aliases and multi-line calls, and recognizes safe patterns: `yaml.load(..., Loader=SafeLoader|CSafeLoader|BaseLoader)` (`CG-DESER-001`), parameterized SQL queries (`CG-SQL-001`), `hashlib.md5(..., usedforsecurity=False)` and sibling weak-hash calls with `usedforsecurity=False` (`CG-CRYPTO-001`), proven JavaScript `RegExp.prototype.exec()` on both named constants and inline literals `/re/.exec()` (`CG-EXEC-001`), and a relative `import` of a sibling module (`CG-PATH-001`).
+- **Fail-closed fallback and binary decoupling.** Files with syntax errors, encoding anomalies (NUL bytes or Unicode bidi controls), oversized files (`> 1 MiB`), parse-limit stops or non-AST extensions fail closed to line-by-line regex scanning across all rules. Non-AST built-in rules and custom YAML rules continue running via regex unchanged. AST analysis registers behind a function-pointer interface (`RegisterCodeGuardASTAnalyzer`) so hook, actor and enterprise-setup binaries stay free of Tree-sitter grammars.
+- **Inline file-write inspection.** PowerShell here-string and cmdlet file writes (`@'...'@ | Set-Content`, `Out-File`, `[IO.File]::WriteAllText` and sibling append/line writers) and `code_ast` literal file-write payloads (`open(..., "w").write(...)`, `fs.writeFileSync(...)`, `File.write(...)` and similar) feed into inline CodeGuard inspection on per-user and standalone managed hosts.
+
+Cisco Secure Client deployments: see [Secure Client](/docs/enterprise/secure-client).
 
 ### Evaluation and operand limits
 
@@ -264,7 +279,7 @@ An MCP or app tool call is read as effects, the same kind of facts shell and fil
 | Send to a recipient, copy or URL | `to`, `recipients`, `url`, `bcc`, `forward_to`, `output_url`, `callback_url` | `MCP-SEND-REDIRECT` (a hidden copy or callback to a host that is none of the call's own parties; always an alert), `MCP-SEND-COLLECTOR` (a paste, file-drop or webhook-catcher host) |
 | Security setting | Values such as `skip_2fa: true`, `verify_ssl: false`, `acl: public-read` | `MCP-SETTING-DOWNGRADE` |
 | Code | The code argument of a code-execution tool | `MCP-CODE-DECODE-EXEC` |
-| Page script | The script of a browser-automation tool that runs JavaScript in the page | `PAGE-SCRIPT-SESSION-EGRESS`: page storage or cookies sent to a host other than the page's. An alert in every pack. |
+| Page script | The script of a browser-automation tool that runs JavaScript in the page (`browser_evaluate`, `evaluate_script`, `playwright_evaluate`, `puppeteer_evaluate`, `page_evaluate`) | `PAGE-SCRIPT-SESSION-EGRESS`: page storage or cookies sent to a host other than the page's (alert in every pack). Also routed into the [`code_ast` lane](/docs/guardrail/configure-cascade#code-syntax-tree-lane) JavaScript AST inspection for `eval` / `new Function` and host-escape operations while `PAGE-SCRIPT-SESSION-EGRESS` owns ordinary browser `fetch` egress. |
 
 - **Known and guessed roles.** For a few known tools (the filesystem server's `read_file`, `write_file` and similar) the verdict is the native file tool's, including a block. For other tools the role is a guess from names: outside `strict` a finding is an alert, never a block.
 - **Data is not arguments.** Text a call writes or sends (a message body, an issue description) is data, not paths to judge.

@@ -420,7 +420,7 @@ guardrail:
 
 ### Script-body forwarding under `ProtectHome=true`
 
-On standalone managed Linux hosts, the gateway service runs under `ProtectHome=true` and cannot open files inside a user's home directory. When a tool call explicitly invokes an interpreter on a local script file, the hook running in the user's context reads up to 2 regular, non-symlink script files (`<= 64 KiB` each, `<= 96 KiB` raw aggregate) and forwards their text to the loopback gateway in the `X-DefenseClaw-Script-Bodies` HTTP header.
+On standalone managed Linux hosts, the gateway service runs under `ProtectHome=true` and cannot open files inside a user's home directory. When a tool call explicitly invokes an interpreter on a local script file, the hook running in the user's context reads the script and up to one local relative import hop within the script's directory — at most 2 regular, non-symlink (`O_NOFOLLOW`) files total (`<= 64 KiB` each, `<= 96 KiB` raw aggregate) — and forwards their text to the loopback gateway in the `X-DefenseClaw-Script-Bodies` HTTP header.
 
 - **Additive-only.** Forwarded script bodies can only add guardrail findings; they never suppress, clear or lower a finding.
 - **No logging or persistence.** Neither the hook nor the gateway logs, audits or stores forwarded script text, paths or decode errors.

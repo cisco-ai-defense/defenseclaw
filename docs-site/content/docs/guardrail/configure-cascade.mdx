@@ -109,7 +109,7 @@ Every writer (`config set`, setup, the TUI, `config validate`) runs the gateway'
 
 ## Code syntax-tree lane
 
-`guardrail.cascade.lanes.code_ast` parses inline interpreter code (`python -c`, `node -e`, `ruby -e`, `perl -e`, `pwsh -Command`, here-documents) and explicit script-file invocations into syntax trees and turns what the code does into deterministic guardrail findings.
+`guardrail.cascade.lanes.code_ast` parses inline interpreter code (`python -c`, `node -e`, `ruby -e`, `perl -e`, `pwsh -Command`, `php -r`, `lua -e`, `Rscript -e`, `awk`, here-documents), explicit script-file invocations and browser JavaScript evaluation MCP calls into syntax trees and turns what the code does into deterministic guardrail findings.
 
 ```yaml title="~/.defenseclaw/config.yaml"
 guardrail:
@@ -135,14 +135,17 @@ guardrail:
 
 ### Parsers and resource limits
 
-- **Parsers.** Python, JavaScript, TypeScript, TSX, Ruby and Perl are parsed with pure-Go MIT-licensed `gotreesitter` grammars loaded on first use. PowerShell is parsed with DefenseClaw's built-in `internal/pwshparse` parser. When `code_ast` is `off`, no grammar is loaded and no parse runs.
+- **Parsers.** Python, JavaScript, TypeScript, TSX, Ruby and Perl are parsed with pure-Go MIT-licensed `gotreesitter` grammars loaded on first use. PowerShell is parsed with DefenseClaw's built-in `internal/pwshparse` parser. Lightweight inline interpreters (`php -r`, `lua -e`, `Rscript -e`, and `awk`, `gawk`, `mawk` and `nawk`) use pure-Go lexical walkers with zero extra Tree-sitter grammars and run whenever `code_ast` is enabled (no separate keys under `guardrail.code_ast.languages`). When `code_ast` is `off`, no grammar is loaded and no parse runs.
 - **Hard bounds.** Each parse runs under fixed limits: 32 MiB per-parse memory budget, 150,000 iteration and 150,000 node work limits, 64 KiB maximum per code body, 256 KiB aggregate code bytes per tool call, and maximum nesting depth 4.
+- **Static decode-eval second pass.** When dynamic evaluation (`eval`, `exec`, `compile`, `new Function`, `Invoke-Expression`/`iex`) wraps a static literal base64, hex or UTF-16LE decoder (`atob`, `Buffer.from`, `Base64.decode64`, `decode_base64`, `[Convert]::FromBase64String`, and hex decoders), the lane decodes the literal and runs one bounded 1-hop second AST pass to prove underlying file, network or process-execution operations while retaining `exec.inline_dynamic_code`.
 
 ### Launcher unwrapping and script file inspection
 
 - **Second-pass launcher and wrapper unwrapping.** Before extracting inline code or script targets, the second-pass effect walker peels off project runners, package executors and environment wrappers: `poetry run`, `pipenv run`, `pdm run`, `hatch run`, `rye run`, `conda run`, `pipx run`, `uvx`, `npx`, `bunx`, `pnpm exec`, `pnpm dlx`, `yarn dlx`, `npm exec`, `bundle exec`, `tsx`, `ts-node`, `deno`, `bun`, `xvfb-run`, `mise exec`, `direnv exec`, `timeout`, and virtualenv interpreter paths such as `.venv/bin/python`.
-- **Script file inspection.** Explicit interpreter invocations pointing at a local script file (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.rb`, `.pl`, `.ps1`) are read and inspected with no shebang or `+x` permission required.
-- **Known residual limits.** Local relative imports (such as `import helper` or `require("./helper")`) are not transitively loaded, and a time-of-check/time-of-use (TOCTOU) window remains between the pre-tool hook read and interpreter execution. Pair the guardrail with the [OpenShell sandbox](/docs/sandboxes) and Linux [Tetragon kernel controls](/docs/enterprise/tetragon) as defense-in-depth backstops.
+- **Script file inspection.** Explicit interpreter invocations pointing at a local script file (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.rb`, `.pl`, `.pm`, `.ps1`, `.psm1`, `.php`, `.lua`, `.r`, `.awk`) are read and inspected with no shebang or `+x` permission required.
+- **Bounded 1-hop local relative imports.** For a loaded local script, the lane follows one local relative import hop within the script's directory — Python relative and sibling imports, JavaScript/TypeScript `require('./...')` and `import ... from './...'`, Ruby `require_relative`, Perl `do` / `require './...'`, and PowerShell `. ./mod.ps1` — strictly within the existing budget of at most 2 regular, non-symlink (`O_NOFOLLOW`) files and `<= 96 KiB` raw aggregate (`<= 64 KiB` per file) on both per-user and standalone managed hosts. Parent-directory (`..`), symlinked subdirectories and `node_modules` paths are never followed.
+- **Browser JavaScript evaluation MCP tools.** Calls to browser-automation MCP tools carrying a page script (`browser_evaluate`, `evaluate_script`, `playwright_evaluate`, `puppeteer_evaluate`, `page_evaluate`) route into `code_ast` JavaScript AST inspection when the lane and `javascript` are enabled. This flags `eval` / `new Function` (`exec.inline_dynamic_code`) and host-escape operations (process execution, shell and file operations) while leaving ordinary browser `fetch` session egress to `PAGE-SCRIPT-SESSION-EGRESS`.
+- **Known residual limits.** Import following is bounded to one local relative hop within the script's directory (transitive imports past one hop, parent-directory `..` paths and external packages are not loaded), and a time-of-check/time-of-use (TOCTOU) window remains between the pre-tool hook read and interpreter execution. Pair the guardrail with the [OpenShell sandbox](/docs/sandboxes) and Linux [Tetragon kernel controls](/docs/enterprise/tetragon) as defense-in-depth backstops.
 
 ## See what applies
 
