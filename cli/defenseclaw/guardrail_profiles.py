@@ -187,6 +187,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             "e950ca569fd4894af44b876104740b2fd3d0cfa77f8162534d11681a4e830d07",
             # 1.0.12: the packs with plain comments (no internal references).
             "c3909a203d1f07597a5e5cfefa3a7bc3e19f67f7e89028d62c9133f4a573ebf0",
+            # 1.0.15: add exec.inline_dynamic_code advisory rule for code_ast dynamic execution.
+            "8d4d440965fb07240771c5b81a1b674dd69240290d6c3d01594f261c0e68b4c7",
         }
     ),
     "permissive": frozenset(
@@ -310,6 +312,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             "55cc7261944ec115bc78773222313023bfad45830804153261e155b40b55a250",
             # 1.0.12: the packs with plain comments (no internal references).
             "1e5151dbc3d14f208e7f1810072d5d6b2f218d7de8ee4eb658a0b9aa932d086f",
+            # 1.0.15: add exec.inline_dynamic_code advisory rule for code_ast dynamic execution.
+            "cf380a710f8e4c8f1a1340b2e33a75b53491dffb5bd174c4869e7c87bb077118",
         }
     ),
     "strict": frozenset(
@@ -432,6 +436,8 @@ STOCK_PROFILE_DIGESTS: dict[str, frozenset[str]] = {
             "98255794768660e9750276cfba68bf7a66990a056924e0cb5d42abccdf32f35b",
             # 1.0.12: the packs with plain comments (no internal references).
             "e11ead08a9d697b69fc98cb8e1e6e594c9aed8adf952cb22734e90a2bd232f07",
+            # 1.0.15: add exec.inline_dynamic_code advisory rule for code_ast dynamic execution.
+            "04e6789ae49fd69d7db6a0a3ace65abb2b7f52f666c01b9437b7109558384e16",
         }
     ),
 }
