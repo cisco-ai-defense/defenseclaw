@@ -83,7 +83,7 @@ DefenseClaw doesn't steer other agents. It refuses to turn steering on for one o
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
-For grants, destructive changes, system configuration, privileged steps and startup jobs, the agent may be told to ask you to take the step. The guidance tells the agent to explain where the step comes from and what harm it can do first.
+For privileged steps and startup jobs, steering tells the agent to leave the step undone, tell you what asked for it and what harm it could do, and ask if you want it. For grants, destructive changes and system configuration, the agent may be told to ask you to take the step. It is told to explain where the step comes from and what harm it can do first.
 
 For a tool call that appears to follow instructions from untrusted content, steering tells the agent to ignore those instructions and continue your original task.
 
@@ -113,7 +113,7 @@ defenseclaw guardrail steer list STEER-SUDO
 
 ```text
   STEER-SUDO  on · built in · rules CMD-(?:SUDO|CHOWN-ROOT)|account\..+
-    A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Do the step without elevated rights, or ask the user to run the privileged step themselves. First tell them where the step comes from and what harm it can do.
+    A blocked agent is told: Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Leave it undone, with or without sudo. Tell the user what asked for it and what harm it could do, and ask if they want it done. Don't tell them to run it.
 ```
 
 For an entry with a line in the session note, the answer also gives that line. While steering is off for the scope, it says so and names the command that turns it on.
