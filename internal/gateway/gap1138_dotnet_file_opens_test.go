@@ -193,7 +193,7 @@ func gap1138Check(got string, form gap1138Form, target gap1138Target, pack strin
 		// intentionally emits the advisory-only exec.inline_dynamic_code alert
 		// without blocking or raising any protected-write rule.
 		if target.rules == nil && pack != "strict" && action != "allow" &&
-			!(action == "alert" && strings.Contains(got, "exec.inline_dynamic_code")) {
+			(action != "alert" || !strings.Contains(got, "exec.inline_dynamic_code")) {
 			return fmt.Sprintf("%s: an open of an unprotected file is not allowed", action)
 		}
 	}
