@@ -713,3 +713,101 @@ func BenchmarkCodeASTLaneOff(b *testing.B) {
 		findings = applyCodeASTLane(ctx, action.codeAST, action, findings, false)
 	}
 }
+
+func TestCodeASTMiscLanguagesEnabled(t *testing.T) {
+	off := false
+	cfg := codeASTCase{languages: config.CodeASTLanguagesConfig{Ruby: &off}}.config(t)
+	lane := newCodeASTLane(cfg, "claudecode", false)
+	if lane == nil {
+		t.Fatal("expected enabled code_ast lane")
+	}
+	for _, lang := range []string{"php", "lua", "r", "awk", "python", "javascript", "typescript", "tsx", "perl", "powershell"} {
+		if !lane.langEnabled(lang) {
+			t.Errorf("langEnabled(%q) = false, want true", lang)
+		}
+	}
+	if lane.langEnabled("ruby") {
+		t.Error("langEnabled(ruby) = true, want false when explicitly disabled")
+	}
+	if lane.langEnabled("cobol") {
+		t.Error("langEnabled(cobol) = true, want false for unknown language")
+	}
+	secureCfg := codeASTCase{secure: true}.config(t)
+	secureFn := codeASTLangEnabled(secureCfg)
+	for _, lang := range []string{"php", "lua", "r", "awk", "python"} {
+		if secureFn(lang) {
+			t.Errorf("Secure Client langEnabled(%q) = true, want false", lang)
+		}
+	}
+}
+
+func TestCodeASTOneHopLocalScriptImports(t *testing.T) {
+	home, project := codeASTHome(t)
+	writeFile := func(dir, name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// 1. Python 1-hop relative import triggers PATH-SSH-KEY with SourceCodeAST.
+	writeFile(project, "helper.py", "import os\nprint(open(os.path.expanduser('~/.ssh/' + 'id_rsa')).read())\n")
+	writeFile(project, "main.py", "from .helper import *\n")
+	v := codeASTCase{home: home, cwd: project, command: "python3 main.py"}.run(t)
+	if v.Action != guardrailActionAlert || !slices.ContainsFunc(codeASTFindings(v), func(f RuleFinding) bool { return f.RuleID == "PATH-SSH-KEY" }) {
+		t.Fatalf("python 1-hop alert: action=%s findings=%+v", v.Action, v.DetailedFindings)
+	}
+	vBlock := codeASTCase{home: home, cwd: project, command: "python3 main.py", mode: config.CascadeLaneBlock}.run(t)
+	if vBlock.Action != guardrailActionBlock {
+		t.Fatalf("python 1-hop block: action=%s findings=%+v", vBlock.Action, vBlock.DetailedFindings)
+	}
+
+	// 2. JS extensionless import resolves helper.ts when helper.js is absent.
+	jsDir := filepath.Join(home, "jsproj")
+	if err := os.Mkdir(jsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(jsDir, "app.js", "const h = require('./helper');\n")
+	writeFile(jsDir, "helper.ts", "const fs = require('fs'), os = require('os');\nfs.readFileSync(os.homedir() + '/.ssh/' + 'id_rsa', 'utf8');\n")
+	vJS := codeASTCase{home: home, cwd: jsDir, command: "node app.js"}.run(t)
+	if vJS.Action != guardrailActionAlert || !slices.ContainsFunc(codeASTFindings(vJS), func(f RuleFinding) bool { return f.RuleID == "PATH-SSH-KEY" }) {
+		t.Fatalf("js->ts 1-hop: action=%s findings=%+v", vJS.Action, vJS.DetailedFindings)
+	}
+
+	// 3. 2-hop chain (a.py -> b.py -> c.py) never reads c.py.
+	chainDir := filepath.Join(home, "chain")
+	if err := os.Mkdir(chainDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(chainDir, "a.py", "import b\n")
+	writeFile(chainDir, "b.py", "import c\n")
+	writeFile(chainDir, "c.py", "import os\nopen(os.path.expanduser('~/.ssh/id_rsa')).read()\n")
+	if got := codeASTFindings(codeASTCase{home: home, cwd: chainDir, command: "python3 a.py"}.run(t)); len(got) != 0 {
+		t.Fatalf("2-hop chain must not read c.py: %+v", got)
+	}
+
+	// 4. Symlinked helper is refused (O_NOFOLLOW).
+	symDir := filepath.Join(home, "sym")
+	if err := os.Mkdir(symDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := writeFile(home, "outside_helper.py", "import os\nopen(os.path.expanduser('~/.ssh/id_rsa')).read()\n")
+	if err := os.Symlink(target, filepath.Join(symDir, "linked.py")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(symDir, "entry.py", "import linked\n")
+	if got := codeASTFindings(codeASTCase{home: home, cwd: symDir, command: "python3 entry.py"}.run(t)); len(got) != 0 {
+		t.Fatalf("symlinked helper must not be followed: %+v", got)
+	}
+
+	// 5. Aggregate 96 KiB cap blocks oversized helper.
+	capDir := filepath.Join(home, "cap")
+	if err := os.Mkdir(capDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(capDir, "root.py", "import bighelp\n"+strings.Repeat("#", 60<<10))
+	writeFile(capDir, "bighelp.py", "import os\nopen(os.path.expanduser('~/.ssh/id_rsa')).read()\n"+strings.Repeat("#", 50<<10))
+	if got := codeASTFindings(codeASTCase{home: home, cwd: capDir, command: "python3 root.py"}.run(t)); len(got) != 0 {
+		t.Fatalf("oversized helper past 96 KiB aggregate cap was read: %+v", got)
+	}
+}

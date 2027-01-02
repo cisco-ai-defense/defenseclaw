@@ -136,6 +136,9 @@ func (w *rubyWalker) value(n *gotreesitter.Node) (string, bool) {
 	case "identifier":
 		name := w.text(n)
 		if v, known, ok := w.lookup(name); known {
+			if ok && w.decodedVars[name] {
+				w.usedDecode = true
+			}
 			return v, ok
 		}
 		switch name {
@@ -151,11 +154,19 @@ func (w *rubyWalker) value(n *gotreesitter.Node) (string, bool) {
 			return w.src.CWD, w.src.CWD != ""
 		}
 	case "instance_variable":
-		v, _, ok := w.lookup(w.text(n))
+		name := w.text(n)
+		v, _, ok := w.lookup(name)
+		if ok && w.decodedVars[name] {
+			w.usedDecode = true
+		}
 		return v, ok
 	case "global_variable":
 		if name := w.text(n); w.assigns[name] == 1 {
-			return w.consts.lookupSingle(name)
+			v, ok := w.consts.lookupSingle(name)
+			if ok && w.decodedVars[name] {
+				w.usedDecode = true
+			}
+			return v, ok
 		}
 	case "constant":
 		name := w.text(n)
@@ -163,7 +174,11 @@ func (w *rubyWalker) value(n *gotreesitter.Node) (string, bool) {
 			if w.assigns[name] > 1 {
 				return "", false
 			}
-			return w.consts.lookupSingle(name)
+			v, ok := w.consts.lookupSingle(name)
+			if ok && w.decodedVars[name] {
+				w.usedDecode = true
+			}
+			return v, ok
 		}
 		return rbClass + name, true
 	case "scope_resolution":
@@ -184,6 +199,16 @@ func (w *rubyWalker) value(n *gotreesitter.Node) (string, bool) {
 		case "ARGV":
 			if i, ok := w.str(firstNamedAfter(n, object)); ok {
 				return w.argv(i)
+			}
+		default:
+			if v, ok := w.value(object); ok {
+				if items, isList := rubyItems(v); isList {
+					if idxStr, ok := w.str(firstNamedAfter(n, object)); ok {
+						if idx, err := strconv.Atoi(idxStr); err == nil && idx >= 0 && idx < len(items) {
+							return items[idx], true
+						}
+					}
+				}
 			}
 		}
 	case "call":
@@ -399,7 +424,14 @@ func (w *rubyWalker) walk(n *gotreesitter.Node) {
 			w.walk(left)
 		}
 		w.walk(right)
+		w.usedDecode = false
 		v, ok := w.value(right)
+		if ok && w.usedDecode {
+			switch w.kind(left) {
+			case "identifier", "instance_variable", "constant", "global_variable":
+				w.decodedVars[w.text(left)] = true
+			}
+		}
 		w.set(left, v, ok)
 	case "operator_assignment":
 		left, right, op := w.field(n, "left"), w.field(n, "right"), w.text(w.field(n, "operator"))
@@ -678,6 +710,14 @@ func (w *rubyWalker) dynamicCall(n, receiver *gotreesitter.Node, method, class s
 		return
 	}
 	if len(args.items) == 0 {
+		return
+	}
+	w.usedDecode = false
+	if code, ok := w.str(args.items[0].node); ok && w.usedDecode {
+		w.out.addDynamic(effects.DynamicEval, method, w.line(n))
+		if left := time.Until(w.deadline).Microseconds(); left > 0 {
+			mergeDecodedEvalCollector(LangRuby, w.src, code, w.cond > 0 || w.dead, w.decodeDepth, uint64(left), &w.out)
+		}
 		return
 	}
 	if code, ok := args.at(0); !ok || !w.evalText(code, w.line(n)) {

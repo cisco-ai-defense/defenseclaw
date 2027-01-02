@@ -238,3 +238,60 @@ func TestScriptBodiesRefuseMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveConnectorScriptBodiesOneHopImports(t *testing.T) {
+	// Python 1-hop import: forwards root + 1st hop, never 2nd hop.
+	dir := scriptBodiesDir(t)
+	a := writeScriptBody(t, dir, "a.py", "from .b import run\n")
+	b := writeScriptBody(t, dir, "b.py", "import c\n")
+	writeScriptBody(t, dir, "c.py", "x = 3\n")
+	want := map[string]string{a: "from .b import run\n", b: "import c\n"}
+	if got := resolveScriptBodies(t, dir, "python3 a.py"); !maps.Equal(got, want) {
+		t.Fatalf("python 1-hop: got %q, want %q", got, want)
+	}
+
+	// JS extensionless import picks helper.ts when helper.js is absent.
+	jsDir := scriptBodiesDir(t)
+	app := writeScriptBody(t, jsDir, "app.js", "const h = require('./helper');\n")
+	helper := writeScriptBody(t, jsDir, "helper.ts", "export const x = 1;\n")
+	if got := resolveScriptBodies(t, jsDir, "node app.js"); !maps.Equal(got, map[string]string{app: "const h = require('./helper');\n", helper: "export const x = 1;\n"}) {
+		t.Fatalf("js->ts 1-hop: got %q", got)
+	}
+
+	// Symlinked imported file and escaping symlinked subdir are refused.
+	symDir := scriptBodiesDir(t)
+	outside := scriptBodiesDir(t)
+	secret := writeScriptBody(t, outside, "secret.py", "SECRET\n")
+	main := writeScriptBody(t, symDir, "main.py", "import linkmod\nfrom .sub.secret import x\n")
+	if err := os.Symlink(secret, filepath.Join(symDir, "linkmod.py")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(symDir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveScriptBodies(t, symDir, "python3 main.py"); !maps.Equal(got, map[string]string{main: "import linkmod\nfrom .sub.secret import x\n"}) {
+		t.Fatalf("symlink import must not be forwarded: got %q", got)
+	}
+
+	// Aggregate 96 KiB cap blocks an oversized 1-hop import while keeping root.
+	capDir := scriptBodiesDir(t)
+	bigRootBody := "import bighelp\n" + strings.Repeat("#", 60<<10)
+	bigRoot := writeScriptBody(t, capDir, "root.py", bigRootBody)
+	writeScriptBody(t, capDir, "bighelp.py", strings.Repeat("#", 50<<10))
+	if got := resolveScriptBodies(t, capDir, "python3 root.py"); !maps.Equal(got, map[string]string{bigRoot: bigRootBody}) {
+		t.Fatalf("aggregate cap on 1-hop import: got %d files", len(got))
+	}
+
+	// Misc interpreters (php, lua, Rscript, awk -f) forward script bodies too.
+	for name, command := range map[string]string{
+		"a.php": "php a.php", "a.lua": "lua a.lua", "a.R": "Rscript a.R", "a.awk": "awk -f a.awk data.txt",
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := scriptBodiesDir(t)
+			p := writeScriptBody(t, d, name, "body of "+name+"\n")
+			if got := resolveScriptBodies(t, d, command); !maps.Equal(got, map[string]string{p: "body of " + name + "\n"}) {
+				t.Fatalf("%s: got %q", command, got)
+			}
+		})
+	}
+}

@@ -68,7 +68,11 @@ var (
 )
 
 // extractRuby proves the operations of a Ruby program.
-func extractRuby(src effects.CodeSource, timeoutMicros uint64) (reading effects.CodeReading) {
+func extractRuby(src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
+	return extractRubyDepth(src, timeoutMicros, 0)
+}
+
+func extractRubyDepth(src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	// The program is untrusted: a panic here must not take the gateway down.
 	defer func() {
 		if recover() != nil {
@@ -77,9 +81,9 @@ func extractRuby(src effects.CodeSource, timeoutMicros uint64) (reading effects.
 	}()
 	w := &rubyWalker{
 		rubyShared: &rubyShared{
-			src: src, deadline: time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond),
+			src: src, deadline: time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond), decodeDepth: depth,
 			assigns: map[string]int{}, idents: map[string]int{}, aliases: map[string]string{}, included: map[string]bool{}, mixedIn: map[string]bool{},
-			consts: newConstScope(nil),
+			decodedVars: map[string]bool{}, consts: newConstScope(nil),
 		},
 		scope: &rubyScope{kind: rubyMethodScope, vars: newConstScope(nil)},
 	}
@@ -104,10 +108,12 @@ func extractRuby(src effects.CodeSource, timeoutMicros uint64) (reading effects.
 
 // rubyShared is the state of a program and of the literal code it evals.
 type rubyShared struct {
-	src      effects.CodeSource
-	out      opCollector
-	deadline time.Time
-	consts   *constScope // constants and globals: visible in every scope
+	src         effects.CodeSource
+	out         opCollector
+	deadline    time.Time
+	decodeDepth int
+	decodedVars map[string]bool
+	consts      *constScope // constants and globals: visible in every scope
 
 	steps, folded, evals int
 
@@ -151,12 +157,13 @@ type rubyCWD struct {
 // rubyWalker reads one program text.
 type rubyWalker struct {
 	*rubyShared
-	code     []byte
-	lang     *gotreesitter.Language
-	newlines []int
-	evalLine int // line of the eval this text is in, else 0
-	nesting  int
-	depth    int
+	code       []byte
+	lang       *gotreesitter.Language
+	newlines   []int
+	evalLine   int // line of the eval this text is in, else 0
+	nesting    int
+	depth      int
+	usedDecode bool
 
 	heredocs  map[uint32]*gotreesitter.Node // by the start of <<TAG
 	classDefs map[uint32]map[string]bool    // methods of a class, by its start

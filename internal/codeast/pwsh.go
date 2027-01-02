@@ -5,12 +5,17 @@ package codeast
 
 import (
 	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/psparse"
 )
 
 func extractPowerShell(src effects.CodeSource) effects.CodeReading {
+	return extractPowerShellDepth(src, parseTimeoutMicros, 0)
+}
+
+func extractPowerShellDepth(src effects.CodeSource, timeoutMicros uint64, depth int) effects.CodeReading {
 	if stop := preflight([]byte(src.Code)); stop != StopNone {
 		return effects.CodeReading{
 			Language: LangPowerShell.String(),
@@ -43,8 +48,10 @@ func extractPowerShell(src effects.CodeSource) effects.CodeReading {
 	}
 
 	w := &pwshWalker{
-		src: src,
-		out: &opCollector{},
+		src:         src,
+		out:         &opCollector{},
+		deadline:    time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond),
+		decodeDepth: depth,
 	}
 	rootScope := newPwshScope(nil, true)
 	w.walkStmts(sc.Statements, rootScope, false)
@@ -98,19 +105,22 @@ type pwshScope struct {
 	parent      *pwshScope
 	isFuncScope bool // true for script root / function / filter / script block
 	strings     *constScope
+	b64Vars     *constScope
 	splats      map[string]*pwshSplatBinding
 	objs        map[string]*pwshObjBinding
 }
 
 func newPwshScope(parent *pwshScope, isFuncScope bool) *pwshScope {
-	var parentStr *constScope
+	var parentStr, parentB64 *constScope
 	if parent != nil {
 		parentStr = parent.strings
+		parentB64 = parent.b64Vars
 	}
 	return &pwshScope{
 		parent:      parent,
 		isFuncScope: isFuncScope,
 		strings:     newConstScope(parentStr),
+		b64Vars:     newConstScope(parentB64),
 	}
 }
 
@@ -146,6 +156,7 @@ func (s *pwshScope) invalidateLocal(name string) {
 		return
 	}
 	s.strings.setVar(name, "", false, false)
+	s.b64Vars.setVar(name, "", false, false)
 	if s.splats == nil {
 		s.splats = make(map[string]*pwshSplatBinding)
 	}
@@ -295,9 +306,33 @@ func (s *pwshScope) lookupObj(name string) (string, bool) {
 	return "", false
 }
 
+func (s *pwshScope) setB64(name, lit string, varScope string) {
+	if name == "" {
+		return
+	}
+	if varScope == "script" || varScope == "global" {
+		s.invalidate(name, varScope)
+		return
+	}
+	s.b64Vars.setVar(name, lit, true, false)
+	s.propagateInvalidateUp(name)
+}
+
+func (s *pwshScope) lookupB64(name, varScope string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	if varScope == "script" || varScope == "global" {
+		return s.rootScope().b64Vars.lookupSingle(name)
+	}
+	return s.b64Vars.lookupSingle(name)
+}
+
 type pwshWalker struct {
-	src effects.CodeSource
-	out *opCollector
+	src         effects.CodeSource
+	out         *opCollector
+	deadline    time.Time
+	decodeDepth int
 }
 
 func (w *pwshWalker) lineAt(n psparse.Node) int {
@@ -385,14 +420,22 @@ func (w *pwshWalker) walkPipeline(pl *psparse.Pipeline, scope *pwshScope, cond b
 		}
 		prev = el
 	}
-	w.walkRedirs(pl.Redirs, scope, cond)
+	redirData := ""
+	if len(pl.Elements) == 1 && len(pl.Redirs) > 0 {
+		if es, ok := pl.Elements[0].(*psparse.ExprStatement); ok {
+			if d, ok := w.evalString(es.Expr, scope); ok {
+				redirData = sanitizeWriteData(d)
+			}
+		}
+	}
+	w.walkRedirs(pl.Redirs, redirData, scope, cond)
 	if pl.ChainRHS != nil {
 		branch := newPwshScope(scope, false)
 		w.walkPipeline(pl.ChainRHS, branch, true)
 	}
 }
 
-func (w *pwshWalker) walkRedirs(redirs []*psparse.Redirection, scope *pwshScope, cond bool) {
+func (w *pwshWalker) walkRedirs(redirs []*psparse.Redirection, data string, scope *pwshScope, cond bool) {
 	for _, r := range redirs {
 		if r == nil || r.Merge != "" || r.Target == nil {
 			continue
@@ -416,6 +459,7 @@ func (w *pwshWalker) walkRedirs(redirs []*psparse.Redirection, scope *pwshScope,
 		w.out.addOp(effects.CodeOp{
 			Kind: kind,
 			Path: w.expandCmdletPath(target),
+			Data: data,
 			Cond: cond,
 			Line: w.lineAt(r),
 		})
@@ -477,6 +521,20 @@ func (w *pwshWalker) walkAssignment(a *psparse.Assignment, scope *pwshScope, con
 		if pwshIsTrackedObjType(castType) {
 			scope.setObj(name, castType, vScope)
 			return
+		}
+		// Check [Convert]::FromBase64String(lit) binding.
+		if es, ok := a.RHS.(*psparse.ExprStatement); ok {
+			if lit, ok := pwshFromBase64Arg(w, es.Expr, scope); ok {
+				scope.setB64(name, lit, vScope)
+				return
+			}
+		} else if pl, ok := a.RHS.(*psparse.Pipeline); ok && len(pl.Elements) == 1 && pl.ChainRHS == nil {
+			if es, ok := pl.Elements[0].(*psparse.ExprStatement); ok {
+				if lit, ok := pwshFromBase64Arg(w, es.Expr, scope); ok {
+					scope.setB64(name, lit, vScope)
+					return
+				}
+			}
 		}
 		// Check static string value.
 		if val, ok := w.evalStmtString(a.RHS, scope); ok {

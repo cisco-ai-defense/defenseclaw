@@ -419,6 +419,38 @@ func (w *rubyWalker) callValue(n *gotreesitter.Node) (string, bool) {
 			return rbClass + name, true
 		}
 		return "", false
+	case "unpack1", "unpack":
+		srcStr, ok1 := w.str(receiver)
+		fmtStr, ok2 := w.str(first)
+		if !ok1 || !ok2 {
+			return "", false
+		}
+		var dec string
+		var ok bool
+		switch fmtStr {
+		case "m", "m0":
+			dec, ok = decodeBase64Literal(srcStr)
+		case "H*":
+			dec, ok = decodeHexLiteral(srcStr)
+		}
+		if !ok {
+			return "", false
+		}
+		w.usedDecode = true
+		if method == "unpack" {
+			return w.keep(rubyList([]string{dec}))
+		}
+		return w.keep(dec)
+	case "decode64", "strict_decode64", "urlsafe_decode64":
+		if w.class(receiver) == "Base64" && first != nil {
+			if lit, ok := w.str(first); ok {
+				if dec, ok := decodeBase64Literal(lit); ok {
+					w.usedDecode = true
+					return w.keep(dec)
+				}
+			}
+		}
+		return "", false
 	case "join", "expand_path", "absolute_path", "dirname", "home", "pwd", "getwd", "fetch", "first", "parse", "new":
 	default:
 		return "", false

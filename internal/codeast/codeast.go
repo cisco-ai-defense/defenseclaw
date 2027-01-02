@@ -70,6 +70,13 @@ const (
 	// LangPowerShell is recognized here and parsed by internal/pwshparse; Parse
 	// returns StopUnsupported for it.
 	LangPowerShell
+	// LangPHP, LangLua, LangR and LangAwk are read by the lightweight
+	// misc_interp extractor without extra Tree-sitter grammars; Parse returns
+	// StopUnsupported for them.
+	LangPHP
+	LangLua
+	LangR
+	LangAwk
 )
 
 func (l Language) String() string {
@@ -88,6 +95,14 @@ func (l Language) String() string {
 		return "perl"
 	case LangPowerShell:
 		return "powershell"
+	case LangPHP:
+		return "php"
+	case LangLua:
+		return "lua"
+	case LangR:
+		return "r"
+	case LangAwk:
+		return "awk"
 	}
 	return "unknown"
 }
@@ -136,6 +151,14 @@ func interpreter(name string) Language {
 		return LangPerl
 	case "powershell", "pwsh", "pwsh-preview", "powershell_ise":
 		return LangPowerShell
+	case "php":
+		return LangPHP
+	case "lua", "luajit":
+		return LangLua
+	case "r", "rscript":
+		return LangR
+	case "awk", "gawk", "mawk", "nawk":
+		return LangAwk
 	}
 	return LangUnknown
 }
@@ -156,6 +179,14 @@ func extensionLanguage(ext string) Language {
 		return LangPerl
 	case ".ps1", ".psm1", ".psd1":
 		return LangPowerShell
+	case ".php":
+		return LangPHP
+	case ".lua":
+		return LangLua
+	case ".r":
+		return LangR
+	case ".awk":
+		return LangAwk
 	}
 	return LangUnknown
 }

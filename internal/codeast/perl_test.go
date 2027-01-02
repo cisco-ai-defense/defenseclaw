@@ -513,6 +513,7 @@ func TestPerlDynamicPrimitives(t *testing.T) {
 			name:    "string eval literal alerts",
 			code:    `eval "system('id')";`,
 			wantDyn: []effects.DynamicUse{{Kind: effects.DynamicEval, Primitive: "eval", Line: 1}},
+			wantOps: []effects.CodeOp{{Kind: effects.CodeOpExec, Argv: []string{"id"}, Line: 1}},
 		},
 		{
 			name:    "single s///e does NOT alert",

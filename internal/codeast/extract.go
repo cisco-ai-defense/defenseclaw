@@ -97,6 +97,10 @@ func Read(src effects.CodeSource) effects.CodeReading {
 }
 
 func readWithTimeout(lang Language, src effects.CodeSource, remaining time.Duration) effects.CodeReading {
+	return readWithTimeoutDepth(lang, src, remaining, 0)
+}
+
+func readWithTimeoutDepth(lang Language, src effects.CodeSource, remaining time.Duration, depth int) effects.CodeReading {
 	if remaining <= 0 {
 		return effects.CodeReading{Language: lang.String(), Stop: effects.CodeStopLimit}
 	}
@@ -110,15 +114,17 @@ func readWithTimeout(lang Language, src effects.CodeSource, remaining time.Durat
 
 	switch lang {
 	case LangPython:
-		return extractPython(src, timeoutMicros)
+		return extractPythonDepth(src, timeoutMicros, depth)
 	case LangJavaScript, LangTypeScript, LangTSX:
-		return extractJS(lang, src, timeoutMicros)
+		return extractJSDepth(lang, src, timeoutMicros, depth)
 	case LangRuby:
-		return extractRuby(src, timeoutMicros)
+		return extractRubyDepth(src, timeoutMicros, depth)
 	case LangPerl:
-		return extractPerl(src, timeoutMicros)
+		return extractPerlDepth(src, timeoutMicros, depth)
 	case LangPowerShell:
-		return extractPowerShell(src)
+		return extractPowerShellDepth(src, timeoutMicros, depth)
+	case LangPHP, LangLua, LangR, LangAwk:
+		return extractMiscInterpDepth(lang, src, timeoutMicros, depth)
 	default:
 		return effects.CodeReading{Stop: effects.CodeStopUnread}
 	}

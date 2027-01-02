@@ -6,6 +6,7 @@ package codeast
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/defenseclaw/defenseclaw/internal/effects"
 )
@@ -191,6 +192,8 @@ func (j *jsReader) member(base, key string) string {
 		return "node:path"
 	case "Bun.env":
 		return "process.env"
+	case "node:buffer.Buffer":
+		return "Buffer"
 	default:
 		return ref
 	}
@@ -440,6 +443,13 @@ func (c *jsCall) evaluate(code *jsExpr, primitive string, s *jsScope) {
 	if ok && v.num {
 		return
 	}
+	if ok && v.decoded {
+		c.out.addDynamic(effects.DynamicEval, primitive, c.line)
+		if left := time.Until(c.deadline).Microseconds(); left > 0 {
+			mergeDecodedEvalCollector(c.lang, c.src, v.s, c.cond || c.maybe, c.decodeDepth, uint64(left), &c.out)
+		}
+		return
+	}
 	if !ok || !c.literalCode(v.s, nil, s) {
 		c.out.addDynamic(effects.DynamicEval, primitive, c.line)
 	}
@@ -453,15 +463,24 @@ func (c *jsCall) newFunction(args []*jsExpr) {
 		return
 	}
 	var texts []string
+	decoded := false
 	for _, a := range args {
 		v, ok := c.fold(a)
 		if !ok {
 			c.out.addDynamic(effects.DynamicEval, "new_function", c.line)
 			return
 		}
+		decoded = decoded || v.decoded
 		texts = append(texts, v.s)
 	}
 	last := len(texts) - 1
+	if decoded {
+		c.out.addDynamic(effects.DynamicEval, "new_function", c.line)
+		if left := time.Until(c.deadline).Microseconds(); left > 0 {
+			mergeDecodedEvalCollector(c.lang, c.src, texts[last], c.cond || c.maybe, c.decodeDepth, uint64(left), &c.out)
+		}
+		return
+	}
 	if !c.literalCode(texts[last], texts[:last], c.root) {
 		c.out.addDynamic(effects.DynamicEval, "new_function", c.line)
 	}

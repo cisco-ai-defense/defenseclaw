@@ -168,6 +168,7 @@ func nonShellToolFindings(ctx context.Context, request trustedActionRequest, fin
 				if proven || uncertain {
 					add(pageScriptSessionEgressRuleID, pageScriptNote(proven, host), true)
 				}
+				out = nonShellPageScriptCodeAST(ctx, request, generation, e.Code, out)
 			}
 		case toolshape.KindSetting:
 			add(mcpSettingDowngradeID, e.Setting, false)

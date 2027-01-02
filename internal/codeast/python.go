@@ -43,7 +43,11 @@ const (
 	pyHome = "\x00~"
 )
 
-func extractPython(src effects.CodeSource, timeoutMicros uint64) (reading effects.CodeReading) {
+func extractPython(src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
+	return extractPythonDepth(src, timeoutMicros, 0)
+}
+
+func extractPythonDepth(src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	stopped := func(stop effects.CodeStop) effects.CodeReading {
 		return effects.CodeReading{Language: LangPython.String(), Stop: stop}
 	}
@@ -53,7 +57,7 @@ func extractPython(src effects.CodeSource, timeoutMicros uint64) (reading effect
 			reading = stopped(effects.CodeStopUnread)
 		}
 	}()
-	x := &pyReader{src: src, deadline: time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond)}
+	x := &pyReader{src: src, deadline: time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond), decodeDepth: depth}
 	// python -c ignores a coding cookie (PyCF_IGNORE_COOKIE).
 	stop := x.read(src.Code, src.File != "" || src.FromStdin, nil, 0)
 	if x.stop != effects.CodeStopNone {
@@ -172,17 +176,20 @@ const (
 	pyReq    // urllib.request.Request of the URL v
 	pyCode   // a compiled code object of the string v
 	pyBound  // the method s of the object v
+	pyFile   // open() write/append handle; n is op index in pyReader.ops
 )
 
 type pyValue struct {
-	kind  pyKind
-	raw   bool // pyStr: bytes
-	open  bool // pySeq, pyDict: not all items are known
-	n     int64
-	s     string
-	v     *pyValue
-	items []pyValue
-	keys  []string // pyDict, parallel to items
+	kind    pyKind
+	raw     bool // pyStr: bytes
+	open    bool // pySeq, pyDict: not all items are known
+	decoded bool // pyStr: produced by static base64/hex decode
+	checked bool // pyStr/pyCode: decoded eval pass already merged
+	n       int64
+	s       string
+	v       *pyValue
+	items   []pyValue
+	keys    []string // pyDict, parallel to items
 }
 
 func pyString(s string) pyValue { return pyValue{kind: pyStr, s: s} }
@@ -190,8 +197,8 @@ func pyName(s string) pyValue   { return pyValue{kind: pyRef, s: s} }
 
 func (v pyValue) same(o pyValue) bool {
 	switch v.kind {
-	case pyBool, pyInt, pyStr, pyPrefix, pyRef, pyPath, pySocket, pyConn, pyClient:
-		return v.kind == o.kind && v.raw == o.raw && v.n == o.n && v.s == o.s
+	case pyBool, pyInt, pyStr, pyPrefix, pyRef, pyPath, pySocket, pyConn, pyClient, pyFile:
+		return v.kind == o.kind && v.raw == o.raw && v.decoded == o.decoded && v.n == o.n && v.s == o.s
 	}
 	return false
 }
@@ -354,14 +361,15 @@ type pyFoundDynamic struct {
 
 // pyReader is the state of one body and of the strings it runs with exec.
 type pyReader struct {
-	src        effects.CodeSource
-	deadline   time.Time
-	ops        []pyFoundOp
-	dynamic    []pyFoundDynamic
-	folded     int
-	inner      int
-	cookieLine int
-	stop       effects.CodeStop // set when the walk itself gives up
+	src         effects.CodeSource
+	deadline    time.Time
+	decodeDepth int
+	ops         []pyFoundOp
+	dynamic     []pyFoundDynamic
+	folded      int
+	inner       int
+	cookieLine  int
+	stop        effects.CodeStop // set when the walk itself gives up
 
 	// The working folder after os.chdir: joined in front of relative paths, or
 	// unknown.

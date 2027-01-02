@@ -5,6 +5,7 @@ package codeast
 
 import (
 	"strings"
+	"time"
 
 	"github.com/odvcencio/gotreesitter"
 
@@ -80,6 +81,10 @@ var perlKnownBuiltins = map[string]struct{}{
 }
 
 func extractPerl(src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
+	return extractPerlDepth(src, timeoutMicros, 0)
+}
+
+func extractPerlDepth(src effects.CodeSource, timeoutMicros uint64, depth int) effects.CodeReading {
 	srcBytes := []byte(src.Code)
 	tree, stop := parse(LangPerl, srcBytes, timeoutMicros)
 	if tree != nil {
@@ -108,10 +113,12 @@ func extractPerl(src effects.CodeSource, timeoutMicros uint64) effects.CodeReadi
 	}
 
 	ex := &perlExtractor{
-		src:       src,
-		srcBytes:  srcBytes,
-		lang:      lang,
-		localSubs: make(map[string]struct{}),
+		src:         src,
+		srcBytes:    srcBytes,
+		lang:        lang,
+		deadline:    time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond),
+		decodeDepth: depth,
+		localSubs:   make(map[string]struct{}),
 	}
 
 	// Pass 1: hard bailout scan + collect local sub declarations and module imports.
@@ -144,13 +151,26 @@ func extractPerl(src effects.CodeSource, timeoutMicros uint64) effects.CodeReadi
 }
 
 type perlExtractor struct {
-	src        effects.CodeSource
-	srcBytes   []byte
-	lang       *gotreesitter.Language
-	col        opCollector
-	localSubs  map[string]struct{}
-	hasLWPSimp bool
-	aborted    bool
+	src         effects.CodeSource
+	srcBytes    []byte
+	lang        *gotreesitter.Language
+	deadline    time.Time
+	decodeDepth int
+	col         opCollector
+	localSubs   map[string]struct{}
+	hasLWPSimp  bool
+	aborted     bool
+}
+
+func (e *perlExtractor) mergeDecodedPass(decoded string, cond bool) {
+	if decoded == "" {
+		return
+	}
+	left := time.Until(e.deadline).Microseconds()
+	if left <= 0 {
+		return
+	}
+	mergeDecodedEvalCollector(LangPerl, e.src, decoded, cond, e.decodeDepth, uint64(left), &e.col)
 }
 
 func (e *perlExtractor) nodeLine(n *gotreesitter.Node) int {

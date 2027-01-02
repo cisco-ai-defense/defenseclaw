@@ -97,7 +97,7 @@ func newCodeASTLane(cfg *config.Config, connector string, secureClient bool) *co
 	if mode == "" || mode == config.CascadeLaneOff {
 		return nil
 	}
-	return &codeASTLane{mode: mode, langEnabled: cfg.CodeASTLanguageEnabled, localScripts: true}
+	return &codeASTLane{mode: mode, langEnabled: codeASTLangEnabled(cfg), localScripts: true}
 }
 
 func (a *APIServer) codeASTMetricRuntime() hookLifecycleMetricV8Runtime {
@@ -163,7 +163,10 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 		req.Resolver, req.SkipLocalFS = nil, true
 	}
 	texts := codeASTCommandTexts(req)
-	if len(texts) == 0 || len(forwarded) == 0 && !slices.ContainsFunc(texts, codeASTMayApply) {
+	if len(texts) == 0 {
+		return lane.applyPageScripts(ctx, action, findings)
+	}
+	if len(forwarded) == 0 && !slices.ContainsFunc(texts, codeASTMayApply) {
 		return findings
 	}
 	req.AliasLookup = func(er effects.Result) []effectAliasUse { return sessionEffectAliases.uses(request, er) }
@@ -530,8 +533,10 @@ func (lane *codeASTLane) scriptBodies(ctx context.Context, request trustedAction
 		}
 		return forwarded
 	}
-	return readCodeASTLocalScripts(ctx, codeASTScriptPaths(req), forwarded)
+	return readCodeASTLocalScripts(ctx, codeASTScriptRefs(req), forwarded)
 }
+
+type codeASTScriptRef struct{ program, path string }
 
 // localScriptBodies reads bounded local script files on a per-user gateway
 // only when the first Pass-2 evaluation discovered an unread local script
@@ -540,59 +545,67 @@ func (lane *codeASTLane) localScriptBodies(ctx context.Context, request trustedA
 	if !lane.canReadLocalScripts(request, req) {
 		return forwarded
 	}
-	var paths []string
+	var refs []codeASTScriptRef
+	addRef := func(program, path string) {
+		if _, known := forwarded[path]; known || slices.ContainsFunc(refs, func(r codeASTScriptRef) bool { return r.path == path }) {
+			return
+		}
+		refs = append(refs, codeASTScriptRef{program: program, path: path})
+	}
 	for _, op := range res.ExtractResult.ScriptOperands {
-		if op.Path != "" && !op.Foreign && !op.InSameCall && !op.BodyKnown && !slices.Contains(paths, op.Path) {
-			if _, known := forwarded[op.Path]; !known {
-				paths = append(paths, op.Path)
-			}
+		if op.Path != "" && !op.Foreign && !op.InSameCall && !op.BodyKnown {
+			addRef(op.Program, op.Path)
 		}
 	}
-	if len(paths) == 0 && len(v2ParityExpandMCPCommandCandidates(req)) > 0 {
-		for _, path := range codeASTScriptPaths(req) {
-			if _, known := forwarded[path]; !known && !slices.Contains(paths, path) {
-				paths = append(paths, path)
-			}
+	if len(refs) == 0 && len(v2ParityExpandMCPCommandCandidates(req)) > 0 {
+		for _, ref := range codeASTScriptRefs(req) {
+			addRef(ref.program, ref.path)
 		}
 	}
-	if len(paths) == 0 {
+	if len(refs) == 0 {
 		return forwarded
 	}
-	return readCodeASTLocalScripts(ctx, paths, forwarded)
+	return readCodeASTLocalScripts(ctx, refs, forwarded)
 }
 
-func readCodeASTLocalScripts(ctx context.Context, paths []string, forwarded map[string]string) map[string]string {
-	bodies := make(map[string]string, len(forwarded)+min(len(paths), codeASTMaxScriptFiles))
+func readCodeASTLocalScripts(ctx context.Context, refs []codeASTScriptRef, forwarded map[string]string) map[string]string {
+	bodies := make(map[string]string, len(forwarded)+min(len(refs), codeASTMaxScriptFiles))
+	total := 0
 	for path, body := range forwarded {
 		bodies[path] = body
+		total += len(body)
 	}
-	read, total := 0, 0
-	for _, path := range paths {
-		if _, known := bodies[path]; known {
+	var roots []codeASTLoadedRoot
+	read := 0
+	for _, ref := range refs {
+		if _, known := bodies[ref.path]; known {
 			continue
 		}
-		if read == codeASTMaxScriptFiles {
+		if read == codeASTMaxScriptFiles || len(bodies) >= codeASTMaxScriptFiles {
 			break
 		}
 		read++
 		// The dialect only tells the reader that an interpreter was named,
 		// so the file needs no interpreter line and no execute bit.
-		body, _, ok, _ := readPromotedArtifactBounded(ctx, path, actionfacts.DialectPOSIX)
+		body, _, ok, _ := readPromotedArtifactBounded(ctx, ref.path, actionfacts.DialectPOSIX)
 		if !ok || total+len(body) > codeASTMaxScriptBytes {
 			continue
 		}
-		total += len(body)
-		bodies[path] = string(body)
+		text := string(body)
+		total += len(text)
+		bodies[ref.path] = text
+		roots = append(roots, codeASTLoadedRoot{program: ref.program, path: ref.path, body: text})
 	}
+	codeASTFollowLocalImports(ctx, roots, bodies, total)
 	if len(bodies) == 0 {
 		return nil
 	}
 	return bodies
 }
 
-// codeASTScriptPaths are the local script files the call hands to an
+// codeASTScriptRefs are the local script files the call hands to an
 // interpreter and whose text the call does not show.
-func codeASTScriptPaths(req V2EvalRequest) []string {
+func codeASTScriptRefs(req V2EvalRequest) []codeASTScriptRef {
 	requests := []V2EvalRequest{req}
 	for _, candidate := range v2ParityExpandMCPCommandCandidates(req) {
 		with := req
@@ -602,7 +615,7 @@ func codeASTScriptPaths(req V2EvalRequest) []string {
 		}
 		requests = append(requests, with)
 	}
-	var paths []string
+	var refs []codeASTScriptRef
 	for _, one := range requests {
 		call, opts, ok := v2BuildCall(one)
 		if !ok || call.Surface == effects.SurfacePatch || effectShadowBudgetReason(call) != "" ||
@@ -613,12 +626,13 @@ func codeASTScriptPaths(req V2EvalRequest) []string {
 		v2ApplyParityOptions(one, &opts)
 		opts.CodeASTPass = true
 		for _, op := range effects.Extract(call, opts).ScriptOperands {
-			if op.Path != "" && !op.Foreign && !op.InSameCall && !op.BodyKnown && !slices.Contains(paths, op.Path) {
-				paths = append(paths, op.Path)
+			if op.Path != "" && !op.Foreign && !op.InSameCall && !op.BodyKnown &&
+				!slices.ContainsFunc(refs, func(r codeASTScriptRef) bool { return r.path == op.Path }) {
+				refs = append(refs, codeASTScriptRef{program: op.Program, path: op.Path})
 			}
 		}
 	}
-	return paths
+	return refs
 }
 
 // codeASTTimedReader reads each program text of a call once, whatever the
@@ -925,6 +939,9 @@ func recordCodeASTMetricsV8(ctx context.Context, runtime hookLifecycleMetricV8Ru
 	now := time.Now().UTC()
 	items := make([]observabilityruntime.GeneratedMetricBatchItem, 0, 2*len(readings))
 	for _, r := range readings {
+		if !codeASTMetricLanguageAccepted(r.language) {
+			continue
+		}
 		items = append(items,
 			newHookV8MetricBatchItemForProducer(ctx, now, meta, codeASTMetricV8Producer,
 				observability.EventName(observability.TelemetryInstrumentDefenseClawCodeAstEvaluations),
@@ -942,6 +959,9 @@ func recordCodeASTMetricsV8(ctx context.Context, runtime hookLifecycleMetricV8Ru
 						DefenseClawCodeAstOutcome: r.outcome, DefenseClawCodeAstMode: r.mode,
 					})
 				}))
+	}
+	if len(items) == 0 {
+		return
 	}
 	if _, err := runtime.RecordGeneratedMetricBatch(ctx, items); err != nil {
 		fmt.Fprintf(os.Stderr, "[guardrail] code_ast metrics were not recorded: %v\n", err)

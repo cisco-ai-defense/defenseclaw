@@ -420,6 +420,11 @@ func (e *perlExtractor) walkEvalOrDoFile(children []*gotreesitter.Node, scope *c
 		for _, a := range argNodes {
 			e.walk(a, scope, cond, inScopeCond, depth+1)
 		}
+		if len(argNodes) == 1 {
+			if decoded, ok := e.evalString(argNodes[0], scope, 0); ok && decoded != "" {
+				e.mergeDecodedPass(decoded, cond)
+			}
+		}
 		return
 	}
 

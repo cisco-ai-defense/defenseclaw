@@ -249,6 +249,39 @@ func (w *walker) readScript(c *Cmd, src CodeSource, file Word, depth int, cond b
 	}
 	src.Code = body.text
 	w.readCode(src, depth, cond || body.cond, origin, true)
+	if !op.Foreign && depth == 0 && w.code.reading == 0 && w.o.CodeReader != nil && op.Path != "" {
+		w.readImportedScript(src, op.Path, body, depth, cond, origin)
+	}
+}
+
+// readImportedScript performs one bounded 1-hop relative-import lookup for a
+// depth-0 script with a known body. It loads at most one imported sibling file
+// at depth+1 via readCode and never recurses to depth 2.
+func (w *walker) readImportedScript(rootSrc CodeSource, scriptPath string, rootBody fileBody, depth int, cond bool, origin Origin) {
+	for _, cand := range ExtractRelativeImports(rootSrc.Program, scriptPath, rootBody.text) {
+		abs, ok, _ := placePath(cand, w.opts())
+		if !ok || abs == "" || abs == scriptPath {
+			continue
+		}
+		key := w.bodyKey(abs)
+		_, kept := w.fileText[key]
+		_, wrote := w.writeByKey[key]
+		if !kept && wrote {
+			continue
+		}
+		impBody, known := w.codeScriptBody(abs)
+		if !known {
+			continue
+		}
+		impSrc := CodeSource{
+			Program: scriptLanguage(rootSrc.Program, abs),
+			File:    abs,
+			Code:    impBody.text,
+			Args:    rootSrc.Args,
+		}
+		w.readCode(impSrc, depth+1, cond || rootBody.cond || impBody.cond, origin, true)
+		return
+	}
 }
 
 func (w *walker) addScriptOperand(op ScriptOperand) {

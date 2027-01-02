@@ -37,7 +37,11 @@ const (
 	maxJSMasks = 16
 )
 
-func extractJS(lang Language, src effects.CodeSource, timeoutMicros uint64) (reading effects.CodeReading) {
+func extractJS(lang Language, src effects.CodeSource, timeoutMicros uint64) effects.CodeReading {
+	return extractJSDepth(lang, src, timeoutMicros, 0)
+}
+
+func extractJSDepth(lang Language, src effects.CodeSource, timeoutMicros uint64, depth int) (reading effects.CodeReading) {
 	deadline := time.Now().Add(time.Duration(timeoutMicros) * time.Microsecond)
 	// The body is untrusted: a panic here must not take the gateway down.
 	defer func() {
@@ -56,7 +60,7 @@ func extractJS(lang Language, src effects.CodeSource, timeoutMicros uint64) (rea
 	if stop != StopNone {
 		return effects.CodeReading{Language: lang.String(), Stop: mapStop(stop)}
 	}
-	j := &jsReader{src: src, lang: lang, deadline: deadline, steps: maxJSSteps,
+	j := &jsReader{src: src, lang: lang, deadline: deadline, decodeDepth: depth, steps: maxJSSteps,
 		inline: src.File == "" || src.FromStdin, root: &jsScope{fn: true}}
 	j.program(root, j.root, false)
 	reading = effects.CodeReading{Language: lang.String(), Ops: j.out.ops, Dynamic: j.out.dynamic, Complete: true}
@@ -434,16 +438,17 @@ func (w *jsWrite) placeholder() bool {
 }
 
 type jsReader struct {
-	src      effects.CodeSource
-	lang     Language
-	deadline time.Time
-	steps    int
-	resolve  int // recursion of deref, fold and ref
-	nesting  int // levels of code inside string literals
-	nested   int // bytes of such code
-	inline   bool
-	root     *jsScope
-	out      opCollector
+	src         effects.CodeSource
+	lang        Language
+	deadline    time.Time
+	decodeDepth int
+	steps       int
+	resolve     int // recursion of deref, fold and ref
+	nesting     int // levels of code inside string literals
+	nested      int // bytes of such code
+	inline      bool
+	root        *jsScope
+	out         opCollector
 
 	assigns   []jsAssign // writes of names, placed once all scopes are known
 	mutations []jsAssign

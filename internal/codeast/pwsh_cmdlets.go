@@ -110,7 +110,22 @@ func (w *pwshWalker) walkCommand(cmd *psparse.Command, prevStage psparse.Pipelin
 			w.walkExpr(x.Colon, scope, cond)
 		}
 	}
-	w.walkRedirs(cmd.Redirs, scope, cond)
+	redirData := ""
+	if len(cmd.Redirs) > 0 {
+		if rn, ok := pwshCommandName(cmd.Name); ok {
+			switch pwshNormCmdName(rn) {
+			case "write-output", "echo", "write":
+				if len(cmd.Elements) == 1 {
+					if arg, ok := cmd.Elements[0].(*psparse.Arg); ok {
+						if d, ok := w.evalString(arg.Value, scope); ok {
+							redirData = sanitizeWriteData(d)
+						}
+					}
+				}
+			}
+		}
+	}
+	w.walkRedirs(cmd.Redirs, redirData, scope, cond)
 
 	// Resolve literal command name.
 	rawName, ok := pwshCommandName(cmd.Name)
@@ -135,15 +150,15 @@ func (w *pwshWalker) walkCommand(cmd *psparse.Command, prevStage psparse.Pipelin
 	case "start-process", "saps", "start":
 		w.handleStartProcess(cmd, scope, cond, line)
 	case "get-content", "gc", "cat", "type":
-		w.handleContentCmdlet(cmd, pwshParamGetContent, effects.CodeOpFileRead, false, scope, cond, line)
+		w.handleContentCmdlet(cmd, nil, pwshParamGetContent, effects.CodeOpFileRead, false, scope, cond, line)
 	case "set-content", "sc":
-		w.handleContentCmdlet(cmd, pwshParamSetContent, effects.CodeOpFileWrite, false, scope, cond, line)
+		w.handleContentCmdlet(cmd, prevStage, pwshParamSetContent, effects.CodeOpFileWrite, false, scope, cond, line)
 	case "add-content", "ac":
-		w.handleContentCmdlet(cmd, pwshParamAddContent, effects.CodeOpFileAppend, false, scope, cond, line)
+		w.handleContentCmdlet(cmd, prevStage, pwshParamAddContent, effects.CodeOpFileAppend, false, scope, cond, line)
 	case "out-file":
-		w.handleContentCmdlet(cmd, pwshParamOutFile, effects.CodeOpFileWrite, true, scope, cond, line)
+		w.handleContentCmdlet(cmd, prevStage, pwshParamOutFile, effects.CodeOpFileWrite, true, scope, cond, line)
 	case "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir":
-		w.handleContentCmdlet(cmd, pwshParamRemoveItem, effects.CodeOpFileDelete, false, scope, cond, line)
+		w.handleContentCmdlet(cmd, nil, pwshParamRemoveItem, effects.CodeOpFileDelete, false, scope, cond, line)
 	case "copy-item", "cp", "copy", "cpi":
 		w.handleTransferCmdlet(cmd, pwshParamCopyItem, effects.CodeOpFileRead, scope, cond, line)
 	case "move-item", "mv", "move", "mi":
@@ -154,17 +169,15 @@ func (w *pwshWalker) walkCommand(cmd *psparse.Command, prevStage psparse.Pipelin
 }
 
 func (w *pwshWalker) handleInvokeExpression(cmd *psparse.Command, prevStage psparse.PipelineElement, scope *pwshScope, cond bool, line int) {
-	// Piped input into iex: e.g. (New-Object Net.WebClient).DownloadString(...) | iex.
+	// Piped input into iex: e.g. (New-Object Net.WebClient).DownloadString(...) | iex
+	// or [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(...)) | iex.
 	if prevStage != nil {
+		w.out.addDynamic(effects.DynamicEval, "iex", line)
 		if es, ok := prevStage.(*psparse.ExprStatement); ok {
-			if sl, ok := pwshUnwrapParenExpr(es.Expr).(*psparse.StringLit); ok && sl.Static {
-				if sl.Value != "" {
-					w.out.addOp(effects.CodeOp{Kind: effects.CodeOpShell, Shell: sl.Value, Cond: cond, Line: line})
-				}
-				return
+			if s, ok := w.evalString(es.Expr, scope); ok && s != "" {
+				w.mergeDecodedPass(s, cond)
 			}
 		}
-		w.out.addDynamic(effects.DynamicEval, "iex", line)
 		return
 	}
 
@@ -184,16 +197,10 @@ func (w *pwshWalker) handleInvokeExpression(cmd *psparse.Command, prevStage pspa
 		return
 	}
 
-	// Only a direct static string literal is non-dynamic for Invoke-Expression.
-	if cmdVal.expr != nil {
-		if sl, ok := pwshUnwrapParenExpr(cmdVal.expr).(*psparse.StringLit); ok && sl.Static {
-			if sl.Value != "" {
-				w.out.addOp(effects.CodeOp{Kind: effects.CodeOpShell, Shell: sl.Value, Cond: cond, Line: line})
-			}
-			return
-		}
-	}
 	w.out.addDynamic(effects.DynamicEval, "iex", line)
+	if s, ok := w.paramString(*cmdVal, scope); ok && s != "" {
+		w.mergeDecodedPass(s, cond)
+	}
 }
 
 func (w *pwshWalker) handleAddType(cmd *psparse.Command, scope *pwshScope, line int) {
@@ -342,6 +349,7 @@ func (w *pwshWalker) handleStartProcess(cmd *psparse.Command, scope *pwshScope, 
 
 func (w *pwshWalker) handleContentCmdlet(
 	cmd *psparse.Command,
+	prevStage psparse.PipelineElement,
 	table *psparse.ParameterTable,
 	defaultKind effects.CodeOpKind,
 	checkAppend bool,
@@ -363,6 +371,7 @@ func (w *pwshWalker) handleContentCmdlet(
 	}
 
 	var paths []string
+	pathFromPos := false
 	if pv, ok := bound.named["literalpath"]; ok {
 		if ps, ok := w.paramStrings(pv, scope); ok {
 			paths = append(paths, ps...)
@@ -376,9 +385,55 @@ func (w *pwshWalker) handleContentCmdlet(
 			paths = append(paths, ps...)
 		}
 	} else if len(bound.positional) > 0 {
+		pathFromPos = true
 		if ps, ok := w.evalStringSlice(bound.positional[0], scope); ok {
 			paths = append(paths, ps...)
 		}
+	}
+
+	var data string
+	if kind == effects.CodeOpFileWrite || kind == effects.CodeOpFileAppend {
+		if pv, ok := bound.named["value"]; ok {
+			if s, ok := w.paramString(pv, scope); ok {
+				data = s
+			}
+		} else if pv, ok := bound.named["inputobject"]; ok {
+			if s, ok := w.paramString(pv, scope); ok {
+				data = s
+			}
+		} else if table != pwshParamOutFile {
+			valIdx := 0
+			if pathFromPos {
+				valIdx = 1
+			}
+			if valIdx < len(bound.positional) {
+				if s, ok := w.evalString(bound.positional[valIdx], scope); ok {
+					data = s
+				}
+			}
+		}
+		if data == "" && prevStage != nil {
+			switch ps := prevStage.(type) {
+			case *psparse.ExprStatement:
+				if s, ok := w.evalString(ps.Expr, scope); ok {
+					data = s
+				}
+			case *psparse.Command:
+				if raw, ok := pwshCommandName(ps.Name); ok {
+					switch pwshNormCmdName(raw) {
+					case "write-output", "echo", "write":
+						if len(ps.Elements) == 1 {
+							if arg, ok := ps.Elements[0].(*psparse.Arg); ok {
+								if s, ok := w.evalString(arg.Value, scope); ok {
+									data = s
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		data = sanitizeWriteData(data)
 	}
 
 	for _, p := range paths {
@@ -388,6 +443,7 @@ func (w *pwshWalker) handleContentCmdlet(
 		w.out.addOp(effects.CodeOp{
 			Kind: kind,
 			Path: w.expandCmdletPath(p),
+			Data: data,
 			Cond: cond,
 			Line: line,
 		})

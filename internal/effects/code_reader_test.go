@@ -734,3 +734,157 @@ func TestCodeASTWindowsCaseInsensitiveSessionFiles(t *testing.T) {
 		t.Fatalf("POSIX case-sensitive folded SessionFiles: operands=%+v seen=%+v", r.ScriptOperands, f.seen)
 	}
 }
+
+func TestCodeASTMiscInterpreters(t *testing.T) {
+	// Inline and stdin forms across php, lua, Rscript, and awk.
+	for _, tc := range []struct {
+		cmd, program, code string
+		args               []string
+	}{
+		{`php -r CODE a`, "php", "CODE", []string{"a"}},
+		{`php8 -d display_errors=1 -c /etc/php.ini -r CODE`, "php", "CODE", nil},
+		{`php8.3 -rCODE`, "php", "CODE", nil},
+		{`php8.2 -d memory_limit=128M -r CODE -- arg1`, "php", "CODE", []string{"arg1"}},
+		{`php8.1 --define foo=bar -r CODE`, "php", "CODE", nil},
+		{`echo CODE | php`, "php", "CODE", nil},
+		{`lua -e CODE x`, "lua", "CODE", []string{"x"}},
+		{`luajit -e CODE`, "lua", "CODE", nil},
+		{`lua5.4 -l os -e A -e B arg1`, "lua", "A\nB", []string{"arg1"}},
+		{`lua5.3 -los -e CODE`, "lua", "CODE", nil},
+		{`lua5.1 - <<< CODE`, "lua", "CODE", nil},
+		{`Rscript -e CODE`, "r", "CODE", nil},
+		{`Rscript --vanilla --slave --no-save -e A -e B`, "r", "A\nB", nil},
+		{`awk '{print $1}' data.txt`, "awk", "{print $1}", []string{"data.txt"}},
+		{`gawk -F: -v x=1 'BEGIN{system("id")}' f`, "awk", `BEGIN{system("id")}`, []string{"f"}},
+		{`mawk -W posix '{print $1}' f`, "awk", "{print $1}", []string{"f"}},
+		{`nawk --assign x=1 '{print $1}' f`, "awk", "{print $1}", []string{"f"}},
+		{`gawk -e 'BEGIN{print 1}' f`, "awk", "BEGIN{print 1}", []string{"f"}},
+		{`echo 'BEGIN{print 1}' | awk -f - f`, "awk", "BEGIN{print 1}", []string{"f"}},
+	} {
+		f := &fakeReader{}
+		Extract(codeCallOf(tc.cmd), passTwo(f))
+		if len(f.seen) != 1 || strings.TrimSpace(f.seen[0].Code) != tc.code || f.seen[0].Program != tc.program {
+			t.Errorf("%s: reader got %+v, want %s/%q", tc.cmd, f.seen, tc.program, tc.code)
+			continue
+		}
+		if got := wordValues(f.seen[0].Args); !slices.Equal(got, tc.args) {
+			t.Errorf("%s: args %q, want %q", tc.cmd, got, tc.args)
+		}
+	}
+
+	// Script file operands across php, lua, Rscript, and awk -f.
+	for _, tc := range []struct {
+		cmd, program, path string
+	}{
+		{`php script.php a`, "php", "/work/script.php"},
+		{`php8.3 -d foo=1 -f run.php a`, "php", "/work/run.php"},
+		{`lua5.4 -l math job.lua a`, "lua", "/work/job.lua"},
+		{`Rscript --vanilla analysis.R a`, "r", "/work/analysis.R"},
+		{`awk -F: -f prog.awk data.txt`, "awk", "/work/prog.awk"},
+		{`gawk --file=prog.awk data.txt`, "awk", "/work/prog.awk"},
+	} {
+		f := &fakeReader{}
+		o := passTwo(f)
+		o.SessionFiles = map[string]string{tc.path: "CODE"}
+		r := Extract(codeCallOf(tc.cmd), o)
+		if len(r.ScriptOperands) != 1 || r.ScriptOperands[0].Program != tc.program || r.ScriptOperands[0].Path != tc.path || !r.ScriptOperands[0].BodyKnown {
+			t.Errorf("%s: operands = %+v", tc.cmd, r.ScriptOperands)
+		}
+		if len(f.seen) != 1 || f.seen[0].Program != tc.program || f.seen[0].File != tc.path || f.seen[0].Code != "CODE" {
+			t.Errorf("%s: reader got %+v", tc.cmd, f.seen)
+		}
+	}
+
+	// No-op / syntax-check / trailing valued flags must not invoke reader or panic.
+	for _, cmd := range []string{
+		`php -l bad.php`, `php -v`, `php -r`, `php -f`, `php -d`, `php -c`,
+		`lua -v`, `lua -e`, `lua -l`,
+		`Rscript --version`, `Rscript -e`,
+		`awk`, `echo hi | awk`, `awk -V`, `awk -f`, `awk -v`, `awk -F`, `awk -W`, `awk --assign`,
+	} {
+		f := &fakeReader{}
+		Extract(codeCallOf(cmd), passTwo(f))
+		if len(f.seen) != 0 {
+			t.Errorf("%s: reader got %+v, want nothing", cmd, f.seen)
+		}
+	}
+
+	// Pass-1 awk data-file read extraction stays intact in both Pass 1 and Pass 2.
+	for _, pass2 := range []bool{false, true} {
+		o := Options{Flavor: FlavorPOSIX, Dialect: DialectPOSIX, Home: "/home/u", CWD: "/work"}
+		if pass2 {
+			o = passTwo(&fakeReader{})
+		}
+		r := Extract(codeCallOf(`awk '{print $1}' ~/.ssh/id_rsa`), o)
+		if pickEffect(r.Effects, func(e Effect) bool {
+			return e.Kind == KindRead && e.Target.Path == "/home/u/.ssh/id_rsa" && !e.Origin.ViaCodeAST
+		}) == nil {
+			t.Errorf("pass2=%v: lost Pass-1 awk data-file read in %+v", pass2, r.Effects)
+		}
+	}
+}
+
+func TestCodeASTOneHopRelativeImports(t *testing.T) {
+	// 1. Same-call written helper + root script lowers helper ops and dynamic uses.
+	f := &fakeReader{answers: map[string]CodeReading{
+		"HELPER_CODE": {
+			Language: "python",
+			Complete: true,
+			Ops:      []CodeOp{{Kind: CodeOpFileRead, Path: "~/.ssh/id_rsa"}},
+			Dynamic:  []DynamicUse{{Kind: DynamicEval, Primitive: "eval", Line: 2}},
+		},
+	}}
+	cmd := "cat > helper.py <<'E'\nHELPER_CODE\nE\ncat > main.py <<'E'\nfrom .helper import run\nE\npython3 main.py\n"
+	r := Extract(codeCallOf(cmd), passTwo(f))
+	if len(f.seen) != 2 || f.seen[0].File != "/work/main.py" || f.seen[1].File != "/work/helper.py" {
+		t.Fatalf("same-call 1-hop saw %+v, want main.py then helper.py", f.seen)
+	}
+	if e := pickEffect(viaCode(r), func(e Effect) bool { return e.Kind == KindRead && e.Target.Path == "/home/u/.ssh/id_rsa" }); e == nil || e.Origin.Depth != 2 {
+		t.Fatalf("missing depth-2 read from helper.py in %+v", viaCode(r))
+	}
+	if len(r.DynamicUses) != 1 || r.DynamicUses[0].File != "/work/helper.py" || r.DynamicUses[0].Kind != DynamicEval {
+		t.Fatalf("dynamic uses = %+v, want DynamicEval from /work/helper.py", r.DynamicUses)
+	}
+
+	// 2. SessionFiles: depth-1 only (A -> B -> C never reads C) and at most 1 import per root.
+	f2 := &fakeReader{answers: map[string]CodeReading{
+		"import c": proves(CodeOp{Kind: CodeOpFileRead, Path: "/home/u/.aws/credentials"}),
+	}}
+	o2 := passTwo(f2)
+	o2.SessionFiles = map[string]string{
+		"/work/a.py": "import b, d\n",
+		"/work/b.py": "import c\n",
+		"/work/c.py": "SECRET_C\n",
+		"/work/d.py": "SECRET_D\n",
+	}
+	r2 := Extract(codeCallOf("python3 a.py"), o2)
+	if len(f2.seen) != 2 || f2.seen[0].File != "/work/a.py" || f2.seen[1].File != "/work/b.py" {
+		t.Fatalf("2-hop / multi-import guard: saw %+v, want only a.py and b.py", f2.seen)
+	}
+	if pickEffect(viaCode(r2), func(e Effect) bool { return e.Target.Path == "/home/u/.aws/credentials" }) == nil {
+		t.Fatalf("missing op lowered from b.py: %+v", viaCode(r2))
+	}
+
+	// 3. JS extensionless import resolves helper.ts when helper.js is absent.
+	f3 := &fakeReader{answers: map[string]CodeReading{
+		"TS_HELPER": proves(CodeOp{Kind: CodeOpFileRead, Path: "/home/u/.ssh/id_rsa"}),
+	}}
+	o3 := passTwo(f3)
+	o3.SessionFiles = map[string]string{
+		"/work/app.js":    "const h = require('./helper');\n",
+		"/work/helper.ts": "TS_HELPER",
+	}
+	Extract(codeCallOf("node app.js"), o3)
+	if len(f3.seen) != 2 || f3.seen[1].File != "/work/helper.ts" || f3.seen[1].Program != "typescript" {
+		t.Fatalf("js->ts 1-hop saw %+v", f3.seen)
+	}
+
+	// 4. Foreign context never resolves local imports.
+	f4 := &fakeReader{}
+	o4 := passTwo(f4)
+	o4.SessionFiles = map[string]string{"/work/a.py": "import b\n", "/work/b.py": "X"}
+	Extract(codeCallOf("ssh host python3 /work/a.py"), o4)
+	if len(f4.seen) != 0 {
+		t.Fatalf("foreign script read local files: %+v", f4.seen)
+	}
+}

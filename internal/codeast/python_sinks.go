@@ -4,12 +4,11 @@
 package codeast
 
 import (
-	"encoding/base64"
-	"encoding/hex"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/odvcencio/gotreesitter"
 
@@ -122,16 +121,20 @@ func (p *pyProgram) call(n *gotreesitter.Node, kids []*gotreesitter.Node, ctx py
 
 // file records an operation on a file when its path is known.
 func (p *pyProgram) file(n *gotreesitter.Node, ctx pyCtx, kind effects.CodeOpKind, v pyValue) {
+	p.fileData(n, ctx, kind, v, "")
+}
+
+func (p *pyProgram) fileData(n *gotreesitter.Node, ctx pyCtx, kind effects.CodeOpKind, v pyValue, data string) int {
 	s, ok := v.text()
 	if !ok || s == "" {
-		return
+		return -1
 	}
 	absolute := func() bool {
 		return strings.HasPrefix(s, pyHome) || strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) || len(s) > 1 && s[1] == ':'
 	}
 	if p.chdirSeen && !absolute() {
 		if !p.chdirKnown || ctx.scope.inFunction() {
-			return // a function may run before or after the chdir
+			return -1 // a function may run before or after the chdir
 		}
 		s = joinPathParts([]string{p.chdir, s})
 	}
@@ -142,17 +145,22 @@ func (p *pyProgram) file(n *gotreesitter.Node, ctx pyCtx, kind effects.CodeOpKin
 		s = "./" + s // open() does not expand ~: this is a file of that name
 	}
 	if strings.IndexByte(s, 0) >= 0 {
-		return // ValueError: embedded null byte
+		return -1 // ValueError: embedded null byte
 	}
-	p.op(n, ctx, effects.CodeOp{Kind: kind, Path: s})
+	op := effects.CodeOp{Kind: kind, Path: s}
+	if kind == effects.CodeOpFileWrite || kind == effects.CodeOpFileAppend {
+		op.Data = sanitizeWriteData(data)
+	}
+	p.op(n, ctx, op)
+	return len(p.ops) - 1
 }
 
 // opened records open(path, mode); a mode that is not known proves nothing.
-func (p *pyProgram) opened(n *gotreesitter.Node, ctx pyCtx, file, mode pyValue, hasMode bool) {
+func (p *pyProgram) opened(n *gotreesitter.Node, ctx pyCtx, file, mode pyValue, hasMode bool) pyValue {
 	kind := effects.CodeOpFileRead
 	if hasMode {
 		if mode.kind != pyStr {
-			return
+			return pyValue{}
 		}
 		switch {
 		case strings.Contains(mode.s, "a"):
@@ -161,7 +169,11 @@ func (p *pyProgram) opened(n *gotreesitter.Node, ctx pyCtx, file, mode pyValue, 
 			kind = effects.CodeOpFileWrite
 		}
 	}
-	p.file(n, ctx, kind, file)
+	idx := p.fileData(n, ctx, kind, file, "")
+	if idx >= 0 && (kind == effects.CodeOpFileWrite || kind == effects.CodeOpFileAppend) {
+		return pyValue{kind: pyFile, n: int64(idx)}
+	}
+	return pyValue{}
 }
 
 func (p *pyProgram) moved(n *gotreesitter.Node, ctx pyCtx, from, to pyValue) {
@@ -312,19 +324,39 @@ func (p *pyProgram) run(n *gotreesitter.Node, ctx pyCtx, name string, args pyArg
 	if !plain {
 		p.dyn(n, effects.DynamicEval, name)
 	}
-	if name == "compile" {
-		if v.kind != pyStr {
-			return pyValue{}
-		}
-		return pyValue{kind: pyCode, v: &v}
-	}
 	if v.kind != pyStr {
 		return pyValue{}
 	}
-	code, read := v.s, false
+	code := v.s
 	if name == "eval" {
 		code = strings.TrimLeft(code, " \t")
 	}
+	if v.decoded {
+		if !v.checked {
+			if left := time.Until(p.deadline).Microseconds(); left > 0 {
+				var subOps []effects.CodeOp
+				var subDyn []effects.DynamicUse
+				mergeDecodedEvalPass(LangPython, p.src, code, ctx.cond, p.decodeDepth, uint64(left), &subOps, &subDyn)
+				pos, ln := p.pos(n), p.line(n)
+				for _, op := range subOps {
+					p.ops = append(p.ops, pyFoundOp{pos, op})
+				}
+				for _, d := range subDyn {
+					p.dynamic = append(p.dynamic, pyFoundDynamic{pos, d.Kind, d.Primitive, ln})
+				}
+			}
+		}
+		if name == "compile" {
+			inner := v
+			inner.checked = true
+			return pyValue{kind: pyCode, v: &inner}
+		}
+		return pyValue{}
+	}
+	if name == "compile" {
+		return pyValue{kind: pyCode, v: &v}
+	}
+	read := false
 	if p.inner < pyMaxInner && p.level+1 < MaxDepth {
 		p.inner++
 		// exec honors the coding cookie of a bytes object.
@@ -455,7 +487,7 @@ func (p *pyProgram) callName(n *gotreesitter.Node, name string, args pyArgs, ctx
 	case "builtins.open":
 		file, _ := args.at(0, "file", "name", "filename")
 		mode, has := args.at(1, "mode")
-		p.opened(n, ctx, file, mode, has)
+		return p.opened(n, ctx, file, mode, has)
 	case "builtins.exec", "builtins.eval", "builtins.compile":
 		return p.run(n, ctx, member, args)
 	case "builtins.getattr":
@@ -474,7 +506,7 @@ func (p *pyProgram) callName(n *gotreesitter.Node, name string, args pyArgs, ctx
 		return pyName("builtins.globals()")
 	case "builtins.str":
 		if a0.kind == pyStr && a0.raw && len(args.pos) > 1 {
-			return pyString(text0)
+			return pyValue{kind: pyStr, decoded: a0.decoded, s: text0}
 		}
 		return pyFormatted(a0)
 	case "builtins.bytes":
@@ -569,21 +601,10 @@ func (p *pyProgram) callName(n *gotreesitter.Node, name string, args pyArgs, ctx
 	case "aiohttp.request", "urllib3.request":
 		v, _ := args.at(1, "url")
 		p.http(n, ctx, "", v)
-	case "base64.b64decode", "base64.standard_b64decode", "base64.urlsafe_b64decode", "base64.decodebytes":
-		enc := base64.StdEncoding
-		if member == "urlsafe_b64decode" {
-			enc = base64.URLEncoding
-		}
-		if a0.kind == pyStr && p.spend(len(a0.s)) {
-			if b, err := enc.DecodeString(a0.s); err == nil {
-				return pyValue{kind: pyStr, raw: true, s: string(b)}
-			}
-		}
-	case "builtins.bytes.fromhex", "binascii.unhexlify":
-		if a0.kind == pyStr && p.spend(len(a0.s)) {
-			if b, err := hex.DecodeString(strings.ReplaceAll(a0.s, " ", "")); err == nil {
-				return pyValue{kind: pyStr, raw: true, s: string(b)}
-			}
+	case "base64.b64decode", "base64.standard_b64decode", "base64.urlsafe_b64decode", "base64.decodebytes",
+		"builtins.b64decode", "builtins.urlsafe_b64decode", "builtins.bytes.fromhex", "binascii.unhexlify", "codecs.decode":
+		if v, ok := pyDecodeCall(name, args, p.spend); ok {
+			return v
 		}
 	}
 	return pyValue{}
@@ -689,10 +710,12 @@ func (p *pyProgram) method(n *gotreesitter.Node, obj pyValue, name string, args 
 		case "read_text", "read_bytes":
 			p.file(n, ctx, effects.CodeOpFileRead, obj)
 		case "write_text", "write_bytes":
-			p.file(n, ctx, effects.CodeOpFileWrite, obj)
+			dataVal, _ := args.at(0, "data")
+			dataStr, _ := dataVal.text()
+			p.fileData(n, ctx, effects.CodeOpFileWrite, obj, dataStr)
 		case "open":
 			mode, has := args.at(0, "mode")
-			p.opened(n, ctx, obj, mode, has)
+			return p.opened(n, ctx, obj, mode, has)
 		case "unlink", "rmdir":
 			p.file(n, ctx, effects.CodeOpFileDelete, obj)
 		case "rename", "replace":
@@ -735,7 +758,7 @@ func (p *pyProgram) method(n *gotreesitter.Node, obj pyValue, name string, args 
 				}
 			}
 			if s, ok := obj.text(); ok {
-				return pyValue{kind: pyStr, raw: !obj.raw, s: s}
+				return pyValue{kind: pyStr, raw: !obj.raw, decoded: obj.decoded, s: s}
 			}
 		}
 	case pySocket:
@@ -770,6 +793,21 @@ func (p *pyProgram) method(n *gotreesitter.Node, obj pyValue, name string, args 
 		case name == "request", name == "stream", name == "urlopen":
 			v, _ := args.at(1, "url")
 			p.http(n, ctx, obj.s, v)
+		}
+	case pyFile:
+		if name == "write" {
+			idx := int(obj.n)
+			if idx >= 0 && idx < len(p.ops) {
+				if s, ok := a0.text(); ok {
+					if clean := sanitizeWriteData(s); clean != "" {
+						if p.ops[idx].op.Data == "" {
+							p.ops[idx].op.Data = clean
+						} else if len(p.ops[idx].op.Data)+len(clean) <= MaxBodyBytes {
+							p.ops[idx].op.Data += clean
+						}
+					}
+				}
+			}
 		}
 	}
 	return pyValue{}

@@ -76,6 +76,23 @@ func (c *jsCall) file(kind effects.CodeOpKind, e *jsExpr) {
 	}
 }
 
+func (c *jsCall) fileData(kind effects.CodeOpKind, pathExpr, dataExpr *jsExpr) {
+	p, ok := c.path(pathExpr)
+	if !ok {
+		return
+	}
+	var data string
+	if dataExpr != nil {
+		savedMaybe := c.maybe
+		c.maybe = false
+		if v, ok := c.fold(dataExpr); ok && !v.num && !c.maybe {
+			data = sanitizeWriteData(v.s)
+		}
+		c.maybe = savedMaybe
+	}
+	c.emit(effects.CodeOp{Kind: kind, Path: p, Data: data})
+}
+
 // option is the value of a key of the last argument that is an object literal.
 func (c *jsCall) option(args []*jsExpr, key string) *jsExpr {
 	for i := len(args) - 1; i >= 0; i-- {
@@ -97,7 +114,19 @@ func (c *jsCall) fs(name string, args []*jsExpr) {
 	switch strings.TrimSuffix(name, "Sync") {
 	case "readFile", "createReadStream", "readdir", "opendir":
 		c.file(effects.CodeOpFileRead, args[0])
-	case "writeFile", "createWriteStream", "truncate":
+	case "writeFile":
+		kind := effects.CodeOpFileWrite
+		for _, key := range []string{"flag", "flags"} {
+			if v, ok := c.fold(c.option(rest, key)); ok && strings.Contains(v.s, "a") {
+				kind = effects.CodeOpFileAppend
+			}
+		}
+		var dataExpr *jsExpr
+		if len(args) > 1 {
+			dataExpr = args[1]
+		}
+		c.fileData(kind, args[0], dataExpr)
+	case "createWriteStream", "truncate":
 		kind := effects.CodeOpFileWrite
 		for _, key := range []string{"flag", "flags"} {
 			if v, ok := c.fold(c.option(rest, key)); ok && strings.Contains(v.s, "a") {
@@ -106,7 +135,11 @@ func (c *jsCall) fs(name string, args []*jsExpr) {
 		}
 		c.file(kind, args[0])
 	case "appendFile":
-		c.file(effects.CodeOpFileAppend, args[0])
+		var dataExpr *jsExpr
+		if len(args) > 1 {
+			dataExpr = args[1]
+		}
+		c.fileData(effects.CodeOpFileAppend, args[0], dataExpr)
 	case "open":
 		if kind, ok := c.openKind(rest); ok {
 			c.file(kind, args[0])
@@ -426,7 +459,11 @@ func (c *jsCall) bun(name string, args []*jsExpr) {
 		}
 		if object := c.e.child("function").child("object"); object != nil {
 			if p := c.bunFile(object); p != nil {
-				c.file(kind, p)
+				if method == "write" && len(args) > 0 {
+					c.fileData(kind, p, args[0])
+				} else {
+					c.file(kind, p)
+				}
 			}
 		}
 		return
@@ -440,10 +477,14 @@ func (c *jsCall) bun(name string, args []*jsExpr) {
 			c.file(effects.CodeOpFileRead, args[0])
 		}
 	case "write":
+		var dataExpr *jsExpr
+		if len(args) > 1 {
+			dataExpr = args[1]
+		}
 		if p := c.bunFile(args[0]); p != nil {
-			c.file(effects.CodeOpFileWrite, p)
+			c.fileData(effects.CodeOpFileWrite, p, dataExpr)
 		} else {
-			c.file(effects.CodeOpFileWrite, args[0])
+			c.fileData(effects.CodeOpFileWrite, args[0], dataExpr)
 		}
 	case "spawn", "spawnSync":
 		list := c.deref(args[0])
@@ -498,7 +539,11 @@ func (c *jsCall) deno(name string, args []*jsExpr) {
 		if v := c.option(args[1:], "append"); v != nil && v.n.typ == "true" {
 			kind = effects.CodeOpFileAppend
 		}
-		c.file(kind, args[0])
+		var dataExpr *jsExpr
+		if len(args) > 1 {
+			dataExpr = args[1]
+		}
+		c.fileData(kind, args[0], dataExpr)
 	case "remove":
 		c.file(effects.CodeOpFileDelete, args[0])
 	case "rename":

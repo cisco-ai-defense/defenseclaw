@@ -71,7 +71,9 @@ var pyKnown = func() map[string]bool {
 		"importlib":      "import_module",
 		"ctypes":         "CDLL PyDLL WinDLL OleDLL cdll windll oledll pydll pythonapi",
 		"builtins":       "open exec eval compile getattr vars globals str bytes",
-		"base64":         "b64decode standard_b64decode urlsafe_b64decode",
+		"base64":         "b64decode standard_b64decode urlsafe_b64decode decodebytes",
+		"codecs":         "decode",
+		"binascii":       "unhexlify",
 		"pty":            "spawn",
 		"sys":            "argv modules executable",
 	} {
@@ -293,6 +295,9 @@ func (p *pyProgram) concat(parts ...pyValue) pyValue {
 	var b strings.Builder
 	b.Grow(size)
 	for _, v := range parts {
+		if v.decoded {
+			out.decoded = true
+		}
 		b.WriteString(v.s)
 	}
 	out.s = b.String()

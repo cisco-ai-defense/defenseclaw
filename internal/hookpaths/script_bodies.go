@@ -50,6 +50,7 @@ const (
 var scriptBodyPrograms = map[string]bool{
 	"python": true, "javascript": true, "typescript": true, "tsx": true,
 	"ruby": true, "perl": true, "powershell": true,
+	"php": true, "lua": true, "r": true, "awk": true,
 }
 
 // ResolveConnectorScriptBodies reads, as the user this hook runs as, the
@@ -88,6 +89,7 @@ func ResolveConnectorScriptBodies(connector, surface, event string, payload []by
 			reader.add(operand)
 		}
 	}
+	reader.addImports()
 	return reader.bodies
 }
 
@@ -224,10 +226,15 @@ func scriptOperandsOf(connector, tool string, commands []string, cwd, home strin
 	return operands
 }
 
+type scriptBodyRoot struct {
+	program, path, body string
+}
+
 // scriptBodyReader collects script texts within the caps of one call.
 type scriptBodyReader struct {
 	bodies map[string]string
 	tried  map[string]bool
+	roots  []scriptBodyRoot
 	raw    int
 }
 
@@ -240,13 +247,45 @@ func (r *scriptBodyReader) add(operand effects.ScriptOperand) {
 		return
 	}
 	path := filepath.Clean(operand.Path)
-	if !filepath.IsAbs(path) || r.tried[path] {
-		return
+	if body, ok := r.addPath(path); ok {
+		r.roots = append(r.roots, scriptBodyRoot{program: operand.Program, path: path, body: body})
+	}
+}
+
+// addImports reads at most one bounded 1-hop local relative import per loaded
+// root script within the remaining file, raw-byte and header budgets.
+func (r *scriptBodyReader) addImports() {
+	for _, root := range r.roots {
+		if r.full() {
+			return
+		}
+		rootDir, err := pathEvalSymlinks(filepath.Dir(root.path))
+		if err != nil {
+			continue
+		}
+		for _, cand := range effects.ExtractRelativeImports(root.program, root.path, root.body) {
+			if r.full() {
+				return
+			}
+			cleanCand := filepath.Clean(cand)
+			if !scriptImportWithinDir(rootDir, cleanCand) {
+				continue
+			}
+			if _, ok := r.addPath(cleanCand); ok {
+				break
+			}
+		}
+	}
+}
+
+func (r *scriptBodyReader) addPath(path string) (string, bool) {
+	if !filepath.IsAbs(path) || r.tried[path] || r.full() {
+		return "", false
 	}
 	r.tried[path] = true
 	body, ok := readScriptBody(path, min(MaxScriptBodyBytes, MaxScriptBodiesRawBytes-r.raw))
 	if !ok {
-		return
+		return "", false
 	}
 	if r.bodies == nil {
 		r.bodies = make(map[string]string, MaxScriptBodyFiles)
@@ -259,9 +298,29 @@ func (r *scriptBodyReader) add(operand effects.ScriptOperand) {
 		if len(r.bodies) == 0 {
 			r.bodies = nil
 		}
-		return
+		return "", false
 	}
 	r.raw += len(body)
+	return body, true
+}
+
+func scriptImportWithinDir(resolvedRootDir, candPath string) bool {
+	candDir, err := pathEvalSymlinks(filepath.Dir(candPath))
+	if err != nil {
+		return false
+	}
+	if candDir == resolvedRootDir {
+		return true
+	}
+	prefix := resolvedRootDir
+	if !strings.HasSuffix(prefix, string(os.PathSeparator)) {
+		prefix += string(os.PathSeparator)
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(candDir, resolvedRootDir) ||
+			(len(candDir) > len(prefix) && strings.EqualFold(candDir[:len(prefix)], prefix))
+	}
+	return strings.HasPrefix(candDir, prefix)
 }
 
 // readScriptBody reads a script of at most limit bytes. ReadRegularFileBounded

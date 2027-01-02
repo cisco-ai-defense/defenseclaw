@@ -39,15 +39,17 @@ type codeGrammar struct {
 	// attached or the next word; rest: the value is the rest of the word only;
 	// digits: the letter takes digits and the cluster goes on (perl -0777ne);
 	// none: no program runs.
-	code, optCode, value, rest, digits, none string
-	chdir                                    string // a value letter that names the working folder
+	code, optCode, script, value, rest, digits, none string
+	chdir                                            string // a value letter that names the working folder
 	// Long options, as above.
-	longCode, longOptCode, longValue, longNone, longChdir string
+	longCode, longOptCode, longScript, longValue, longNone, longChdir string
 	// codeGoesOn: options go on after program text, and several texts are
 	// joined with newlines (perl and ruby -e A -e B).
 	codeGoesOn bool
-	// firstIsCode: the first operand is program text (deno eval CODE).
+	// firstIsCode: the first operand is program text (deno eval CODE, awk PROG).
 	firstIsCode bool
+	// noStdin: no operand does not read program text from standard input (awk).
+	noStdin bool
 }
 
 const nodeLongValues = "--require --import --loader --experimental-loader --conditions --input-type --env-file --env-file-if-exists --title --inspect-port --icu-data-dir --openssl-config --redirect-warnings --diagnostic-dir --watch-path --test-name-pattern --test-reporter --test-reporter-destination --unhandled-rejections --dns-result-order --secure-heap --experimental-default-type --disable-warning --tsconfig"
@@ -86,6 +88,23 @@ func codeGrammarFor(family string) (codeGrammar, bool) {
 	case "perl":
 		return codeGrammar{lang: "perl", code: "eE", value: "IMm", rest: "FiCDxV", digits: "0l", none: "chv", codeGoesOn: true,
 			longNone: "--help --version"}, true
+	case "php":
+		return codeGrammar{lang: "php", code: "r", script: "f", value: "dcStz", none: "lvhimswa",
+			longCode: "--run", longScript: "--file",
+			longValue: "--define --php-ini --zend-extension",
+			longNone:  "--help --version --info --modules --syntax-check --syntax-highlight --strip --interactive"}, true
+	case "lua":
+		return codeGrammar{lang: "lua", code: "e", value: "lj", rest: "O", none: "vhb", codeGoesOn: true,
+			longNone: "--help --version"}, true
+	case "rscript":
+		return codeGrammar{lang: "r", code: "e", none: "h", codeGoesOn: true,
+			longScript: "--file", longNone: "--help --version"}, true
+	case "awk":
+		return codeGrammar{lang: "awk", code: "e", script: "fE", value: "FvWil", none: "Vh",
+			codeGoesOn: true, firstIsCode: true, noStdin: true,
+			longCode: "--source", longScript: "--file --exec",
+			longValue: "--assign --field-separator --include --load",
+			longNone:  "--help --version"}, true
 	}
 	return codeGrammar{}, false
 }
@@ -99,6 +118,10 @@ func codeFamily(program string) string {
 		return program
 	case "ts-node-esm", "ts-node-script", "ts-node-transpile-only", "ts-node-cwd":
 		return "ts-node"
+	case "rscript":
+		return "rscript"
+	case "awk", "gawk", "mawk", "nawk":
+		return "awk"
 	}
 	switch base := strings.TrimRight(program, "0123456789."); base {
 	case "python", "pythonw", "pypy", "ipython", "py":
@@ -111,6 +134,10 @@ func codeFamily(program string) string {
 		return "perl"
 	case "pwsh", "powershell", "pwsh-preview":
 		return "powershell"
+	case "php":
+		return "php"
+	case "lua", "luajit":
+		return "lua"
 	}
 	return ""
 }
@@ -232,6 +259,14 @@ func extensionLanguage(file string) string {
 		return "perl"
 	case ".ps1", ".psm1":
 		return "powershell"
+	case ".php":
+		return "php"
+	case ".lua":
+		return "lua"
+	case ".r":
+		return "r"
+	case ".awk":
+		return "awk"
 	}
 	return ""
 }
@@ -254,6 +289,8 @@ func literalWord(v string) Word { return Word{Value: v, Static: true, Quoted: tr
 func (g codeGrammar) read(args []Word) codeCall {
 	cc := codeCall{lang: g.lang}
 	var codes []Word
+	var scriptFile Word
+	hasScript := false
 	finish := func(rest []Word) codeCall {
 		cc.kind, cc.code, cc.args = codeInline, joinCode(codes), rest
 		if g.lang == "javascript" {
@@ -308,6 +345,19 @@ scan:
 				if !g.codeGoesOn {
 					return finish(inlineArgs(args[i:]))
 				}
+			case listHas(g.longScript, name):
+				var val Word
+				if has {
+					val = literalWord(inline)
+				} else if i < len(args) {
+					val = args[i]
+					i++
+				} else {
+					return cc
+				}
+				if !hasScript {
+					hasScript, scriptFile = true, val
+				}
 			case name == g.longChdir && g.longChdir != "":
 				if has {
 					wd := literalWord(inline)
@@ -351,6 +401,20 @@ scan:
 					return finish(inlineArgs(args[i:]))
 				}
 				continue scan
+			case strings.IndexByte(g.script, ch) >= 0:
+				var val Word
+				if rest != "" {
+					val = literalWord(rest)
+				} else if i < len(args) {
+					val = args[i]
+					i++
+				} else {
+					return cc
+				}
+				if !hasScript {
+					hasScript, scriptFile = true, val
+				}
+				continue scan
 			case strings.IndexByte(g.value, ch) >= 0:
 				var val Word
 				if rest != "" {
@@ -378,9 +442,17 @@ scan:
 	switch {
 	case len(codes) > 0:
 		return finish(rest)
+	case hasScript:
+		if scriptFile.Static && scriptFile.Value == "-" {
+			cc.kind, cc.args = codeStdin, rest
+		} else {
+			cc.kind, cc.file, cc.args = codeScript, scriptFile, rest
+		}
 	case len(rest) == 0:
-		cc.kind = codeStdin
-	case rest[0].Static && rest[0].Value == "-":
+		if !g.noStdin {
+			cc.kind = codeStdin
+		}
+	case !g.noStdin && rest[0].Static && rest[0].Value == "-":
 		cc.kind, cc.args = codeStdin, rest[1:]
 	case g.firstIsCode:
 		cc.kind, cc.code, cc.args = codeInline, rest[0], rest[1:]

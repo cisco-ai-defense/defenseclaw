@@ -163,6 +163,11 @@ func (w *pwshWalker) handleStaticInvoke(typ, method string, args []psparse.Expr,
 	case "scriptblock":
 		if method == "create" {
 			w.out.addDynamic(effects.DynamicEval, "scriptblock_create", line)
+			if len(args) >= 1 {
+				if s, ok := w.evalString(args[0], scope); ok && s != "" {
+					w.mergeDecodedPass(s, cond)
+				}
+			}
 		}
 	case "reflection.assembly":
 		switch method {
@@ -188,9 +193,29 @@ func (w *pwshWalker) handleIOFileStatic(method string, args []psparse.Expr, scop
 	switch method {
 	case "readalltext", "readallbytes", "readalllines", "readlines", "openread", "opentext":
 		emitPath(effects.CodeOpFileRead, 0)
-	case "writealltext", "writeallbytes", "writealllines", "create", "createtext", "openwrite":
+	case "writealltext":
+		if p, ok := w.evalString(args[0], scope); ok && p != "" {
+			var data string
+			if len(args) >= 2 {
+				if d, ok := w.evalString(args[1], scope); ok {
+					data = sanitizeWriteData(d)
+				}
+			}
+			w.out.addOp(effects.CodeOp{Kind: effects.CodeOpFileWrite, Path: p, Data: data, Cond: cond, Line: line})
+		}
+	case "writeallbytes", "writealllines", "create", "createtext", "openwrite":
 		emitPath(effects.CodeOpFileWrite, 0)
-	case "appendalltext", "appendalllines", "appendtext":
+	case "appendalltext":
+		if p, ok := w.evalString(args[0], scope); ok && p != "" {
+			var data string
+			if len(args) >= 2 {
+				if d, ok := w.evalString(args[1], scope); ok {
+					data = sanitizeWriteData(d)
+				}
+			}
+			w.out.addOp(effects.CodeOp{Kind: effects.CodeOpFileAppend, Path: p, Data: data, Cond: cond, Line: line})
+		}
+	case "appendalllines", "appendtext":
 		emitPath(effects.CodeOpFileAppend, 0)
 	case "delete":
 		emitPath(effects.CodeOpFileDelete, 0)

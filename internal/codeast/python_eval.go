@@ -505,7 +505,7 @@ func (p *pyProgram) visit(n *gotreesitter.Node, ctx pyCtx) pyValue {
 			switch p.typ(c) {
 			case "as_pattern_target":
 				switch v.kind {
-				case pySocket, pyClient: // __enter__ returns the object itself
+				case pySocket, pyClient, pyFile: // __enter__ returns the object itself
 				default:
 					v = pyValue{}
 				}

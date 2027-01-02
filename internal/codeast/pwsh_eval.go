@@ -269,7 +269,7 @@ func (w *pwshWalker) evalString(e psparse.Expr, scope *pwshScope) (string, bool)
 
 	case *psparse.Invoke:
 		if !x.Static {
-			return "", false
+			return pwshEvalBase64Decode(w, x, scope)
 		}
 		typ := pwshStaticTargetType(x.Target)
 		method := strings.ToLower(x.Name)

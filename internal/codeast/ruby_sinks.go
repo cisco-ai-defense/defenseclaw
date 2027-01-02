@@ -153,9 +153,7 @@ func (w *rubyWalker) operation(n *gotreesitter.Node, class, method string, bare 
 				}
 			}
 			data, _ := args.at(1)
-			if strings.ContainsRune(data, 0) {
-				data = ""
-			}
+			data = sanitizeWriteData(data)
 			w.file(op, first, data, line)
 		case method == "open" && class == "File", method == "new" && class == "File", method == "sysopen":
 			if op, ok := w.openMode(args, 1); ok {

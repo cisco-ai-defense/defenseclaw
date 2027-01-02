@@ -4,6 +4,7 @@
 package codeast
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
@@ -104,6 +105,21 @@ func (e *perlExtractor) walkFunctionCall(n *gotreesitter.Node, children []*gotre
 
 	case "eval", "evalbytes":
 		e.col.addDynamic(effects.DynamicEval, "eval", line)
+		if len(args) == 1 {
+			if decoded, ok := e.evalString(args[0], scope, 0); ok && decoded != "" {
+				e.mergeDecodedPass(decoded, cond)
+			}
+		}
+
+	case "print", "say":
+		e.handlePrint(fn, indirectNode, args, scope)
+
+	case "close":
+		if len(args) >= 1 {
+			if fh := e.extractFileHandleName(args[0]); fh != "" {
+				scope.setAlias("fh:"+fh, "-1")
+			}
+		}
 
 	case "File::Copy::copy", "File::Copy::cp":
 		e.handleCopy(args, scope, cond, line)
@@ -158,6 +174,18 @@ func (e *perlExtractor) handleOpen(args []*gotreesitter.Node, scope *constScope,
 	if len(args) < 2 {
 		return
 	}
+	fhName := e.extractFileHandleName(args[0])
+	beforeLen := len(e.col.ops)
+	defer func() {
+		if fhName == "" {
+			return
+		}
+		if len(e.col.ops) == beforeLen+1 && (e.col.ops[beforeLen].Kind == effects.CodeOpFileWrite || e.col.ops[beforeLen].Kind == effects.CodeOpFileAppend) {
+			scope.setAlias("fh:"+fhName, strconv.Itoa(beforeLen))
+		} else {
+			scope.setAlias("fh:"+fhName, "-1")
+		}
+	}()
 
 	// 2-argument open: open($fh, $expr)
 	if len(args) == 2 {
@@ -560,4 +588,90 @@ func (e *perlExtractor) emitExecOrShell(args []*gotreesitter.Node, scope *constS
 		Cond: cond,
 		Line: line,
 	})
+}
+
+func (e *perlExtractor) extractFileHandleName(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	switch n.Type(e.lang) {
+	case "variable_declaration":
+		vars, _ := e.extractVarDeclScalars(n)
+		if len(vars) == 1 {
+			return vars[0]
+		}
+	case "scalar":
+		if name, ok := e.scalarVarName(n); ok {
+			return name
+		}
+	case "bareword":
+		return nodeText(n, e.srcBytes)
+	}
+	return ""
+}
+
+func (e *perlExtractor) extractIndirectFH(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	for _, c := range n.Children() {
+		if c == nil || !c.IsNamed() {
+			continue
+		}
+		switch c.Type(e.lang) {
+		case "scalar":
+			if name, ok := e.scalarVarName(c); ok {
+				return name
+			}
+		case "bareword":
+			return nodeText(c, e.srcBytes)
+		case "block":
+			if stmt := e.unwrapSingleNamedChild(c); stmt != nil {
+				if inner := e.unwrapSingleNamedChild(stmt); inner != nil {
+					if name := e.extractFileHandleName(inner); name != "" {
+						return name
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (e *perlExtractor) handlePrint(fn string, indirect *gotreesitter.Node, args []*gotreesitter.Node, scope *constScope) {
+	if indirect == nil || len(args) == 0 {
+		return
+	}
+	fhName := e.extractIndirectFH(indirect)
+	if fhName == "" {
+		return
+	}
+	idxStr, ok := scope.lookupAlias("fh:" + fhName)
+	if !ok {
+		return
+	}
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 || idx >= len(e.col.ops) {
+		return
+	}
+	var sb strings.Builder
+	for _, a := range args {
+		s, ok := e.evalString(a, scope, 0)
+		if !ok {
+			return
+		}
+		sb.WriteString(s)
+	}
+	if fn == "say" {
+		sb.WriteByte('\n')
+	}
+	clean := sanitizeWriteData(sb.String())
+	if clean == "" {
+		return
+	}
+	if e.col.ops[idx].Data == "" {
+		e.col.ops[idx].Data = clean
+	} else if len(e.col.ops[idx].Data)+len(clean) <= MaxBodyBytes {
+		e.col.ops[idx].Data += clean
+	}
 }

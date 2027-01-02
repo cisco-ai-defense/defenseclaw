@@ -206,6 +206,19 @@ func (e *perlExtractor) evalString(n *gotreesitter.Node, scope *constScope, dept
 
 	case "array_element_expression":
 		return e.evalArgvElement(n, depth+1)
+
+	case "parenthesized_expression":
+		if inner := e.unwrapSingleNamedChild(n); inner != nil {
+			return e.evalString(inner, scope, depth+1)
+		}
+
+	case "list_expression":
+		if items := e.listItems(n); len(items) == 1 {
+			return e.evalString(items[0], scope, depth+1)
+		}
+
+	case "function_call_expression", "ambiguous_function_call_expression", "func1op_call_expression":
+		return e.evalDecodeCall(n, scope, depth+1)
 	}
 	return "", false
 }
@@ -550,4 +563,45 @@ func isSimplePerlIdent(s string) bool {
 	}
 	// Special variable $_ should never be tracked as a constant across statements.
 	return s != "_"
+}
+
+func (e *perlExtractor) evalDecodeCall(n *gotreesitter.Node, scope *constScope, depth int) (string, bool) {
+	var fnNode *gotreesitter.Node
+	var argContainer []*gotreesitter.Node
+	for i, c := range n.Children() {
+		if c == nil {
+			continue
+		}
+		field := n.FieldNameForChild(i, e.lang)
+		ct := c.Type(e.lang)
+		if field == "function" || (fnNode == nil && ct == "function") {
+			fnNode = c
+			continue
+		}
+		if c.IsNamed() {
+			argContainer = append(argContainer, c)
+		}
+	}
+	if fnNode == nil {
+		return "", false
+	}
+	fn := strings.TrimPrefix(nodeText(fnNode, e.srcBytes), "CORE::")
+	args := e.flattenCallArgs(argContainer)
+	switch fn {
+	case "decode_base64", "MIME::Base64::decode_base64":
+		if len(args) == 1 {
+			if lit, ok := e.evalString(args[0], scope, depth+1); ok {
+				return decodeBase64Literal(lit)
+			}
+		}
+	case "pack":
+		if len(args) == 2 {
+			tmpl, ok1 := e.evalString(args[0], scope, depth+1)
+			lit, ok2 := e.evalString(args[1], scope, depth+1)
+			if ok1 && ok2 && strings.TrimSpace(tmpl) == "H*" {
+				return decodeHexLiteral(lit)
+			}
+		}
+	}
+	return "", false
 }

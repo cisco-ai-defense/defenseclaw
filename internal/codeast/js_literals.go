@@ -20,7 +20,7 @@ func jsModuleOf(source *jsNode) string {
 // jsModule is the ref of a module this reader knows, or "".
 func jsModule(spec string) string {
 	switch spec = strings.TrimPrefix(spec, "node:"); spec {
-	case "fs", "child_process", "http", "https", "net", "tls", "vm", "path", "os", "module", "util":
+	case "fs", "child_process", "http", "https", "net", "tls", "vm", "path", "os", "module", "util", "buffer":
 		return "node:" + spec
 	case "fs/promises":
 		return "node:fs.promises"
@@ -191,7 +191,7 @@ func (j *jsReader) spend(n int) bool {
 var jsGlobals = map[string]string{
 	"eval": "eval", "Function": "Function", "fetch": "fetch", "require": "require", "module": "module",
 	"setTimeout": "setTimeout", "setInterval": "setInterval", "process": "process", "Reflect": "Reflect",
-	"Bun": "Bun", "Deno": "Deno", "URL": "URL", "Request": "Request",
+	"Bun": "Bun", "Deno": "Deno", "URL": "URL", "Request": "Request", "atob": "atob", "Buffer": "Buffer",
 	"globalThis": "globalThis", "global": "globalThis", "self": "globalThis", "window": "globalThis",
 	"__dirname": "__dirname", "__filename": "__filename",
 }
@@ -404,8 +404,8 @@ func (j *jsReader) strings(e *jsExpr) ([]string, bool) {
 // jsValue is a fixed value. num: it is a number. home: its leading ~ stands for
 // the home directory, which Node itself never expands.
 type jsValue struct {
-	s         string
-	num, home bool
+	s                  string
+	num, home, decoded bool
 }
 
 // fold computes the fixed string of e.
@@ -527,6 +527,7 @@ func (j *jsReader) concat(parts []jsPart) (jsValue, int) {
 		if b.Len() == 0 {
 			out.home = v.home
 		}
+		out.decoded = out.decoded || v.decoded
 		b.WriteString(v.s)
 	}
 	out.s = b.String()
@@ -548,6 +549,52 @@ func (j *jsReader) either(e *jsExpr) (jsValue, bool) {
 func (j *jsReader) foldCall(e *jsExpr) (jsValue, bool) {
 	ref := j.ref(e.child("function"))
 	args := j.args(e)
+	if ref == "atob" {
+		if len(args) > 0 {
+			if v, ok := j.fold(args[0]); ok && !v.num {
+				if dec, ok := decodeBase64Literal(v.s); ok && j.spend(1+len(dec)/64) {
+					return jsValue{s: dec, decoded: true}, true
+				}
+			}
+		}
+		return jsValue{}, false
+	}
+	if fn := e.child("function"); fn != nil && (fn.n.typ == "member_expression" || fn.n.typ == "subscript_expression") {
+		if key, ok := j.key(fn); ok && key == "toString" {
+			if obj := j.deref(fn.child("object")); obj != nil && obj.n.typ == "call_expression" && j.ref(obj.child("function")) == "Buffer.from" {
+				if len(args) > 0 {
+					enc, ok := j.fold(args[0])
+					if !ok || enc.num {
+						return jsValue{}, false
+					}
+					switch strings.ToLower(strings.TrimSpace(enc.s)) {
+					case "utf8", "utf-8", "ascii", "latin1":
+					default:
+						return jsValue{}, false
+					}
+				}
+				bArgs := j.args(obj)
+				if len(bArgs) >= 2 {
+					lit, ok1 := j.fold(bArgs[0])
+					enc, ok2 := j.fold(bArgs[1])
+					if ok1 && ok2 && !lit.num && !enc.num {
+						var dec string
+						var ok bool
+						switch strings.ToLower(strings.TrimSpace(enc.s)) {
+						case "base64", "base64url":
+							dec, ok = decodeBase64Literal(lit.s)
+						case "hex":
+							dec, ok = decodeHexLiteral(lit.s)
+						}
+						if ok && j.spend(1+len(dec)/64) {
+							return jsValue{s: dec, decoded: true}, true
+						}
+					}
+				}
+				return jsValue{}, false
+			}
+		}
+	}
 	switch ref {
 	case "node:path.join", "node:path.resolve", "node:path.normalize":
 	case "Deno.env.get":
