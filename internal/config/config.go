@@ -1902,6 +1902,23 @@ const DefaultMaxBodyValues = 400000
 // DefaultHistorySeenMax is the default of guardrail.history_seen_max.
 const DefaultHistorySeenMax = 2048
 
+// CodeASTConfig is guardrail.code_ast: the settings of the code syntax-tree
+// lane. The switch is guardrail.cascade.lanes.code_ast.
+type CodeASTConfig struct {
+	Languages CodeASTLanguagesConfig `mapstructure:"languages" yaml:"languages,omitempty" json:"languages"`
+}
+
+// CodeASTLanguagesConfig switches each language of the lane. Unset (nil) is
+// on; JavaScript covers TypeScript and TSX. Read through
+// Config.CodeASTLanguageEnabled.
+type CodeASTLanguagesConfig struct {
+	Python     *bool `mapstructure:"python"     yaml:"python,omitempty"     json:"python,omitempty"`
+	JavaScript *bool `mapstructure:"javascript" yaml:"javascript,omitempty" json:"javascript,omitempty"`
+	Perl       *bool `mapstructure:"perl"       yaml:"perl,omitempty"       json:"perl,omitempty"`
+	Ruby       *bool `mapstructure:"ruby"       yaml:"ruby,omitempty"       json:"ruby,omitempty"`
+	PowerShell *bool `mapstructure:"powershell" yaml:"powershell,omitempty" json:"powershell,omitempty"`
+}
+
 type GuardrailConfig struct {
 	Enabled     bool   `mapstructure:"enabled"              yaml:"enabled"`
 	Mode        string `mapstructure:"mode"                 yaml:"mode"`
@@ -2006,6 +2023,9 @@ type GuardrailConfig struct {
 	// Rego final-decision policy and the administrator's locks. Read through
 	// Config.ResolveCascade.
 	Cascade CascadeConfig `mapstructure:"cascade" yaml:"cascade,omitempty"`
+	// CodeAST holds the settings of the code syntax-tree lane
+	// (cascade.lanes.code_ast, cascade_code_ast.go).
+	CodeAST CodeASTConfig `mapstructure:"code_ast" yaml:"code_ast,omitempty"`
 	// EffectsRulesTier selects how far the effect lane may block: "restricted"
 	// (a listed command on an exact canonical known protected target) or
 	// "full" (any known mutation of a known protected target). Ships
@@ -3665,6 +3685,12 @@ func loadConfigSourceCheckedWithLayout(
 			ReportConfigLoadError(context.Background(), "guardrail_invalid")
 		}
 		return nil, fmt.Errorf("config: guardrail: %w", err)
+	}
+	if err := cfg.ValidateCodeAST(); err != nil {
+		if ReportConfigLoadError != nil {
+			ReportConfigLoadError(context.Background(), "guardrail_invalid")
+		}
+		return nil, fmt.Errorf("config: %w", err)
 	}
 	// An invalid guardrail.cascade does not refuse the configuration: the
 	// cascade falls back to the last-known-good one, else the pack defaults,

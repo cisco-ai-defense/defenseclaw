@@ -68,6 +68,7 @@ var shippedToolCallRegexIDs = map[string]bool{
 	"exec.download_then_run_fetched_file":         true,
 	"exec.escaped_binary_write":                   true,
 	"exec.inline_code_network_and_exec":           true,
+	"exec.inline_dynamic_code":                    true,
 	"source_control.clone_then_run_or_adhoc_push": true,
 	// Non-shell tool and command rules (s7/nonshell): selected by the toolshape and actionfacts proofs, regex inert.
 	"CMD-GIT-SHOW-SECRET":         true,

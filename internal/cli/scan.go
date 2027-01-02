@@ -25,9 +25,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
+	"github.com/defenseclaw/defenseclaw/internal/codeast"
 	observabilityredaction "github.com/defenseclaw/defenseclaw/internal/observability/redaction"
 	"github.com/defenseclaw/defenseclaw/internal/scanner"
 	"github.com/defenseclaw/defenseclaw/internal/scanoutput"
@@ -108,6 +110,7 @@ func runScanCode(cmd *cobra.Command, args []string) error {
 		rulesDir = cfg.Scanners.CodeGuard
 	}
 
+	ensureCLICodeGuardASTRegistered()
 	result, err := scanner.ScanCode(context.Background(), target, rulesDir)
 	if errors.Is(err, scanner.ErrIncompleteScan) {
 		return fmt.Errorf("code scan incomplete: part of %s could not be read, so nothing was reported as clean: %w", target, err)
@@ -225,4 +228,25 @@ func printCodeScanHint(hint string) {
 		return
 	}
 	printHint(hint)
+}
+
+var registerCLICodeGuardASTOnce sync.Once
+
+func ensureCLICodeGuardASTRegistered() {
+	registerCLICodeGuardASTOnce.Do(func() {
+		scanner.RegisterCodeGuardASTAnalyzer(func(ext, content string) scanner.CodeGuardASTResult {
+			res := codeast.AnalyzeCodeGuard(ext, content)
+			if !res.Handled {
+				return scanner.CodeGuardASTResult{}
+			}
+			var findings []scanner.CodeGuardASTFinding
+			if len(res.Findings) > 0 {
+				findings = make([]scanner.CodeGuardASTFinding, len(res.Findings))
+				for i, f := range res.Findings {
+					findings[i] = scanner.CodeGuardASTFinding{RuleID: f.RuleID, Line: f.Line, Description: f.Description}
+				}
+			}
+			return scanner.CodeGuardASTResult{Handled: true, ASTBackedRules: res.ASTBackedRules, Findings: findings}
+		})
+	})
 }

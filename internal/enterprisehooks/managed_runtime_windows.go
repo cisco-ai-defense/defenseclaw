@@ -155,6 +155,8 @@ type WindowsManagedHookRuntime struct {
 	FailMode           string `json:"fail_mode"`
 	ScopedToken        string `json:"-"`
 	GenerationID       string `json:"generation_id"`
+	// CodeASTScriptBodiesDisabled: see InstallOptions.
+	CodeASTScriptBodiesDisabled bool `json:"code_ast_script_bodies_disabled,omitempty"`
 }
 
 // String deliberately omits ScopedToken so diagnostic formatting cannot
@@ -593,6 +595,7 @@ func resolveWindowsCursorManagedHookRuntime(
 	result.ScopedToken = generation.ScopedToken()
 	result.GenerationID = generation.GenerationID
 	result.FailMode = generation.FailMode
+	result.CodeASTScriptBodiesDisabled = generation.CodeASTScriptBodiesDisabled
 	result.Registered = true
 	return result, nil
 }
@@ -680,6 +683,7 @@ func resolveWindowsClaudeManagedHookRuntime(
 	result.ScopedToken = generation.ScopedToken()
 	result.GenerationID = generation.GenerationID
 	result.FailMode = generation.FailMode
+	result.CodeASTScriptBodiesDisabled = generation.CodeASTScriptBodiesDisabled
 	result.Registered = true
 	return result, nil
 }
@@ -754,6 +758,7 @@ func resolveWindowsCodexManagedHookRuntime(
 	result.ScopedToken = generation.ScopedToken()
 	result.GenerationID = generation.GenerationID
 	result.FailMode = generation.FailMode
+	result.CodeASTScriptBodiesDisabled = generation.CodeASTScriptBodiesDisabled
 	result.Registered = true
 	return result, nil
 }

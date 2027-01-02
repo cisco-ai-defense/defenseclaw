@@ -21,6 +21,16 @@ API definitions vendored for the Linux sensor helper:
     code is imported or vendored
   - github.com/PowerShell/PowerShell (the PowerShell parser, ported to Go in
     internal/pwshparse; not a go.mod dependency)
+  - github.com/odvcencio/gotreesitter v0.59.0 (MIT): the parser runtime, and
+    its Python, JavaScript, TypeScript, TSX, Ruby and Perl grammar tables and
+    scanner ports, vendored under third_party/gotreesitter. They derive from
+    these tree-sitter grammars (all MIT; not go.mod dependencies):
+      - github.com/tree-sitter/tree-sitter-python at commit 26855ea
+      - github.com/tree-sitter/tree-sitter-javascript at commit 58404d8
+      - github.com/tree-sitter/tree-sitter-typescript at commit 75b3874
+        (TypeScript and TSX)
+      - github.com/tree-sitter/tree-sitter-ruby at commit ad907a6
+      - github.com/tree-sitter-perl/tree-sitter-perl at commit 8917c6e
 
 It is a scoped attribution artifact for those dependency additions, not an
 exhaustive inventory of every dependency in every DefenseClaw artifact.
@@ -87,6 +97,42 @@ License-text provenance:
     root LICENSE governs it and is what the module zip ships)
   Upstream LICENSE SHA-256:
     f096c31ac0fb2e66df5b7ec20049741ae15accd50c8cd4d100b4db6c9353f6aa
+
+  Module: github.com/odvcencio/gotreesitter
+  Version: v0.59.0 (tag v0.59.0, commit 8c3ce0473e006145ced23f9a0392ec68279e4c24)
+  Upstream file: https://github.com/odvcencio/gotreesitter/blob/v0.59.0/LICENSE
+  Upstream LICENSE SHA-256:
+    b174fbe1e1cffafb096528de3e8361c90a0d97e7e3f1a32061aae51e983a7cfc
+
+  Grammar: github.com/tree-sitter/tree-sitter-python (python.bin)
+  Version: commit 26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64
+  Upstream file: https://github.com/tree-sitter/tree-sitter-python/blob/26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64/LICENSE
+  Upstream LICENSE SHA-256:
+    d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f
+
+  Grammar: github.com/tree-sitter/tree-sitter-javascript (javascript.bin)
+  Version: commit 58404d8cf191d69f2674a8fd507bd5776f46cb11
+  Upstream file: https://github.com/tree-sitter/tree-sitter-javascript/blob/58404d8cf191d69f2674a8fd507bd5776f46cb11/LICENSE
+  Upstream LICENSE SHA-256:
+    2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1
+
+  Grammar: github.com/tree-sitter/tree-sitter-typescript (typescript.bin, tsx.bin)
+  Version: commit 75b3874edb2dc714fb1fd77a32013d0f8699989f
+  Upstream file: https://github.com/tree-sitter/tree-sitter-typescript/blob/75b3874edb2dc714fb1fd77a32013d0f8699989f/LICENSE
+  Upstream LICENSE SHA-256:
+    49bf33cf78ef5897e4e161ce1517df7de1ae5042a65b6bcfd44401e0fc606559
+
+  Grammar: github.com/tree-sitter/tree-sitter-ruby (ruby.bin)
+  Version: commit ad907a69da0c8a4f7a943a7fe012712208da6dee
+  Upstream file: https://github.com/tree-sitter/tree-sitter-ruby/blob/ad907a69da0c8a4f7a943a7fe012712208da6dee/LICENSE
+  Upstream LICENSE SHA-256:
+    ee006f02a3d856df282e409be2a86e24a65bb573a98b9c28343771141351bb6b
+
+  Grammar: github.com/tree-sitter-perl/tree-sitter-perl (perl.bin)
+  Version: commit 8917c6e94b30f30670f008979309e2cbfc54400f
+  Upstream file: https://github.com/tree-sitter-perl/tree-sitter-perl/blob/8917c6e94b30f30670f008979309e2cbfc54400f/LICENSE
+  Upstream LICENSE SHA-256:
+    68a9a526ae357ed5a2f8ca5dabb14131b283554b69639bb04816088d4b1f2fa0
 
 cel.dev/expr v0.25.3 is Apache-2.0-only and has no upstream NOTICE. The
 DefenseClaw root LICENSE already reproduces its exact license text, so it is
@@ -930,3 +976,151 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+==============================================================================
+github.com/odvcencio/gotreesitter v0.59.0 (MIT)
+==============================================================================
+
+MIT License
+
+Copyright (c) 2026 Oscar Villavicencio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+==============================================================================
+github.com/tree-sitter/tree-sitter-python (MIT, Python grammar)
+==============================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Max Brunsfeld
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+==============================================================================
+github.com/tree-sitter/tree-sitter-javascript (MIT, JavaScript grammar)
+==============================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Max Brunsfeld
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+==============================================================================
+github.com/tree-sitter/tree-sitter-typescript (MIT, TypeScript and TSX grammars)
+==============================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2017 Max Brunsfeld
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+==============================================================================
+github.com/tree-sitter/tree-sitter-ruby (MIT, Ruby grammar)
+==============================================================================
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Rob Rix
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+==============================================================================
+github.com/tree-sitter-perl/tree-sitter-perl (MIT, Perl grammar)
+==============================================================================
+
+Copyright 2025 Avishai "Veesh" Goldman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

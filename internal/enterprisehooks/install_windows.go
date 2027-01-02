@@ -326,11 +326,14 @@ func verifyWindowsClaudeManagedResult(ctx context.Context, opts InstallOptions) 
 		WorkspaceDir:             strings.TrimSpace(opts.WorkspaceDir),
 		HookFailMode:             canonicalHookFailMode(opts.HookFailMode),
 		SecureClientHookDelivery: secureClientHookDelivery(),
-		GuardrailMode:            strings.TrimSpace(opts.GuardrailMode),
-		HILTEnabled:              opts.HILTEnabled,
-		AgentVersion:             strings.TrimSpace(opts.AgentVersion),
-		HookContractID:           strings.TrimSpace(opts.HookContractID),
-		HookExecutable:           hookExecutable,
+
+		CodeASTScriptBodiesDisabled: opts.CodeASTScriptBodiesDisabled,
+
+		GuardrailMode:  strings.TrimSpace(opts.GuardrailMode),
+		HILTEnabled:    opts.HILTEnabled,
+		AgentVersion:   strings.TrimSpace(opts.AgentVersion),
+		HookContractID: strings.TrimSpace(opts.HookContractID),
+		HookExecutable: hookExecutable,
 	}
 	if err := validateWindowsEnterpriseImpersonationSetup(setupOpts); err != nil {
 		return InstallResult{}, err
@@ -448,6 +451,7 @@ func verifyWindowsClaudeManagedResult(ctx context.Context, opts InstallOptions) 
 		lock.ContractID,
 		lockUpdatedAt,
 		entryUpdatedAt,
+		setupOpts.CodeASTScriptBodiesDisabled,
 		setupOpts.HookFailMode,
 	); err != nil {
 		return InstallResult{}, err
@@ -567,6 +571,9 @@ func resolveWindowsGenericManagedTarget(opts InstallOptions) (windowsGenericMana
 		WorkspaceDir:             strings.TrimSpace(opts.WorkspaceDir),
 		HookFailMode:             canonicalHookFailMode(opts.HookFailMode),
 		SecureClientHookDelivery: secureClientHookDelivery(),
+
+		CodeASTScriptBodiesDisabled: opts.CodeASTScriptBodiesDisabled,
+
 		HILTEnabled:              opts.HILTEnabled,
 		AgentVersion:             strings.TrimSpace(opts.AgentVersion),
 		HookContractID:           strings.TrimSpace(opts.HookContractID),

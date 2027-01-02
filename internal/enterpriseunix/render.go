@@ -346,6 +346,8 @@ func (e *Env) renderDescriptor(in renderInputs) ([]byte, error) {
 	if in.Config != nil {
 		d.DisableSelfUpdate = in.Config.SelfUpdateDisabled
 		d.OpenHookConnectors = openHookConnectors(in.Config, d.MachinePolicyConnectors)
+		d.CodeASTScriptBodiesDisabled = in.Config.Loaded != nil &&
+			in.Config.Loaded.EffectiveCodeASTMode("") == config.CascadeLaneOff
 	}
 	return managed.MarshalRuntimeDescriptor(d)
 }

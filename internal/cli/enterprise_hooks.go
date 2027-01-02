@@ -651,6 +651,7 @@ func runEnterpriseHooksInstall(cmd *cobra.Command, _ []string) error {
 		APIToken:                           token,
 		OTLPPathToken:                      otlpToken,
 		HookFailMode:                       cfg.EffectiveHookFailModeForConnector(enterpriseHookConnector),
+		CodeASTScriptBodiesDisabled:        enterprisehooks.CodeASTScriptBodiesDisabled(cfg),
 		GuardrailMode:                      cfg.EffectiveGuardrailModeForConnector(enterpriseHookConnector),
 		HILTEnabled:                        cfg.EffectiveHILTForConnector(enterpriseHookConnector).Enabled,
 		AgentVersion:                       enterpriseHookAgentVersion,
@@ -3060,6 +3061,9 @@ func runEnterpriseHookVerifyAttemptRows(ctx context.Context, registrationOnly bo
 				APIToken:      token,
 				OTLPPathToken: otlpToken,
 				HookFailMode:  cfg.EffectiveHookFailModeForConnector(target.Connector),
+
+				CodeASTScriptBodiesDisabled: enterprisehooks.CodeASTScriptBodiesDisabled(cfg),
+
 				GuardrailMode: cfg.EffectiveGuardrailModeForConnector(target.Connector),
 				HILTEnabled:   cfg.EffectiveHILTForConnector(target.Connector).Enabled,
 				AgentVersion:  strings.TrimSpace(target.AgentVersion),
@@ -3723,6 +3727,7 @@ func runEnterpriseHookReconcileOnce(ctx context.Context) (enterpriseHookReconcil
 				APIToken:                           token,
 				OTLPPathToken:                      otlpToken,
 				HookFailMode:                       cfg.EffectiveHookFailModeForConnector(target.Connector),
+				CodeASTScriptBodiesDisabled:        enterprisehooks.CodeASTScriptBodiesDisabled(cfg),
 				GuardrailMode:                      cfg.EffectiveGuardrailModeForConnector(target.Connector),
 				HILTEnabled:                        cfg.EffectiveHILTForConnector(target.Connector).Enabled,
 				AgentVersion:                       strings.TrimSpace(target.AgentVersion),

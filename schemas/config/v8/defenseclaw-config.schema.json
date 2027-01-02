@@ -1911,10 +1911,20 @@
         "off"
       ]
     },
+    "cascadeAlertLane": {
+      "type": "string",
+      "description": "A cascade lane switch for a lane that emits its own findings: off (the lane does not run), shadow (record its findings in the audit only), alert (its findings alert) or block (its findings block).",
+      "enum": [
+        "off",
+        "shadow",
+        "alert",
+        "block"
+      ]
+    },
     "cascadeLanes": {
       "type": "object",
       "maxProperties": 64,
-      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) accepts off, shadow, alert or block. The gateway refuses any other value or lane name.",
+      "description": "Live/shadow switch per registered lane: off, shadow or on. A lane that ships shadow-only (secret_flow) accepts off and shadow. The alignment lane (alignment check) and the code_ast lane (code syntax trees) accept off, shadow, alert or block. The gateway refuses any other value or lane name.",
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9_]{0,63}$"
       },
@@ -1932,11 +1942,55 @@
           "$ref": "#/$defs/cascadeLiveLane",
           "default": "on",
           "description": "The MCP and app tool lane (tool-call effects and the table rules on shell and native file-tool calls). on (default) judges them; shadow and off compute nothing and add nothing, so the verdicts are those of a build without the lane. Any other value is refused at load. Top level only (process-wide)."
+        },
+        "code_ast": {
+          "$ref": "#/$defs/cascadeAlertLane",
+          "default": "alert",
+          "description": "The code syntax-tree lane: inline code and scripts an agent runs or writes are parsed and what the code does is judged. alert (default): its findings alert; block: its findings block; shadow records them in the audit only; off does not run the lane. guardrail.code_ast.languages picks the languages. Top level only (process-wide). Not available under the Secure Client integration."
         }
       },
       "additionalProperties": {
         "type": "string",
         "maxLength": 16
+      }
+    },
+    "codeAST": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings of the code syntax-tree lane (guardrail.cascade.lanes.code_ast is its switch). Not available under the Secure Client integration.",
+      "properties": {
+        "languages": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The languages the lane reads. Each is on unless set to false.",
+          "properties": {
+            "python": {
+              "type": "boolean",
+              "default": true,
+              "description": "Read Python code."
+            },
+            "javascript": {
+              "type": "boolean",
+              "default": true,
+              "description": "Read JavaScript, TypeScript and TSX code."
+            },
+            "perl": {
+              "type": "boolean",
+              "default": true,
+              "description": "Read Perl code."
+            },
+            "ruby": {
+              "type": "boolean",
+              "default": true,
+              "description": "Read Ruby code."
+            },
+            "powershell": {
+              "type": "boolean",
+              "default": true,
+              "description": "Read PowerShell code."
+            }
+          }
+        }
       }
     },
     "cascadeScope": {
@@ -2755,6 +2809,9 @@
         },
         "secret_flow": {
           "$ref": "#/$defs/secretFlow"
+        },
+        "code_ast": {
+          "$ref": "#/$defs/codeAST"
         },
         "judge_sweep": {
           "type": "boolean"
@@ -6807,6 +6864,15 @@
                   "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
                 }
               }
+            },
+            "code_ast": {
+              "type": "string",
+              "enum": [
+                "inherit",
+                "off"
+              ],
+              "default": "inherit",
+              "description": "Standalone profile: inherit (default) leaves the code syntax-tree lane to guardrail.cascade.lanes.code_ast; off switches the lane off on this device whatever that key says. Applies on reload."
             }
           }
         },

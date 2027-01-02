@@ -25,6 +25,23 @@ import (
 // effect model beside the 1.0.10 readers).
 const SourceEffects = "effects"
 
+const (
+	// SourceCodeAST is the Proof.Source of every finding the code syntax-tree
+	// lane adds (the gateway's second pass over inline code and scripts). Such
+	// a finding is an alert at most in the default and permissive tiers
+	// (RowCodeAST), and decides as the plain command's does in strict.
+	SourceCodeAST = "code_ast"
+	// SourceCodeASTBlock is SourceCodeAST where the operator set
+	// guardrail.cascade.lanes.code_ast to block: the finding blocks in every
+	// tier (RowCodeASTBlock), unless its proof is a Record or an Advise.
+	SourceCodeASTBlock = "code_ast_block"
+)
+
+// CodeAST reports a proof the code syntax-tree lane made, in any lane mode.
+func (p Proof) CodeAST() bool {
+	return p.Source == SourceCodeAST || p.Source == SourceCodeASTBlock
+}
+
 // legacySet is the protected set a 1.0.10 rule names: the target classes
 // its findings grade and, for a credential file rule, the file class.
 type legacySet struct {
@@ -128,7 +145,9 @@ func FoldsIntoLegacy(f Finding, call []Finding) bool {
 		return false
 	}
 	for _, g := range call {
-		if g.Proof.Source != SourceEffects && NamesSet(g.RuleID, p) {
+		// A code syntax-tree finding is no 1.0.10 finding either: it may be
+		// capped at an alert, and folding into it would lower the call.
+		if g.Proof.Source != SourceEffects && !g.Proof.CodeAST() && NamesSet(g.RuleID, p) {
 			return true
 		}
 	}

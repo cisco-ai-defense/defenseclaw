@@ -605,6 +605,7 @@ func sandboxCodeGuardScan(ctx context.Context, view *sandboxauth.FSView, rulesDi
 	if view == nil || !view.HostAccess() || len(paths) == 0 {
 		return nil
 	}
+	ensureCodeGuardASTRegistered()
 	cg := scanner.NewCodeGuardScanner(rulesDir)
 	var results []*scanner.ScanResult
 	seen := make(map[string]bool, len(paths))

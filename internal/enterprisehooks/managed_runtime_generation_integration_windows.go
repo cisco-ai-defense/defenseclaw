@@ -37,6 +37,7 @@ func prepareWindowsManagedRuntimeGenerationForInstall(
 	hookContractID,
 	hookContractLockUpdatedAt,
 	hookContractEntryUpdatedAt string,
+	codeASTScriptBodiesDisabled bool,
 	failMode ...string,
 ) (WindowsManagedRuntimeGenerationPublication, error) {
 	if targetSID == nil {
@@ -64,6 +65,8 @@ func prepareWindowsManagedRuntimeGenerationForInstall(
 			HookContractID:             hookContractID,
 			HookContractLockUpdatedAt:  hookContractLockUpdatedAt,
 			HookContractEntryUpdatedAt: hookContractEntryUpdatedAt,
+
+			CodeASTScriptBodiesDisabled: codeASTScriptBodiesDisabled,
 		},
 	)
 }
@@ -117,6 +120,7 @@ func verifyWindowsManagedRuntimeGenerationForInstall(
 	hookContractID,
 	hookContractLockUpdatedAt,
 	hookContractEntryUpdatedAt string,
+	codeASTScriptBodiesDisabled bool,
 	failMode ...string,
 ) error {
 	if targetSID == nil {
@@ -139,6 +143,8 @@ func verifyWindowsManagedRuntimeGenerationForInstall(
 			HookContractID:             hookContractID,
 			HookContractLockUpdatedAt:  hookContractLockUpdatedAt,
 			HookContractEntryUpdatedAt: hookContractEntryUpdatedAt,
+
+			CodeASTScriptBodiesDisabled: codeASTScriptBodiesDisabled,
 		},
 	)
 }

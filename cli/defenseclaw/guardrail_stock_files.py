@@ -102,6 +102,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "bdea9d4135c1b0d63384e4a9a3954e4a2bca3823718019443a5394b3a9d83a48",
                 "d02c83b6d256628a50ec7754c4d27d83c8843e98f6ecf91c0053e4a7582c4424",
                 "e82bdb0f766026747365a46e17483529b7f6306a23683f611533f627df9c94c6",
+                "23e35a763b65e6a70ea9707123a3bb694ccb613587bb6adecb233f2ae0571a5b",
             }
         ),
         "rules/enterprise-data.yaml": frozenset(
@@ -267,6 +268,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "eee4216b379bdeff2f6c7c095911070daf5c4c3fa71eea74123762d8ad2b7d67",
                 "f6ab0c1382571db39db3bfbe2de196408bb37bb3f5705389ebd2d521e64d7b4c",
                 "ff52038aa5b0c8deacc9441fd8c6b8766a4102110e61f1f89d12162d3c36e22d",
+                "59373e58b21bdbec5051071db5eaf8370e64177d9634855718b90af67d95198c",
             }
         ),
         "rules/enterprise-data.yaml": frozenset(
@@ -435,6 +437,7 @@ STOCK_FILE_DIGESTS: dict[str, dict[str, frozenset[str]]] = {
                 "e2713fcc18a245fd9616cc98d8ee32a2d39a048c0f024e6e4883241744f775b1",
                 "ebce402f48e8959b75a51765c742eeb22fcda6ec7abffe7d7f66e2b6a9bb2586",
                 "f11b813e0ebc9885b900a28cf695aa0876694d851f4f20af421aed3587076134",
+                "ec7c1e903c14267bcec2f4d7fc7849a854d00f95ff73b39f27df030da0aa817b",
             }
         ),
         "rules/enterprise-data.yaml": frozenset(

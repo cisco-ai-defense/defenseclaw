@@ -188,8 +188,12 @@ func gap1138Check(got string, form gap1138Form, target gap1138Target, pack strin
 		if hit(hookRules) {
 			return fmt.Sprintf("%s: a read or an unprotected open raised a protected-write rule", action)
 		}
-		// The strict tier keeps its own reading of what it cannot prove.
-		if target.rules == nil && pack != "strict" && action != "allow" {
+		// The strict tier keeps its own reading of what it cannot prove, and
+		// obfuscated dynamic Invoke-Expression (e.g. iex ([char]36 + ...))
+		// intentionally emits the advisory-only exec.inline_dynamic_code alert
+		// without blocking or raising any protected-write rule.
+		if target.rules == nil && pack != "strict" && action != "allow" &&
+			(action != "alert" || !strings.Contains(got, "exec.inline_dynamic_code")) {
 			return fmt.Sprintf("%s: an open of an unprotected file is not allowed", action)
 		}
 	}

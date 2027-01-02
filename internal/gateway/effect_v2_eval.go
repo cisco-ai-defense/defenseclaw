@@ -61,6 +61,15 @@ type V2EvalRequest struct {
 	HomePlaces                               homePlaceView
 	ParentOpensAccess                        bool
 	AliasLookup                              func(effects.Result) []effectAliasUse
+	// codeAST makes this the second pass, which also reads the programs the
+	// call's interpreters run (code_ast_lane.go); nil in every other evaluation.
+	codeAST *v2CodeASTPass
+}
+
+// v2CodeASTPass is what the second pass reads programs with.
+type v2CodeASTPass struct {
+	reader       effects.CodeReader
+	sessionFiles map[string]string // script texts by absolute path
 }
 
 // V2EvalResult is the standalone verdict produced solely by Detection Engine v2.

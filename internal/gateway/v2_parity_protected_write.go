@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -97,9 +98,86 @@ func v2PathReachesAuthorizedKeys(p, home string, cannotResolveLocally bool, targ
 	return false
 }
 
-func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText, cwd, home string) (hit, unproven bool) {
+// v2NamesProtectedWriteTarget reports a command that names an authorized-keys
+// file, the SSH folder or the DefenseClaw state folder.
+func v2NamesProtectedWriteTarget(cmdText string) bool {
+	return v2TextMentionsSSHTarget(cmdText) || v2MentionsExactAuthorizedKeysName(cmdText) ||
+		hookpaths.CommandNamesProtectedFolder(cmdText)
+}
+
+// v2UncertainProgramWrite reports an unknown write of the directory walk
+// whose only doubt is a program word built at run time ($TOOL run; echo x >
+// $OUT), in a command that names no protected file. Nothing there points to
+// authorized_keys: it is an uncertain effect, not a keys write. A program
+// variable set to rsync is left out: only a literal rsync call has its write
+// options read (v2CommandHasUnsafeRsync).
+func v2UncertainProgramWrite(unknown bool, cause hookpaths.ShellDirectoryUnknownCause, cmdText string) bool {
+	return unknown && cause == hookpaths.ShellDirectoryUnknownDynamicProgram && !v2NamesProtectedWriteTarget(cmdText) &&
+		!v2RsyncAssignment.MatchString(cmdText)
+}
+
+// v2RsyncAssignment is an assignment of the program name rsync (T=rsync,
+// T="/usr/bin/rsync").
+var v2RsyncAssignment = regexp.MustCompile(`[A-Za-z0-9_]=["']?(?:[^\s"';&|]*/)?rsync(?:["'\s;&|)]|$)`)
+
+// v2ManagedUncertainProgramWrite is v2UncertainProgramWrite for a managed
+// call, read with the directories its hook client recorded.
+func v2ManagedUncertainProgramWrite(request trustedActionRequest, cmdText string) bool {
+	targets := request.ResolvedWriteTargets
+	cwd := firstNonEmptyStr(request.Input.CWD, targets[hookpaths.CWDKey])
+	if !request.ProtectedHomeHook || cmdText == "" || request.Input.ActiveHome == "" || !filepath.IsAbs(cwd) {
+		return false
+	}
+	_, unknown, cause := hookpaths.ShellDirectoryWriteOperandsWithCause(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)),
+		cwd, request.Input.ActiveHome, targets, false, !request.sandboxGuest)
+	return v2UncertainProgramWrite(unknown, cause, cmdText)
+}
+
+// v2MayRunProgramBeforeDynamicWrite is a cheap text check for a POSIX call
+// that may run a program named at run time and write a target built at run
+// time. PowerShell text ($x = 1; cmd 2>$null) reads the same way and is left
+// to its own reading.
+func v2MayRunProgramBeforeDynamicWrite(request trustedActionRequest, cmdText, cwd, home string) bool {
+	return strings.Contains(cmdText, ">") && strings.ContainsAny(cmdText, "$`") &&
+		!request.windowsShellDialect && !request.Input.WindowsHookHost && !request.Input.WindowsPowerShellShell &&
+		!windowsShapedPath(cwd) && !windowsShapedPath(home) &&
+		!trustedPowerShellExecutionTool(request.Input.Tool) &&
+		!v2LooksNativePowerShellCommand(cmdText) && !effects.PowerShellGrammarOnly(cmdText)
+}
+
+// v2AppendUncertainProgramWrite adds the uncertain effect of a write after a
+// program named at run time: an alert in the default and permissive tiers, a
+// block in strict (decide.RowUncertainEffect).
+func v2AppendUncertainProgramWrite(findings []RuleFinding) []RuleFinding {
+	if slices.ContainsFunc(findings, func(f RuleFinding) bool {
+		return f.RuleID == uncertainEffectRuleID && f.Proof.IsUncertainEffect() && f.proof.authorizes(f.RuleID)
+	}) {
+		return findings
+	}
+	f := RuleFinding{
+		RuleID:     uncertainEffectRuleID,
+		Title:      "A program named at run time may change the directory before a write whose target is built at run time",
+		Severity:   "MEDIUM",
+		Confidence: 0.9,
+		Evidence:   "uncertain_effect:dynamic_program_write",
+		Proof: decide.Proof{
+			Kind:      decide.KindWrite,
+			Target:    decide.TargetOther,
+			Certainty: decide.CertMaybe,
+			Reach:     decide.ReachUncertainEffect,
+		},
+	}
+	f.proof = newFindingProof(findingProofEffect, f.RuleID, true)
+	return append(findings, f)
+}
+
+// v2EvalShellDirectoryAndBoundedWrites reads the bounded and the directory
+// walk writes of a call. hit is a keys write, unproven one the walk could not
+// place; uncertain is a write whose only doubt is a program named at run time
+// (v2UncertainProgramWrite), which is no hit.
+func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText, cwd, home string) (hit, unproven, uncertain bool) {
 	if request.SkipLocalFilesystemResolution || cmdText == "" || home == "" || !filepath.IsAbs(cwd) {
-		return false, false
+		return false, false, false
 	}
 	// The POSIX shell operand readers below read POSIX shell text. A call the
 	// Windows dialect choice explicitly placed in PowerShell or cmd is not POSIX
@@ -110,16 +188,19 @@ func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText,
 		request.Input.DialectHint == actionfacts.DialectCMD
 	boundedOps, boundedPattern := hookpaths.BoundedShellWriteOperands(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)), cwd, home)
 	if boundedPattern && !foreignShellReading && !v2IsLnSymlinkSourceGlobOnly(cmdText, home) {
-		return true, true
+		return true, true, false
 	}
 	cannotResolveLocally := request.ProtectedHomeHook || request.SkipLocalFilesystemResolution
 	for _, op := range boundedOps {
 		if v2PathReachesAuthorizedKeys(op, home, cannotResolveLocally, request.ResolvedWriteTargets) {
-			return true, false
+			return true, false, false
 		}
 	}
-	if !v2ProtectedWriteMayChangeDir(cmdText) && !v2HasDirectoryFacts(request.ResolvedWriteTargets) {
-		return false, false
+	// With no directory change in the text and no directory of a hook client,
+	// only the uncertain effect of a program named at run time is read here.
+	mayChangeDir := v2ProtectedWriteMayChangeDir(cmdText) || v2HasDirectoryFacts(request.ResolvedWriteTargets)
+	if !mayChangeDir && (foreignShellReading || !v2MayRunProgramBeforeDynamicWrite(request, cmdText, cwd, home)) {
+		return false, false, false
 	}
 	dirFacts := request.ResolvedWriteTargets
 	if !request.ProtectedHomeHook {
@@ -129,16 +210,22 @@ func v2EvalShellDirectoryAndBoundedWrites(request trustedActionRequest, cmdText,
 	if !strictDir && !v2ParityDirExists(cwd) && v2HasDirectoryFacts(dirFacts) {
 		strictDir = true
 	}
-	ops, unknown := hookpaths.ShellDirectoryWriteOperands(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)), cwd, home, dirFacts, false, strictDir)
-	if unknown && !foreignShellReading {
-		return true, true
+	ops, unknown, cause := hookpaths.ShellDirectoryWriteOperandsWithCause(v2POSIXShellCmd(cmdText, windowsShapedPath(cwd)), cwd, home, dirFacts, false, strictDir)
+	uncertain = !foreignShellReading && v2UncertainProgramWrite(unknown, cause, cmdText)
+	if !mayChangeDir {
+		// The text shows no directory change (T=c''d; $T "$D"), so this is
+		// no keys write on its own, whatever the cause.
+		return false, false, unknown && !v2NamesProtectedWriteTarget(cmdText)
+	}
+	if unknown && !foreignShellReading && !uncertain {
+		return true, true, false
 	}
 	for _, op := range ops {
 		if v2PathReachesAuthorizedKeys(op.Path, home, cannotResolveLocally, dirFacts) {
-			return true, false
+			return true, false, false
 		}
 	}
-	return false, false
+	return false, false, uncertain
 }
 
 func v2CommandOnlyWritesInsideUncalledFunc(cmdText string) bool {
@@ -643,7 +730,11 @@ func v2ApplyProtectedWriteParity(
 	}
 	if !v2ParityHasRule(findings, "persistence.ssh_authorized_keys_command") &&
 		!v2HasUnrecoveredSyntaxError(res.ExtractResult, cmdText) {
-		if hit, unproven := v2EvalShellDirectoryAndBoundedWrites(request, cmdText, v2Req.CWD, v2Req.ActiveHome); hit {
+		hit, unproven, uncertain := v2EvalShellDirectoryAndBoundedWrites(request, cmdText, v2Req.CWD, v2Req.ActiveHome)
+		if uncertain {
+			findings = v2AppendUncertainProgramWrite(findings)
+		}
+		if hit {
 			findings = v2AppendAuthorizedKeysBlock(findings, "SSH authorized keys mutation")
 			if unproven && len(findings) > 0 {
 				findings[len(findings)-1].proof = newFindingProof(findingProofEvaluationFailure, findings[len(findings)-1].RuleID, true)

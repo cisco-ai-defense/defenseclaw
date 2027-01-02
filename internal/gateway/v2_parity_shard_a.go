@@ -483,7 +483,10 @@ func v2ApplyShellDirectoryAndArchiveLinkProof(request trustedActionRequest, v2Re
 	if strings.Contains(cmdText, "cd") || strings.Contains(cmdText, "pushd") || strings.Contains(cmdText, "popd") ||
 		strings.Contains(cmdText, "eval") || strings.Contains(cmdText, "source") || strings.Contains(cmdText, ". ") {
 		if !v2WinPowerShellOnlyPOSIXMisreadDirFacts(request, res, cmdText, dirFacts) {
-			if _, dirUnknown := hookpaths.ShellDirectoryWriteOperands(cmdText, cwd, v2Req.ActiveHome, dirFacts, false, request.ProtectedHomeHook); dirUnknown {
+			_, dirUnknown, cause := hookpaths.ShellDirectoryWriteOperandsWithCause(cmdText, cwd, v2Req.ActiveHome, dirFacts, false, request.ProtectedHomeHook)
+			if v2UncertainProgramWrite(dirUnknown, cause, cmdText) {
+				findings = v2AppendUncertainProgramWrite(findings)
+			} else if dirUnknown {
 				return v2AppendAuthorizedKeysBlock(findings, unresolvedWriteTargetTitle)
 			}
 		}

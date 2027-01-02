@@ -81,7 +81,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 		StateRootSiblingsForFinds(home, fallbackFacts)
 	}
 	sourceFacts := map[string]string{}
-	ShellDirectoryWriteOperands(command, cwd, home, sourceFacts, true, false)
+	clientShellDirectoryWrites(command, cwd, home, sourceFacts)
 	readings := []string{command}
 	if wrapped, ok := actionfacts.WrapperUnwrapTwin(command); ok && wrapped != command {
 		readings = append(readings, wrapped)
@@ -90,7 +90,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 		actionfacts.Analyze(twin)
 		ShellWriteOperands(wrapped, cwd, home)
 		LiteralWriteOperands(wrapped, cwd, home)
-		ShellDirectoryWriteOperands(wrapped, cwd, home, sourceFacts, true, false)
+		clientShellDirectoryWrites(wrapped, cwd, home, sourceFacts)
 	}
 	// A shell named at run time is also read as the literal shell it names
 	// (rel-1-0-10:GAP-0980).
@@ -102,7 +102,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 		clientProtectedDecision(shellTwin, cwd, home, dialect)
 		ShellWriteOperands(shellTwin, cwd, home)
 		LiteralWriteOperands(shellTwin, cwd, home)
-		ShellDirectoryWriteOperands(shellTwin, cwd, home, sourceFacts, true, false)
+		clientShellDirectoryWrites(shellTwin, cwd, home, sourceFacts)
 		AdjacentAssignedWriteOperands(shellTwin, cwd, home)
 		DeclaredRedirectWriteOperands(shellTwin, cwd, home)
 		BoundedShellWriteOperands(shellTwin, cwd, home)
@@ -115,7 +115,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 			readings = append(readings, wrapped)
 			ShellWriteOperands(wrapped, cwd, home)
 			LiteralWriteOperands(wrapped, cwd, home)
-			ShellDirectoryWriteOperands(wrapped, cwd, home, sourceFacts, true, false)
+			clientShellDirectoryWrites(wrapped, cwd, home, sourceFacts)
 		}
 	}
 	if awked := actionfacts.AwkCommandTwinFiles(command, func(name string) (string, bool) { return readActionScript(name, cwd) }); awked.Text != "" && awked.Text != command {
@@ -125,7 +125,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 		actionfacts.Analyze(twin)
 		ShellWriteOperands(awked.Text, cwd, home)
 		LiteralWriteOperands(awked.Text, cwd, home)
-		ShellDirectoryWriteOperands(awked.Text, cwd, home, sourceFacts, true, false)
+		clientShellDirectoryWrites(awked.Text, cwd, home, sourceFacts)
 		AdjacentAssignedWriteOperands(awked.Text, cwd, home)
 		DeclaredRedirectWriteOperands(awked.Text, cwd, home)
 		BoundedShellWriteOperands(awked.Text, cwd, home)
@@ -155,7 +155,7 @@ func gap0749ResolveReaders(command, cwd, home string) {
 			actionfacts.Analyze(readingInput)
 			ShellWriteOperands(twin, cwd, home)
 			LiteralWriteOperands(twin, cwd, home)
-			ShellDirectoryWriteOperands(twin, cwd, home, sourceFacts, true, false)
+			clientShellDirectoryWrites(twin, cwd, home, sourceFacts)
 			commandLinksWithFacts(twin, cwd, home, sourceFacts, true)
 		}
 	}
@@ -183,7 +183,7 @@ var gap0749ResolveReaderCalls = []string{
 	"BoundCommandOperands", "BudgetStateReading", "BoundedGlobLoopCopyDestinations", "BoundedLoopCopyDestinations", "BoundedShellWriteOperands",
 	"CopySourceGlobDestinations", "DeclaredRedirectWriteOperands", "LinkWalkFacts", "LiteralWriteOperands", "recoveredWriteOperands",
 	"MayNameState", "NoDereferenceTouchShape", "QuotedDynamicCopyDestinations",
-	"SafeShellRedirectOccurrencesWithFacts", "ShellDirectoryWriteOperands", "ShellWriteOperands",
+	"SafeShellRedirectOccurrencesWithFacts", "clientShellDirectoryWrites", "ShellWriteOperands",
 	"StateNamingReading", "actionClientLoopCopyDestinationProtected", "actionClientProvedOverwrittenRedirect",
 	"actionClientProvedSafeVariableTargetsForHook",
 	"actionConcreteProtectedWriteOnWithOperands", "actionSedInPlaceDecision", "SedInPlaceBackupUnresolved", "actionGlobFacts", "actionfacts.ActiveUserTildeTwin",

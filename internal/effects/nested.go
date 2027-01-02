@@ -995,6 +995,11 @@ func (w *walker) opaquePathEffect(spelling string, origin Origin, cond bool) {
 // positionals are then arguments, not a program to run).
 func (w *walker) inlineCode(c *Cmd, args []Word, origin Origin, cond bool) bool {
 	ic := interpreterInvocation(args)
+	if w.code != nil {
+		if cc, ok := codeCallFor(origin.Program, args); ok {
+			ic = cc.interpCall()
+		}
+	}
 	code := ""
 	switch {
 	case ic.inline:

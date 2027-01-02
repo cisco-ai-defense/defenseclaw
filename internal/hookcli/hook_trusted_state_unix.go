@@ -288,6 +288,16 @@ func enterpriseManagedHookRuntimeFailMode() string {
 	return standaloneHookRuntime.descriptor.HookFailMode(standaloneHookRuntime.connector)
 }
 
+// enterpriseManagedHookRuntimeScriptBodiesDisabled reports that this hook
+// reads no script file for the gateway: the descriptor says so, or there is
+// no trusted descriptor.
+func enterpriseManagedHookRuntimeScriptBodiesDisabled() bool {
+	standaloneHookRuntime.Lock()
+	defer standaloneHookRuntime.Unlock()
+	return !standaloneHookRuntime.prepared || standaloneHookRuntime.reason != "" || standaloneHookRuntime.descriptor == nil ||
+		standaloneHookRuntime.descriptor.CodeASTScriptBodiesDisabled
+}
+
 func enterpriseManagedHookRuntimeFailureReason() string {
 	standaloneHookRuntime.Lock()
 	defer standaloneHookRuntime.Unlock()

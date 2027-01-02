@@ -47,4 +47,5 @@ var (
 	_ = bounded.Register("hookpaths.maxMemoParses", bounded.Items, int(maxMemoParses))
 	_ = bounded.Register("hookpaths.maxPlacedBodyReads", bounded.Items, int(maxPlacedBodyReads))
 	_ = bounded.Register("hookpaths.maxPlacedWordDirs", bounded.Paths, int(maxPlacedWordDirs))
+	_ = bounded.Register("hookpaths.maxEvalAssignmentDepth", bounded.Depth, int(maxEvalAssignmentDepth))
 )

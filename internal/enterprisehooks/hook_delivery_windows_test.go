@@ -199,3 +199,28 @@ func TestWindowsPresenceRejectsHookConfigAndDirectoryMasqueradingAsExecutable(t 
 		}
 	}
 }
+
+// The generation records the code_ast switch only when it is set, so a
+// default bundle keeps its bytes; a changed switch is drift, so the guardian
+// publishes a new generation.
+func TestWindowsManagedRuntimeBundleCodeASTSwitch(t *testing.T) {
+	setStandaloneProfileForTest(t, true)
+	for _, disabled := range []bool{false, true} {
+		desired := WindowsManagedRuntimeGenerationDesired{FailMode: "closed", CodeASTScriptBodiesDisabled: disabled}
+		data, err := marshalWindowsManagedRuntimeBundle(windowsManagedRuntimeBundleFromDesired(desired, strings.Repeat("a", 32)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(data), "code_ast"); got != disabled {
+			t.Fatalf("disabled=%v: key present = %v", disabled, got)
+		}
+		bundle, err := decodeWindowsManagedRuntimeBundle(data)
+		if err != nil || !windowsManagedRuntimeBundleMatchesDesired(bundle, desired) {
+			t.Fatalf("disabled=%v: the bundle does not match itself: %v", disabled, err)
+		}
+		desired.CodeASTScriptBodiesDisabled = !disabled
+		if windowsManagedRuntimeBundleMatchesDesired(bundle, desired) {
+			t.Fatalf("disabled=%v: a changed switch matched", disabled)
+		}
+	}
+}

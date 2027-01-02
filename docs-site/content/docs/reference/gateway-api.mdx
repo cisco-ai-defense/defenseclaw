@@ -361,7 +361,7 @@ Chain state holds bounded masks and fingerprints, not raw commands, arguments, p
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/v1/scan/code` | Run the built-in CodeGuard scanner on the local filesystem `path` supplied in the JSON body. |
+| `POST` | `/api/v1/scan/code` | Run the built-in [CodeGuard](/docs/guardrail/deterministic-rules/reference#codeguard) scanner (AST-backed built-in rules with fail-closed regex fallback) on the local filesystem `path` supplied in the JSON body. |
 | `GET` | `/api/v1/network-egress` | List persisted egress audit records. Supports `limit`, `hostname`, `session_id`, `agent_id`, `root_agent_id`, `user_id`, `blocked`, and RFC3339 `since` filters. |
 | `POST` | `/api/v1/network-egress` | Ingest one observed egress event into the audit logger; this is not an allow/block decision endpoint. |
 

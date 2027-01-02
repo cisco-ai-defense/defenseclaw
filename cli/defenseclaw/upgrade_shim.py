@@ -80,6 +80,9 @@ LOCAL_DIR_ENV = "DEFENSECLAW_UPGRADE_LOCAL_DIR"
 _VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 # Plane D and file-drop configuration were absent through 1.0.11.
 RUNTIME_DISCOVERY_EXTENSIONS_SINCE = (1, 0, 13)
+# The code syntax-tree lane (guardrail.cascade.lanes.code_ast) is not in 1.0.14.
+CODE_AST_SINCE = (1, 0, 15)
+CODE_AST_LOCK = "lanes.code_ast"
 ENDPOINT_CONFIG_POLL_INTERVAL_KEY = "cisco_ai_defense.config_poll_interval_seconds"
 # Configuration keys added after 1.0.2, with the first release that has each.
 # The installer of an older release refuses a config.yaml that sets one
@@ -201,6 +204,11 @@ NEWER_CONFIG_KEYS = (
     ("guardrail.profiles.*.machine_overlay", (1, 0, 13)),
     ("enterprise.owner_selection", (1, 0, 13)),
     ("emergency_stop", (1, 0, 14)),
+    # The code syntax-tree lane. guardrail.code_ast is set aside whole (an older
+    # release refuses the block itself).
+    ("guardrail.cascade.lanes.code_ast", CODE_AST_SINCE),
+    ("guardrail.code_ast", CODE_AST_SINCE),
+    ("enterprise.inspection.code_ast", CODE_AST_SINCE),
 )
 # More keys added after 1.0.9, in the same path language: a "*" segment is
 # one entry of a map of named entries (a connector, a profile). 1.0.9
@@ -214,6 +222,12 @@ NEWER_CONFIG_SUBTREES = (
     ("guardrail.profiles.*.connectors.*.cascade", (1, 0, 10)),
     ("application_protection.guardrail.cascade", (1, 0, 10)),
     ("application_protection.connectors.*.guardrail.cascade", (1, 0, 10)),
+    # The lane is process-wide, but the schema names it in every scope's lanes.
+    ("guardrail.connectors.*.cascade.lanes.code_ast", CODE_AST_SINCE),
+    ("guardrail.profiles.*.cascade.lanes.code_ast", CODE_AST_SINCE),
+    ("guardrail.profiles.*.connectors.*.cascade.lanes.code_ast", CODE_AST_SINCE),
+    ("application_protection.guardrail.cascade.lanes.code_ast", CODE_AST_SINCE),
+    ("application_protection.connectors.*.guardrail.cascade.lanes.code_ast", CODE_AST_SINCE),
     # A profile's sandbox keys past 1.0.9 are feat/substrate's (the
     # openshell.admin twins in NEWER_CONFIG_KEYS).
     ("guardrail.profiles.*.sandbox.actor_secrets", (1, 0, 10)),
@@ -1197,6 +1211,17 @@ def _set_aside_newer_keys_locked(version: str) -> None:
         raise ShimError(
             f"DefenseClaw {version} cannot use the bare local image ID in openshell.image.base. "
             "Set a name@sha256: image reference or remove this setting before downgrading."
+        )
+    # Releases with guardrail.cascade (1.0.10) but without the lane refuse its lock and fall back
+    # from the whole cascade, the administrator's other locks included. Older ones get no cascade.
+    locked = config_value(raw, "guardrail.cascade.admin.locked")
+    if (1, 0, 10) <= target < CODE_AST_SINCE and isinstance(locked, list) and any(
+        isinstance(key, str) and key.strip() == CODE_AST_LOCK for key in locked
+    ):
+        raise ShimError(
+            f"DefenseClaw {version} does not have the lane {CODE_AST_LOCK} that guardrail.cascade.admin.locked names, "
+            "and would ignore the whole guardrail.cascade. Remove that entry (or lock lanes, every lane, instead) "
+            "before downgrading."
         )
     found: dict[str, object] = {}
     items: dict[str, object] = {}

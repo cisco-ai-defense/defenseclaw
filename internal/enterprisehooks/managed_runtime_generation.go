@@ -42,6 +42,8 @@ type WindowsManagedRuntimeGenerationDesired struct {
 	HookContractID             string `json:"hook_contract_id"`
 	HookContractLockUpdatedAt  string `json:"hook_contract_lock_updated_at"`
 	HookContractEntryUpdatedAt string `json:"hook_contract_entry_updated_at"`
+	// CodeASTScriptBodiesDisabled: see InstallOptions.
+	CodeASTScriptBodiesDisabled bool `json:"code_ast_script_bodies_disabled,omitempty"`
 }
 
 func (d WindowsManagedRuntimeGenerationDesired) String() string {
@@ -267,7 +269,9 @@ type WindowsManagedRuntimeGenerationResolved struct {
 	HookContractID             string `json:"hook_contract_id"`
 	HookContractLockUpdatedAt  string `json:"hook_contract_lock_updated_at"`
 	HookContractEntryUpdatedAt string `json:"hook_contract_entry_updated_at"`
-	scopedToken                string
+	// CodeASTScriptBodiesDisabled: see InstallOptions.
+	CodeASTScriptBodiesDisabled bool `json:"code_ast_script_bodies_disabled,omitempty"`
+	scopedToken                 string
 }
 
 func (r WindowsManagedRuntimeGenerationResolved) ScopedToken() string {

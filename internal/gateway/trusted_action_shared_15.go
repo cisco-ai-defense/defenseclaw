@@ -146,9 +146,12 @@ func noteMeetBudget(generation *compiledRulePackCategories, budget *trustedActio
 
 type trustedActionRequest struct {
 	preAnalyzedFacts *actionfacts.Facts
-	Input            actionfacts.Input
-	LegacyText       string
-	Connector        string
+	// codeAST is the code syntax-tree lane of the call, nil when it is off.
+	// Only trustedToolCallFindings runs it, once, after every reading.
+	codeAST    *codeASTLane
+	Input      actionfacts.Input
+	LegacyText string
+	Connector  string
 	// ActionMode is the effective hook mode. Credential writes on prompt
 	// notice-only connectors become enforceable only in this mode.
 	ActionMode bool

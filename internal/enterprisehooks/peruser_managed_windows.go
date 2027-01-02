@@ -494,6 +494,7 @@ func resolveWindowsPerUserManagedHookRuntime(
 	// Closed on the standalone profile; the authenticated Secure Client
 	// generation carries its delivery mode (#1163).
 	result.FailMode = generation.FailMode
+	result.CodeASTScriptBodiesDisabled = generation.CodeASTScriptBodiesDisabled
 	result.Registered = true
 	return result, nil
 }
@@ -527,6 +528,7 @@ func prepareWindowsPerUserManagedGeneration(
 		contractID,
 		lockUpdatedAt,
 		entryUpdatedAt,
+		target.setup.CodeASTScriptBodiesDisabled,
 		target.setup.HookFailMode,
 	)
 	if err != nil {
@@ -620,6 +622,7 @@ func verifyWindowsPerUserManagedRegistration(
 		contractID,
 		lockUpdatedAt,
 		entryUpdatedAt,
+		target.setup.CodeASTScriptBodiesDisabled,
 		target.setup.HookFailMode,
 	)
 }

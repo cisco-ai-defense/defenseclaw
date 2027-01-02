@@ -1406,7 +1406,7 @@ def test_shadow_only_cascade_lane_refusal_says_on_is_not_available(tmp_path, mon
     config_writer.apply([Change(key, "shadow")], "cli:test", "t", path=path)
 
 
-@pytest.mark.parametrize("lane", ["effects", "secret_flow", "nonshell"])
+@pytest.mark.parametrize("lane", ["effects", "secret_flow", "nonshell", "code_ast"])
 def test_cascade_lane_refusal_of_a_garbage_value_lists_the_allowed_values(tmp_path, monkeypatch, lane):
     monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
     path = _config(tmp_path)
@@ -1416,7 +1416,17 @@ def test_cascade_lane_refusal_of_a_garbage_value_lists_the_allowed_values(tmp_pa
     message = config_writer.plain_error(refused.value, value="garbage")
     assert message.startswith(f"{key} must be one of ")
     assert "expected format" not in message
-    assert ("on, shadow, off" in message) == (lane != "secret_flow")
+    allowed = {"secret_flow": "off, shadow", "code_ast": "off, shadow, alert, block"}.get(lane, "on, shadow, off")
+    assert message == f"{key} must be one of {allowed}."
+
+
+def test_code_ast_cascade_lane_takes_its_values(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEFENSECLAW_DEPLOYMENT_MODE", raising=False)
+    path = _config(tmp_path)
+    for value in ("off", "shadow", "alert", "block"):
+        config_writer.apply([Change("guardrail.cascade.lanes.code_ast", value)], "cli:test", "t", path=path)
+    with pytest.raises(V8ConfigError):
+        config_writer.apply([Change("guardrail.cascade.lanes.code_ast", "on")], "cli:test", "t", path=path)
 
 
 def test_effects_cascade_lane_takes_on(tmp_path, monkeypatch):

@@ -107,3 +107,23 @@ func TestRuntimeDescriptorPerAccountPinsRejectInvalidSources(t *testing.T) {
 		}
 	}
 }
+
+// The code_ast switch is omitted when false (descriptor bytes unchanged) and
+// round-trips when set.
+func TestRuntimeDescriptorCodeASTScriptBodiesDisabled(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		d := failModeTestDescriptor()
+		d.CodeASTScriptBodiesDisabled = disabled
+		data, err := MarshalRuntimeDescriptor(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(data), "code_ast_script_bodies_disabled"); got != disabled {
+			t.Fatalf("disabled=%v: key present = %v", disabled, got)
+		}
+		parsed, err := ParseRuntimeDescriptor(data)
+		if err != nil || parsed.CodeASTScriptBodiesDisabled != disabled {
+			t.Fatalf("disabled=%v: parsed %+v, %v", disabled, parsed, err)
+		}
+	}
+}

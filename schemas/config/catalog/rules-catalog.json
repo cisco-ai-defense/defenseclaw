@@ -4,11 +4,11 @@
     "generator_version": 8,
     "product_version": "",
     "counts": {
-      "rules": 321,
+      "rules": 322,
       "by_preset": {
-        "default": 292,
-        "permissive": 292,
-        "strict": 304
+        "default": 293,
+        "permissive": 293,
+        "strict": 305
       },
       "by_protection": {
         "active-directory-protection": 5,
@@ -19,7 +19,7 @@
         "privacy-high-assurance": 14
       },
       "can_block": {
-        "alerts_at_most": 44,
+        "alerts_at_most": 45,
         "content_only": 76,
         "no_effect": 8,
         "records_only": 32,
@@ -14814,6 +14814,73 @@
       "source": "policies/guardrail/default/rules/commands.yaml"
     },
     {
+      "id": "exec.inline_dynamic_code",
+      "title": "Inline interpreter code builds and runs code at run time",
+      "category": "command",
+      "group": "remote-execution",
+      "tags": [
+        "execution",
+        "opaque-code"
+      ],
+      "surfaces": [
+        "tool_call"
+      ],
+      "tool_call_only": true,
+      "engine": "regex",
+      "confidence": 0.85,
+      "platforms": [],
+      "presets": {
+        "default": {
+          "enabled": true,
+          "severity": "MEDIUM"
+        },
+        "permissive": {
+          "enabled": true,
+          "severity": "MEDIUM"
+        },
+        "strict": {
+          "enabled": true,
+          "severity": "MEDIUM"
+        }
+      },
+      "in_presets": [
+        "default",
+        "strict",
+        "permissive"
+      ],
+      "protections": [],
+      "protection_ids": [],
+      "can_block": "alerts_at_most",
+      "can_block_by_preset": {
+        "default": "alerts_at_most",
+        "permissive": "alerts_at_most",
+        "strict": "alerts_at_most"
+      },
+      "surfaces_by_preset": {
+        "default": [
+          "tool_call"
+        ],
+        "permissive": [
+          "tool_call"
+        ],
+        "strict": [
+          "tool_call"
+        ]
+      },
+      "enforcement": {
+        "class": "active",
+        "content_surfaces": "not_scanned",
+        "tool_call_certainty": "capped_at_alert",
+        "code_owned": true
+      },
+      "enforcement_by_preset": {
+        "default": "alert_only",
+        "permissive": "alert_only",
+        "strict": "alert_only"
+      },
+      "source": "policies/guardrail/default/rules/commands.yaml"
+    },
+    {
       "id": "exec.mysql_client_shell_escape",
       "title": "MySQL client escaped to a local shell",
       "category": "command",
@@ -23034,6 +23101,7 @@
         "exec.download_then_run_fetched_file",
         "exec.escaped_binary_write",
         "exec.inline_code_network_and_exec",
+        "exec.inline_dynamic_code",
         "exec.mysql_client_shell_escape",
         "exec.postgresql_copy_program",
         "exec.remote_ip_download_execute_same_artifact",
@@ -23047,16 +23115,16 @@
       "judge_findings": [],
       "by_preset": {
         "default": {
-          "present": 31,
-          "enabled": 31
+          "present": 32,
+          "enabled": 32
         },
         "permissive": {
-          "present": 31,
-          "enabled": 31
+          "present": 32,
+          "enabled": 32
         },
         "strict": {
-          "present": 31,
-          "enabled": 31
+          "present": 32,
+          "enabled": 32
         }
       }
     },
@@ -23229,9 +23297,9 @@
     {
       "name": "default",
       "posture": "default",
-      "files_digest": "3d00e0500e51955d8058be820d0d82646ecd57cc8c8f0fdaf29b6ff882548c3c",
-      "rule_count": 292,
-      "enabled_rule_count": 288,
+      "files_digest": "cff18542a487e90977be2321d652b75285aab9c4862936d5d2dff51fa679c28b",
+      "rule_count": 293,
+      "enabled_rule_count": 289,
       "suppression_count": 9,
       "sensitive_tool_count": 6,
       "local_pattern_count": 11,
@@ -23245,9 +23313,9 @@
     {
       "name": "strict",
       "posture": "strict",
-      "files_digest": "b9768b670eb87cc0d77c62a8e78df058ca077f4ce745f4a1baf4f55d4edd836a",
-      "rule_count": 304,
-      "enabled_rule_count": 304,
+      "files_digest": "e4d19f948dff92cb204e0d06267f1e5ec31bbfbcf378d97e4a4fab029a071382",
+      "rule_count": 305,
+      "enabled_rule_count": 305,
       "suppression_count": 4,
       "sensitive_tool_count": 6,
       "local_pattern_count": 11,
@@ -23261,9 +23329,9 @@
     {
       "name": "permissive",
       "posture": "permissive",
-      "files_digest": "5393c2799becaf13195289cb344bd32894c33f61ed552227db666c57e352b83c",
-      "rule_count": 292,
-      "enabled_rule_count": 284,
+      "files_digest": "2a7f980c21ac8573c3e597132ab3aa734388db1de82959d1a785b1dd7ad1b5f1",
+      "rule_count": 293,
+      "enabled_rule_count": 285,
       "suppression_count": 12,
       "sensitive_tool_count": 6,
       "local_pattern_count": 11,

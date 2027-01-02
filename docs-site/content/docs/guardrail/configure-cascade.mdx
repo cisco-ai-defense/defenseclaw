@@ -69,7 +69,7 @@ A late model answer is ignored; the verdict that stood stays. How many calls a h
 | `cascade.judge.no_verdict` | `rules`, `unknown` | When the judge (or System One alone) gives no answer: keep the rules' verdict, or use the unknown tier. |
 | `cascade.system_one.on_unsure` | `confirm`, `alert`, `rules` | System One without the judge, on an unsure answer or a refusal: ask, alert, or add nothing. |
 | `cascade.system_one.allow_threshold`, `.block_threshold`, `.block_risk_score`, `.escalate_rule_flagged` | The `decision_model` values | Per connector or profile only: override [System One's routing](/docs/guardrail/decision-model) there. |
-| `cascade.lanes.<lane>` | Each lane's shipped value | `off`, `shadow` (record, never change the answer) or `on`. A shadow-only lane, such as `secret_flow`, takes `off` and `shadow`; the alignment lane takes `off`, `shadow`, `alert` or `block` ([alignment check](/docs/guardrail/llm-judge#the-alignment-check)). |
+| `cascade.lanes.<lane>` | Each lane's shipped value | `off`, `shadow` (record, never change the answer) or `on`. A shadow-only lane, such as `secret_flow`, takes `off` and `shadow`; the `alignment` and `code_ast` lanes take `off`, `shadow`, `alert` or `block` ([alignment check](/docs/guardrail/llm-judge#the-alignment-check), [code syntax-tree lane](#code-syntax-tree-lane)). |
 | `cascade.policy.module` | Unset | `{path: /absolute/path/cascade.rego, digest: "sha256:<hex>"}`: the Rego policy, pinned by its digest. |
 | `cascade.policy.lowest` | `alert`, `allow`, `log`, `confirm` | The lowest action the policy may set on a call any layer flagged. |
 | `cascade.policy.highest` | `block`, `confirm`, `alert` | The highest action the policy may set. |
@@ -106,6 +106,46 @@ Every writer (`config set`, setup, the TUI, `config validate`) runs the gateway'
 **Check.** `defenseclaw doctor` fails the **Guardrail cascade** row, health reports `policy.cascade_invalid`, and the audit log has a `guardrail-degraded` row naming the key, the fix and the fallback.
 </Accordion>
 </Accordions>
+
+## Code syntax-tree lane
+
+`guardrail.cascade.lanes.code_ast` parses inline interpreter code (`python -c`, `node -e`, `ruby -e`, `perl -e`, `pwsh -Command`, `php -r`, `lua -e`, `Rscript -e`, `awk`, here-documents), explicit script-file invocations and browser JavaScript evaluation MCP calls into syntax trees and turns what the code does into deterministic guardrail findings.
+
+```yaml title="~/.defenseclaw/config.yaml"
+guardrail:
+  cascade:
+    lanes:
+      code_ast: alert          # off | shadow | alert (default) | block
+    admin:
+      locked: [lanes.code_ast] # requires DefenseClaw 1.0.15 or later
+  code_ast:
+    languages:
+      python: true
+      javascript: true         # covers JavaScript, TypeScript and TSX
+      perl: true
+      ruby: true
+      powershell: true
+```
+
+| Setting | Values (default first) | Behavior |
+| --- | --- | --- |
+| `guardrail.cascade.lanes.code_ast` | `alert`, `off`, `shadow`, `block` | Process-wide (top-level only), hot-reloadable. Alerts in `default` and `permissive` packs; blocks in `strict` or when explicitly set to `block`. `shadow` records findings without changing the verdict. `off` skips parsing with zero overhead and zero grammar loads. |
+| `guardrail.cascade.admin.locked` | `[lanes.code_ast]` | Locks `code_ast` at its top-level value so no connector or profile can loosen it. Requires DefenseClaw 1.0.15 or later. |
+| `guardrail.code_ast.languages.<lang>` | `true`, `false` | Per-language switches for `python`, `javascript` (covers JavaScript, TypeScript and TSX), `perl`, `ruby` and `powershell`. All default to `true`. |
+
+### Parsers and resource limits
+
+- **Parsers.** Python, JavaScript, TypeScript, TSX, Ruby and Perl are parsed with pure-Go MIT-licensed `gotreesitter` grammars loaded on first use. PowerShell is parsed with DefenseClaw's built-in `internal/pwshparse` parser. Lightweight inline interpreters (`php -r`, `lua -e`, `Rscript -e`, and `awk`, `gawk`, `mawk` and `nawk`) use pure-Go lexical walkers with zero extra Tree-sitter grammars and run whenever `code_ast` is enabled (no separate keys under `guardrail.code_ast.languages`). When `code_ast` is `off`, no grammar is loaded and no parse runs.
+- **Hard bounds.** Each parse runs under fixed limits: 32 MiB per-parse memory budget, 150,000 iteration and 150,000 node work limits, 64 KiB maximum per code body, 256 KiB aggregate code bytes per tool call, and maximum nesting depth 4.
+- **Static decode-eval second pass.** When dynamic evaluation (`eval`, `exec`, `compile`, `new Function`, `Invoke-Expression`/`iex`) wraps a static literal base64, hex or UTF-16LE decoder (`atob`, `Buffer.from`, `Base64.decode64`, `decode_base64`, `[Convert]::FromBase64String`, and hex decoders), the lane decodes the literal and runs one bounded 1-hop second AST pass to prove underlying file, network or process-execution operations while retaining `exec.inline_dynamic_code`.
+
+### Launcher unwrapping and script file inspection
+
+- **Second-pass launcher and wrapper unwrapping.** Before extracting inline code or script targets, the second-pass effect walker peels off project runners, package executors and environment wrappers: `poetry run`, `pipenv run`, `pdm run`, `hatch run`, `rye run`, `conda run`, `pipx run`, `uvx`, `npx`, `bunx`, `pnpm exec`, `pnpm dlx`, `yarn dlx`, `npm exec`, `bundle exec`, `tsx`, `ts-node`, `deno`, `bun`, `xvfb-run`, `mise exec`, `direnv exec`, `timeout`, and virtualenv interpreter paths such as `.venv/bin/python`.
+- **Script file inspection.** Explicit interpreter invocations pointing at a local script file (`.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.rb`, `.pl`, `.pm`, `.ps1`, `.psm1`, `.php`, `.lua`, `.r`, `.awk`) are read and inspected with no shebang or `+x` permission required.
+- **Bounded 1-hop local relative imports.** For a loaded local script, the lane follows one local relative import hop within the script's directory — Python relative and sibling imports, JavaScript/TypeScript `require('./...')` and `import ... from './...'`, Ruby `require_relative`, Perl `do` / `require './...'`, and PowerShell `. ./mod.ps1` — strictly within the existing budget of at most 2 regular, non-symlink (`O_NOFOLLOW`) files and `<= 96 KiB` raw aggregate (`<= 64 KiB` per file) on both per-user and standalone managed hosts. Parent-directory (`..`), symlinked subdirectories and `node_modules` paths are never followed.
+- **Browser JavaScript evaluation MCP tools.** Calls to browser-automation MCP tools carrying a page script (`browser_evaluate`, `evaluate_script`, `playwright_evaluate`, `puppeteer_evaluate`, `page_evaluate`) route into `code_ast` JavaScript AST inspection when the lane and `javascript` are enabled. This flags `eval` / `new Function` (`exec.inline_dynamic_code`) and host-escape operations (process execution, shell and file operations) while leaving ordinary browser `fetch` session egress to `PAGE-SCRIPT-SESSION-EGRESS`.
+- **Known residual limits.** Import following is bounded to one local relative hop within the script's directory (transitive imports past one hop, parent-directory `..` paths and external packages are not loaded), and a time-of-check/time-of-use (TOCTOU) window remains between the pre-tool hook read and interpreter execution. Pair the guardrail with the [OpenShell sandbox](/docs/sandboxes) and Linux [Tetragon kernel controls](/docs/enterprise/tetragon) as defense-in-depth backstops.
 
 ## See what applies
 

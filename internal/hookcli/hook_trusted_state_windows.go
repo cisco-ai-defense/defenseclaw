@@ -107,6 +107,8 @@ var nativeEnterpriseHookRuntimeSnapshot struct {
 	generationID       string
 	failMode           string
 	err                error
+
+	scriptBodiesDisabled bool
 }
 
 // preparedNativeHookRuntime returns the exact process-local admission result
@@ -329,6 +331,7 @@ func prepareEnterpriseManagedHookRuntime(connectorName string) bool {
 	nativeEnterpriseHookRuntimeSnapshot.scopedToken = runtime.ScopedToken
 	nativeEnterpriseHookRuntimeSnapshot.generationID = runtime.GenerationID
 	nativeEnterpriseHookRuntimeSnapshot.failMode = runtime.FailMode
+	nativeEnterpriseHookRuntimeSnapshot.scriptBodiesDisabled = runtime.CodeASTScriptBodiesDisabled
 	nativeEnterpriseHookRuntimeSnapshot.err = err
 	nativeEnterpriseHookRuntimeSnapshot.Unlock()
 	return enterpriseManagedRuntimeAbsenceNoop(
@@ -365,6 +368,18 @@ func enterpriseManagedHookRuntimeFailMode() string {
 		return "open"
 	}
 	return "closed"
+}
+
+// enterpriseManagedHookRuntimeScriptBodiesDisabled reports that this hook
+// reads no script file for the gateway: the authenticated generation says so,
+// or there is none.
+func enterpriseManagedHookRuntimeScriptBodiesDisabled() bool {
+	nativeEnterpriseHookRuntimeSnapshot.Lock()
+	defer nativeEnterpriseHookRuntimeSnapshot.Unlock()
+	return !nativeEnterpriseHookRuntimeSnapshot.prepared ||
+		nativeEnterpriseHookRuntimeSnapshot.err != nil ||
+		!nativeEnterpriseHookRuntimeSnapshot.registered ||
+		nativeEnterpriseHookRuntimeSnapshot.scriptBodiesDisabled
 }
 
 // windowsConnectorRemovedFromRoster reports whether a hook call for name is

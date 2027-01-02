@@ -5347,6 +5347,31 @@
       ]
     },
     {
+      "id": "RECIPE-exec.inline_dynamic_code",
+      "title": "Inline interpreter code builds and runs code at run time",
+      "kind": "rule:command",
+      "body": {
+        "id": "exec.inline_dynamic_code",
+        "tool_call_only": true,
+        "pattern": "inert-exec-inline-dynamic-code^",
+        "title": "Inline interpreter code builds and runs code at run time",
+        "severity": "MEDIUM",
+        "confidence": 0.85,
+        "tags": [
+          "execution",
+          "opaque-code"
+        ]
+      },
+      "why": "Pattern shipped in the bundled strict rule pack (commands.yaml). Severity MEDIUM.",
+      "examples": [],
+      "counterexamples": [],
+      "source": "policies/guardrail/strict/rules/commands.yaml",
+      "tags": [
+        "execution",
+        "opaque-code"
+      ]
+    },
+    {
       "id": "RECIPE-CMD-SECRET-REVEAL",
       "title": "Command prints a stored secret",
       "kind": "rule:command",

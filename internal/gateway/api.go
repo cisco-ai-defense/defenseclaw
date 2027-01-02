@@ -5404,6 +5404,7 @@ func (a *APIServer) handleCodeScan(w http.ResponseWriter, r *http.Request) {
 		rulesDir = a.scannerCfg.Scanners.CodeGuard
 	}
 
+	ensureCodeGuardASTRegistered()
 	codeScanner := scanner.ScanCode
 	if a.codeScanner != nil {
 		codeScanner = a.codeScanner

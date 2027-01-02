@@ -257,6 +257,7 @@ var exactFallbackMetadata = map[string]exactFallbackMeta{
 	"exec.download_then_run_fetched_file":                       {alertOnly: true},
 	"exec.escaped_binary_write":                                 {alertOnly: true},
 	"exec.inline_code_network_and_exec":                         {alertOnly: true},
+	"exec.inline_dynamic_code":                                  {alertOnly: true},
 	"exec.remote_ip_download_execute_same_artifact":             {detectionOnly: true},
 	"exec.reverse_tunnel":                                       {},
 	"exfiltration.recursive_model_artifact_external_multipart":  {},

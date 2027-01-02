@@ -15,7 +15,7 @@ import (
 // value, written as YAML, through the three loaders (LoadFromFile, the
 // gateway runtime load and the candidate check of a CLI save). A value is
 // accepted with its mode or refused with the lane key named; effects and
-// secret_flow are never on, and alert and block are the alignment lane's alone. Values are exact (cascade.go): another case or a
+// secret_flow are never on, and only the alignment and code_ast lanes take alert and block. Values are exact (cascade.go): another case or a
 // padded value is refused, never read as the value. A null lane, or an empty string for a string lane,
 // is refused by all three loaders: LoadFromFile runs no schema pass, so it
 // checks the lane values itself (GAP-0545). The opt-in alignment lane is
@@ -28,11 +28,11 @@ func TestCascadeLaneSpellingMatrix(t *testing.T) {
 	}{
 		{"on", map[string]string{"nonshell": "on", "effects": "on"}},
 		{"\"on\"", map[string]string{"nonshell": "on", "effects": "on"}},
-		{"shadow", map[string]string{"nonshell": "shadow", "effects": "shadow", "secret_flow": "shadow", "alignment": "shadow"}},
-		{"off", map[string]string{"nonshell": "off", "effects": "off", "secret_flow": "off", "alignment": "off"}},
-		// The alignment lane's own values (GAP-0823): no other lane takes them.
-		{"alert", map[string]string{"alignment": "alert"}},
-		{"\"block\"", map[string]string{"alignment": "block"}},
+		{"shadow", map[string]string{"nonshell": "shadow", "effects": "shadow", "secret_flow": "shadow", "alignment": "shadow", "code_ast": "shadow"}},
+		{"off", map[string]string{"nonshell": "off", "effects": "off", "secret_flow": "off", "alignment": "off", "code_ast": "off"}},
+		// The values of the lanes with findings of their own (GAP-0823): no other lane takes them.
+		{"alert", map[string]string{"alignment": "alert", "code_ast": "alert"}},
+		{"\"block\"", map[string]string{"alignment": "block", "code_ast": "block"}},
 		{"Alert", nil},
 		{"\"alert \"", nil},
 		{"BLOCK", nil},
@@ -56,9 +56,9 @@ func TestCascadeLaneSpellingMatrix(t *testing.T) {
 		{"[on]", nil},
 		{"{on: on}", nil},
 	}
-	defaults := map[string]string{"nonshell": "on", "effects": "on", "secret_flow": "shadow", "alignment": "off"}
+	defaults := map[string]string{"nonshell": "on", "effects": "on", "secret_flow": "shadow", "alignment": "off", "code_ast": "alert"}
 	// The shipped lanes (cascade_test.go registers test lanes the schema does not name).
-	for _, lane := range []string{CascadeLaneEffects, CascadeLaneNonShell, CascadeLaneSecretFlow, CascadeLaneAlignment} {
+	for _, lane := range []string{CascadeLaneEffects, CascadeLaneNonShell, CascadeLaneSecretFlow, CascadeLaneAlignment, CascadeLaneCodeAST} {
 		for _, s := range spellings {
 			dir := t.TempDir()
 			t.Setenv("DEFENSECLAW_HOME", dir)

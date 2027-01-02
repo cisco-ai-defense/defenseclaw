@@ -479,6 +479,9 @@ func decideFinding(f RuleFinding) decide.Finding {
 			if out.Proof.Certainty == decide.CertMaybe {
 				legacy.Certainty, legacy.Reach = out.Proof.Certainty, out.Proof.Reach
 			}
+			if out.Proof.CodeAST() {
+				legacy.Source = out.Proof.Source // the lane's cap goes with the finding
+			}
 			out.Proof = legacy
 		}
 	}

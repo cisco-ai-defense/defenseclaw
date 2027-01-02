@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -229,10 +228,9 @@ func TestWindowsCommandHookParityObserveAndAction(t *testing.T) {
 	// (GAP-1516); reads through an environment variable stay unproven. On a
 	// Windows host $env:USERPROFILE is rewritten to the caller's home (GAP-0912),
 	// so the kube config read is proven there and alerts.
-	credentialRead := map[int]bool{16: true, 18: true, 22: true}
-	if runtime.GOOS == "windows" {
-		credentialRead[17] = true
-	}
+	// With code_ast enabled (default alert), $env:USERPROFILE\.kube\config (17)
+	// is now resolved cross-platform on Linux/macOS gateways as well as Windows.
+	credentialRead := map[int]bool{16: true, 17: true, 18: true, 22: true}
 	for _, mode := range []string{"observe", "action"} {
 		for i, candidate := range commands {
 			command := candidate.command
@@ -323,33 +321,53 @@ func TestWindowsDownloadExecuteLiveConnectorToolNamesRemainShadowWhenPartial(t *
 		{connector: "claudecode", toolName: "Bash"},
 	} {
 		t.Run(test.connector, func(t *testing.T) {
-			store, logger := testStoreAndLogger(t)
-			cfg := &config.Config{}
-			cfg.Guardrail.Mode = "observe"
-			cfg.Guardrail.Connector = test.connector
-			api := &APIServer{scannerCfg: cfg, store: store, logger: logger}
-
-			var action, rawAction string
-			var wouldBlock bool
-			var ruleIDs []string
-			if test.connector == "codex" {
-				response := api.evaluateCodexHook(context.Background(), codexHookRequest{
-					HookEventName: "PreToolUse", ToolName: test.toolName,
-					ToolInput: map[string]interface{}{"command": command},
-				})
-				action, rawAction = response.Action, response.RawAction
-				wouldBlock, ruleIDs = response.WouldBlock, response.RuleIDs
-			} else {
+			eval := func(codeASTMode string) (action, rawAction string, wouldBlock bool, ruleIDs []string) {
+				store, logger := testStoreAndLogger(t)
+				cfg := &config.Config{}
+				cfg.Guardrail.Mode = "observe"
+				cfg.Guardrail.Connector = test.connector
+				if codeASTMode != "" {
+					cfg.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: codeASTMode}
+				}
+				api := &APIServer{scannerCfg: cfg, store: store, logger: logger}
+				if test.connector == "codex" {
+					response := api.evaluateCodexHook(context.Background(), codexHookRequest{
+						HookEventName: "PreToolUse", ToolName: test.toolName,
+						ToolInput: map[string]interface{}{"command": command},
+					})
+					return response.Action, response.RawAction, response.WouldBlock, response.RuleIDs
+				}
 				response := api.evaluateClaudeCodeHook(context.Background(), claudeCodeHookRequest{
 					HookEventName: "PreToolUse", ToolName: test.toolName,
 					ToolInput: map[string]interface{}{"command": command},
 				})
-				action, rawAction = response.Action, response.RawAction
-				wouldBlock, ruleIDs = response.WouldBlock, response.RuleIDs
+				return response.Action, response.RawAction, response.WouldBlock, response.RuleIDs
 			}
-			if action != "allow" || rawAction != "allow" || wouldBlock ||
-				len(ruleIDs) != 0 {
-				t.Fatalf("action=%q raw_action=%q would_block=%v rule_ids=%v", action, rawAction, wouldBlock, ruleIDs)
+
+			// With code_ast off, Pass 1 download-execute stays shadow with zero findings.
+			action, rawAction, wouldBlock, ruleIDs := eval(config.CascadeLaneOff)
+			if action != "allow" || rawAction != "allow" || wouldBlock || len(ruleIDs) != 0 {
+				t.Fatalf("code_ast=off: action=%q raw_action=%q would_block=%v rule_ids=%v", action, rawAction, wouldBlock, ruleIDs)
+			}
+
+			// With default code_ast (alert), Pass 1 download-execute still remains
+			// shadow and never blocks; on Windows, code_ast legitimately parses
+			// Invoke-Expression and may emit only the advisory exec.inline_dynamic_code alert.
+			action, rawAction, wouldBlock, ruleIDs = eval("")
+			if action != "allow" || wouldBlock {
+				t.Fatalf("default: action=%q raw_action=%q would_block=%v rule_ids=%v", action, rawAction, wouldBlock, ruleIDs)
+			}
+			for _, id := range ruleIDs {
+				if id != inlineDynamicCodeRuleID {
+					t.Fatalf("default: unexpected rule %q in rule_ids=%v (action=%q raw_action=%q)", id, ruleIDs, action, rawAction)
+				}
+			}
+			wantRaw := "allow"
+			if len(ruleIDs) > 0 {
+				wantRaw = "alert"
+			}
+			if rawAction != wantRaw {
+				t.Fatalf("default: raw_action=%q, want %q (action=%q would_block=%v rule_ids=%v)", rawAction, wantRaw, action, wouldBlock, ruleIDs)
 			}
 		})
 	}

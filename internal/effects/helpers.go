@@ -31,7 +31,7 @@ type wrapperOutput struct {
 // whose child is shell text (script -c, flock -c, watch) hands back the
 // child as `sh -c TEXT`, so the shell row reads it like any nested body.
 func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, foreign, fromInput, unaccounted bool) {
-	w.wrapOuts = w.wrapOuts[:0]
+	w.wrapOuts, w.launchFetches = w.wrapOuts[:0], nil
 	i := 0
 	for i < len(words) {
 		wd := words[i]
@@ -46,6 +46,15 @@ func (w *walker) stripWrappers(words []Word) (inner []Word, wrappers []string, f
 			}
 		} else if (name == "command" || name == "builtin") && w.curDialect == DialectPOSIX && w.funcs[funcKey(name, DialectPOSIX)] {
 			break
+		}
+		if w.o.CodeASTPass {
+			if l, ok := codeLaunch(name, words[i+1:]); ok {
+				wrappers = append(wrappers, name)
+				w.applyCodeLaunch(l)
+				unaccounted = unaccounted || l.unaccounted
+				words, i = l.child, 0
+				continue
+			}
 		}
 		row, ok := wrapperTable()[name]
 		if !ok && w.o.TrackDirStack {

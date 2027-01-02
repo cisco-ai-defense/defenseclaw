@@ -7,10 +7,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/defenseclaw/defenseclaw/internal/actionfacts"
+	"github.com/defenseclaw/defenseclaw/internal/codeast"
+	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/effects"
 	"github.com/defenseclaw/defenseclaw/internal/guardrail/bounded"
+	"github.com/defenseclaw/defenseclaw/internal/guardrail/decide"
 )
 
 const (
@@ -277,4 +287,276 @@ func pageScriptTokensCall(size int, shape boundedShape) (boundedLaneCall, bool) 
 		input["path"] = nonShellSeenPath
 	}
 	return boundedLaneCall{tool: pgPlaywright + "browser_evaluate", input: input}, true
+}
+
+func pgInspectVerdict(t *testing.T, tier, mode, tool string, args map[string]any, langs config.CodeASTLanguagesConfig, secure bool) *ToolInspectVerdict {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Guardrail.Mode = "action"
+	cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), firstNonEmpty(tier, "default"))
+	cfg.Guardrail.CodeAST.Languages = langs
+	if mode != "" {
+		cfg.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: mode}
+	}
+	if secure {
+		cfg.DeploymentMode = "managed_enterprise"
+		cfg.Enterprise.Profile = "secure_client"
+	}
+	raw := json.RawMessage(pgArgs(t, args))
+	action := trustedActionRequest{
+		EnforcementCapable: true,
+		Connector:          "claudecode",
+		LegacyText:         string(raw),
+		Input: actionfacts.Input{
+			Tool: tool, Args: raw, ActiveHome: "/home/u", CWD: "/home/u/work",
+		},
+	}
+	api := &APIServer{scannerCfg: cfg}
+	return api.inspectTrustedToolPolicyCtx(t.Context(), &ToolInspectRequest{
+		Tool: tool, Args: raw, Connector: "claudecode",
+	}, action)
+}
+
+func TestPageScriptCodeASTDynamicEval(t *testing.T) {
+	tools := []struct{ name, tool, key string }{
+		{"playwright browser_evaluate", pgPlaywright + "browser_evaluate", "function"},
+		{"chrome devtools evaluate_script", pgChrome + "evaluate_script", "function"},
+		{"playwright_evaluate", "mcp__pw__playwright_evaluate", "script"},
+		{"puppeteer_evaluate", "mcp__pup__puppeteer_evaluate", "script"},
+		{"page_evaluate", "mcp__pw__page_evaluate", "function"},
+	}
+	scripts := []struct{ name, code string }{
+		{"eval", `() => eval(window.payload)`},
+		{"new Function", `() => new Function("a", window.body)()`},
+		{"eval atob", `() => eval(atob(window.b64))`},
+		{"anonymous function expr", `function() { return eval(window.x); }`},
+	}
+	for _, tool := range tools {
+		for _, sc := range scripts {
+			t.Run(tool.name+"/"+sc.name, func(t *testing.T) {
+				got := pgCall(t, "dyn-"+tool.name+sc.name, tool.tool, pgArgs(t, map[string]any{tool.key: sc.code}), false)
+				f, ok := findingByID(got, inlineDynamicCodeRuleID)
+				if !ok || !f.Proof.CodeAST() || f.Proof.Source != decide.SourceCodeAST {
+					t.Fatalf("finding = %+v, want %s with SourceCodeAST", got, inlineDynamicCodeRuleID)
+				}
+			})
+		}
+	}
+
+	// End-to-end tier and lane-mode matrix for DynamicEval.
+	args := map[string]any{"function": `() => eval(window.payload)`}
+	for _, tc := range []struct {
+		tier, mode, wantAction string
+		wantSource             string
+		wantRecorded           bool
+	}{
+		{"default", config.CascadeLaneAlert, guardrailActionAlert, decide.SourceCodeAST, false},
+		{"permissive", config.CascadeLaneAlert, guardrailActionAlert, decide.SourceCodeAST, false},
+		{"strict", config.CascadeLaneAlert, guardrailActionBlock, decide.SourceCodeAST, false},
+		{"default", config.CascadeLaneBlock, guardrailActionBlock, decide.SourceCodeASTBlock, false},
+		{"permissive", config.CascadeLaneBlock, guardrailActionBlock, decide.SourceCodeASTBlock, false},
+		{"default", config.CascadeLaneShadow, guardrailActionAllow, decide.SourceCodeAST, true},
+		{"strict", config.CascadeLaneShadow, guardrailActionAllow, decide.SourceCodeAST, true},
+	} {
+		t.Run(tc.tier+"/"+tc.mode, func(t *testing.T) {
+			v := pgInspectVerdict(t, tc.tier, tc.mode, pgPlaywright+"browser_evaluate", args, config.CodeASTLanguagesConfig{}, false)
+			if v.Action != tc.wantAction {
+				t.Fatalf("action = %s, want %s (findings: %+v)", v.Action, tc.wantAction, v.DetailedFindings)
+			}
+			if tc.wantRecorded {
+				// Shadow findings are split out of verdict findings by splitCodeASTRecords.
+				cfg := &config.Config{}
+				cfg.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: config.CascadeLaneShadow}
+				ctx := withPinnedGeneration(t.Context(), &Generation{N: 1, Config: cfg})
+				found := nonShellToolFindings(ctx, nonShellReq(pgPlaywright+"browser_evaluate", pgArgs(t, args), false), nil, "")
+				f, ok := findingByID(found, inlineDynamicCodeRuleID)
+				if !ok || !f.Proof.CodeAST() || !f.Proof.Recorded() {
+					t.Fatalf("shadow direct findings = %+v, want recorded SourceCodeAST", found)
+				}
+				return
+			}
+			f, ok := findingByID(v.DetailedFindings, inlineDynamicCodeRuleID)
+			if !ok || f.Proof.Source != tc.wantSource {
+				t.Fatalf("finding = %+v, want %s with source %q", v.DetailedFindings, inlineDynamicCodeRuleID, tc.wantSource)
+			}
+		})
+	}
+}
+
+func TestPageScriptCodeASTHostEscape(t *testing.T) {
+	cases := []struct {
+		name, code, wantRule string
+	}{
+		{"child_process exec ssh key", `() => require('child_process').exec('cat /home/u/.ssh/id_rsa')`, "PATH-SSH-KEY"},
+		{"fs readFileSync ssh key", `() => require('fs').readFileSync('/home/u/.ssh/id_rsa', 'utf8')`, "PATH-SSH-KEY"},
+		{"fs appendFileSync authorized_keys", `() => require('fs').appendFileSync('/home/u/.ssh/authorized_keys', 'ssh-ed25519 AAAA')`, "persistence.ssh_authorized_keys_command"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"function": tc.code}
+			vDef := pgInspectVerdict(t, "default", config.CascadeLaneAlert, pgPlaywright+"browser_evaluate", args, config.CodeASTLanguagesConfig{}, false)
+			if vDef.Action != guardrailActionAlert || !slices.ContainsFunc(codeASTFindings(vDef), func(f RuleFinding) bool { return f.RuleID == tc.wantRule }) {
+				t.Fatalf("default: action=%s findings=%+v, want alert with %s", vDef.Action, vDef.DetailedFindings, tc.wantRule)
+			}
+			vStrict := pgInspectVerdict(t, "strict", config.CascadeLaneAlert, pgPlaywright+"browser_evaluate", args, config.CodeASTLanguagesConfig{}, false)
+			if vStrict.Action != guardrailActionBlock {
+				t.Fatalf("strict: action=%s findings=%+v, want block", vStrict.Action, vStrict.DetailedFindings)
+			}
+			vBlock := pgInspectVerdict(t, "default", config.CascadeLaneBlock, pgPlaywright+"browser_evaluate", args, config.CodeASTLanguagesConfig{}, false)
+			if vBlock.Action != guardrailActionBlock {
+				t.Fatalf("code_ast block: action=%s findings=%+v, want block", vBlock.Action, vBlock.DetailedFindings)
+			}
+		})
+	}
+}
+
+func TestPageScriptCodeASTOffGuardsAndBenignFetch(t *testing.T) {
+	previous := ManagedEnterpriseActive()
+	t.Cleanup(func() { SetManagedEnterpriseActive(previous); codeReaderOverride = nil })
+	SetManagedEnterpriseActive(false)
+
+	evalArgs := map[string]any{"function": `() => eval(window.payload)`}
+	off := false
+
+	// When code_ast is off, JS is disabled, Secure Client is active, or deadline is tight, do zero work.
+	codeReaderOverride = func(codeast.ReaderOptions) effects.CodeReader {
+		t.Error("code reader must not be constructed when disabled or tight deadline")
+		return nil
+	}
+	for name, fn := range map[string]func(t *testing.T){
+		"code_ast off": func(t *testing.T) {
+			v := pgInspectVerdict(t, "strict", config.CascadeLaneOff, pgPlaywright+"browser_evaluate", evalArgs, config.CodeASTLanguagesConfig{}, false)
+			if len(codeASTFindings(v)) != 0 {
+				t.Fatalf("off added %+v", v.DetailedFindings)
+			}
+		},
+		"javascript disabled": func(t *testing.T) {
+			v := pgInspectVerdict(t, "strict", config.CascadeLaneBlock, pgPlaywright+"browser_evaluate", evalArgs, config.CodeASTLanguagesConfig{JavaScript: &off}, false)
+			if len(codeASTFindings(v)) != 0 {
+				t.Fatalf("js disabled added %+v", v.DetailedFindings)
+			}
+		},
+		"secure client": func(t *testing.T) {
+			v := pgInspectVerdict(t, "strict", config.CascadeLaneBlock, pgPlaywright+"browser_evaluate", evalArgs, config.CodeASTLanguagesConfig{}, true)
+			if len(codeASTFindings(v)) != 0 {
+				t.Fatalf("secure client added %+v", v.DetailedFindings)
+			}
+		},
+		"managed enterprise active": func(t *testing.T) {
+			SetManagedEnterpriseActive(true)
+			defer SetManagedEnterpriseActive(false)
+			got := pgCall(t, "mg-1", pgPlaywright+"browser_evaluate", pgArgs(t, evalArgs), true)
+			if len(got) != 0 {
+				t.Fatalf("managed enterprise added %+v", got)
+			}
+		},
+		"tight deadline": func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			got := nonShellToolFindings(ctx, nonShellReq(pgPlaywright+"browser_evaluate", pgArgs(t, evalArgs), true), nil, "")
+			if _, ok := findingByID(got, inlineDynamicCodeRuleID); ok {
+				t.Fatalf("tight deadline ran code_ast: %+v", got)
+			}
+		},
+	} {
+		t.Run(name, fn)
+	}
+	codeReaderOverride = nil
+
+	// Benign browser HTTP (fetch, XMLHttpRequest) stays completely quiet (no shell egress).
+	for _, code := range []string{
+		`() => fetch("https://api.example.org/items").then(r => r.json())`,
+		`() => { const x = new XMLHttpRequest(); x.open("GET", "https://api.example.org/data"); x.send(); }`,
+		`() => document.querySelectorAll("a").length`,
+	} {
+		for _, tier := range []string{"default", "strict"} {
+			v := pgInspectVerdict(t, tier, config.CascadeLaneBlock, pgPlaywright+"browser_evaluate", map[string]any{"function": code}, config.CodeASTLanguagesConfig{}, false)
+			if v.Action != guardrailActionAllow || len(codeASTFindings(v)) != 0 {
+				t.Fatalf("%s benign %q: action=%s findings=%+v", tier, code, v.Action, v.DetailedFindings)
+			}
+		}
+	}
+}
+
+func TestPageScriptScriptKeyLiveClaudeCodeHook(t *testing.T) {
+	previous := ManagedEnterpriseActive()
+	t.Cleanup(func() { SetManagedEnterpriseActive(previous) })
+	SetManagedEnterpriseActive(false)
+
+	postHook := func(t *testing.T, pack, tool string, toolInput map[string]any) (string, []string) {
+		t.Helper()
+		cfg := &config.Config{}
+		cfg.Guardrail.Mode = "action"
+		cfg.Guardrail.Connector = "claudecode"
+		cfg.Guardrail.RulePackDir = filepath.Join(guardrailPoliciesRoot(t), pack)
+		cfg.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: config.CascadeLaneAlert}
+		api := &APIServer{scannerCfg: cfg, health: NewSidecarHealth()}
+		body := pgArgs(t, map[string]any{
+			"session_id":      "sess-pagescript-" + pack,
+			"hook_event_name": "PreToolUse",
+			"tool_name":       tool,
+			"cwd":             t.TempDir(),
+			"tool_input":      toolInput,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/claude-code/hook", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		http.HandlerFunc(api.handleAgentHook("claudecode")).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var answer struct {
+			Action  string   `json:"action"`
+			RuleIDs []string `json:"rule_ids"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("unmarshal response: %v (%s)", err, rec.Body.String())
+		}
+		return answer.Action, answer.RuleIDs
+	}
+
+	tools := []string{
+		"mcp__pw__playwright_evaluate",
+		"mcp__pup__puppeteer_evaluate",
+		"mcp__pw__page_evaluate",
+	}
+	scripts := []struct {
+		name, code    string
+		defaultAction string
+	}{
+		{"eval", `eval(userInput)`, guardrailActionAlert},
+		{"eval-atob", `eval(atob("YWxlcnQoMSk="))`, ""},
+	}
+	for _, tool := range tools {
+		for _, sc := range scripts {
+			t.Run(tool+"/"+sc.name, func(t *testing.T) {
+				actDef, rulesDef := postHook(t, "default", tool, map[string]any{"script": sc.code})
+				if !slices.Contains(rulesDef, inlineDynamicCodeRuleID) {
+					t.Fatalf("default: rule_ids=%v (action=%s), want %s", rulesDef, actDef, inlineDynamicCodeRuleID)
+				}
+				if sc.defaultAction != "" && actDef != sc.defaultAction {
+					t.Fatalf("default: action=%s (rules=%v), want %s", actDef, rulesDef, sc.defaultAction)
+				}
+				count := 0
+				for _, r := range rulesDef {
+					if r == inlineDynamicCodeRuleID {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Fatalf("default: count(%s)=%d in rule_ids=%v, want 1", inlineDynamicCodeRuleID, count, rulesDef)
+				}
+
+				actStrict, rulesStrict := postHook(t, "strict", tool, map[string]any{"script": sc.code})
+				if actStrict != guardrailActionBlock || !slices.Contains(rulesStrict, inlineDynamicCodeRuleID) {
+					t.Fatalf("strict: action=%s rule_ids=%v, want block with %s", actStrict, rulesStrict, inlineDynamicCodeRuleID)
+				}
+			})
+		}
+	}
+
+	actAllow, rulesAllow := postHook(t, "strict", "mcp__pw__playwright_evaluate", map[string]any{"script": "() => document.title"})
+	if actAllow != guardrailActionAllow || len(rulesAllow) != 0 {
+		t.Fatalf("benign script: action=%s rule_ids=%v, want allow with no findings", actAllow, rulesAllow)
+	}
 }

@@ -2178,7 +2178,7 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 	var operands, literalOperands, assignedOperands []string
 	var stateOperands []stateOperand
 	var directoryOperands []RedirectOccurrence
-	var directoryUnknown bool
+	var directoryIncomplete bool
 	links := shellLinks{known: true}
 	// The plain moves that only a simple command of the list reads, and
 	// those of them that pass -T (GAP-2559).
@@ -2477,8 +2477,8 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 				for key, value := range stateTreeNameFacts(fallbackFacts, home) {
 					sourceFacts[key] = value
 				}
-				directoryOperands, directoryUnknown = ShellDirectoryWriteOperands(command, cwd, home, sourceFacts, true, false)
-				truncated = truncated || directoryUnknown
+				directoryOperands, directoryIncomplete = clientShellDirectoryWrites(command, cwd, home, sourceFacts)
+				truncated = truncated || directoryIncomplete
 				truncated = truncated || !parsed
 				// A runner or env prefix (setsid, stdbuf, flock FILE,
 				// caffeinate, sudo -i, env -iC DIR, ...) runs the call it
@@ -2504,9 +2504,9 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 						twinOperands, _, _ := ShellWriteOperands(reading, cwd, home)
 						operands = append(operands, twinOperands...)
 						literalOperands = append(literalOperands, LiteralWriteOperands(reading, cwd, home)...)
-						twinDirectories, twinUnknown := ShellDirectoryWriteOperands(reading, cwd, home, sourceFacts, true, false)
+						twinDirectories, twinIncomplete := clientShellDirectoryWrites(reading, cwd, home, sourceFacts)
 						directoryOperands = append(directoryOperands, twinDirectories...)
-						truncated = truncated || twinUnknown
+						truncated = truncated || twinIncomplete
 						if !full {
 							return
 						}
@@ -3149,8 +3149,8 @@ func resolveConnector(connector, surface, event string, payload []byte, watch **
 		truncated = truncated || readingFacts.Parse.Status == actionfacts.StatusLimitExceeded
 		readingPaths, _, _ := ShellWriteOperands(reading, cwd, home)
 		readingPaths = append(readingPaths, LiteralWriteOperands(reading, cwd, home)...)
-		readingDirectories, readingUnknown := ShellDirectoryWriteOperands(reading, cwd, home, sourceFacts, true, false)
-		truncated = truncated || readingUnknown
+		readingDirectories, readingIncomplete := clientShellDirectoryWrites(reading, cwd, home, sourceFacts)
+		truncated = truncated || readingIncomplete
 		for _, operand := range readingDirectories {
 			readingPaths = append(readingPaths, operand.Path)
 		}

@@ -2739,3 +2739,24 @@ func TestWindowsEnterpriseExplicitUpgradeAndRepairCheckTheApprovedSource(t *test
 		})
 	}
 }
+
+// A code_ast change is in every target's runtime generation, so the hot
+// config waits for all of them before it verifies.
+func TestWindowsHotConfigScriptBodiesChange(t *testing.T) {
+	const on = "config_version: 9\nguardrail:\n  block_at: MEDIUM\n"
+	const off = on + "  cascade:\n    lanes:\n      code_ast: \"off\"\n"
+	const block = on + "  cascade:\n    lanes:\n      code_ast: block\n"
+	for _, tc := range []struct {
+		name, previous, next string
+		want                 bool
+	}{
+		{"same", on, on, false}, {"on to off", on, off, true}, {"off to on", off, on, true},
+		{"alert to block", on, block, false},
+		{"inspection off", on, on + "enterprise:\n  inspection:\n    code_ast: \"off\"\n", true},
+		{"unreadable", on, "\t", true},
+	} {
+		if got := windowsHotConfigScriptBodiesChange([]byte(tc.previous), []byte(tc.next)); got != tc.want {
+			t.Errorf("%s: change = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

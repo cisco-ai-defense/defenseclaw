@@ -155,7 +155,17 @@ type EnterpriseOpenShellConfig struct {
 type EnterpriseInspectionConfig struct {
 	AIDefense EnterpriseAIDefenseConfig `mapstructure:"ai_defense" yaml:"ai_defense,omitempty"`
 	LLM       EnterpriseLLMConfig       `mapstructure:"llm"        yaml:"llm,omitempty"`
+	// CodeAST is inherit (the default: guardrail.cascade.lanes.code_ast
+	// decides) or off, which switches the code syntax-tree lane off on the
+	// device whatever the lane says. Read through EffectiveCodeASTMode.
+	CodeAST string `mapstructure:"code_ast" yaml:"code_ast,omitempty"`
 }
+
+// enterprise.inspection.code_ast values.
+const (
+	EnterpriseInspectionCodeASTInherit = "inherit"
+	EnterpriseInspectionCodeASTOff     = "off"
+)
 
 // EnterpriseLLMConfig names the protected credential that carries the API
 // key of the llm: block on a standalone deployment. The LLM judge and the
@@ -1551,7 +1561,7 @@ func yamlScalarValue(node *yaml.Node) string {
 func enterpriseBlockEmpty(e EnterpriseConfig) bool {
 	return strings.TrimSpace(e.Profile) == "" &&
 		!e.Inspection.AIDefense.Enabled && strings.TrimSpace(e.Inspection.AIDefense.Credential) == "" &&
-		strings.TrimSpace(e.Inspection.LLM.Credential) == "" &&
+		strings.TrimSpace(e.Inspection.LLM.Credential) == "" && e.Inspection.CodeAST == "" &&
 		enrollmentEmpty(e.Enrollment) &&
 		machinePolicyEmpty(e.MachinePolicy) &&
 		strings.TrimSpace(e.Trust.Mode) == "" && len(e.Trust.AllowedSigners) == 0 &&
@@ -1724,6 +1734,9 @@ func validateEnterpriseConfig(cfg *Config) error {
 	}
 	if name := strings.TrimSpace(e.Inspection.LLM.Credential); name != "" && !ValidEnterpriseCredentialName(name) {
 		return fmt.Errorf("config: enterprise.inspection.llm.credential %q must be a protected credential name (lowercase letters, digits and dashes)", name)
+	}
+	if err := oneOf("enterprise.inspection.code_ast", e.Inspection.CodeAST, EnterpriseInspectionCodeASTInherit, EnterpriseInspectionCodeASTOff); err != nil {
+		return err
 	}
 	for _, ref := range [][2]string{
 		{"enterprise.inspection.ai_defense.credential", ai.Credential},

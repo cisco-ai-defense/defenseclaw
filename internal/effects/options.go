@@ -93,12 +93,24 @@ type Options struct {
 	// observed link name. The name itself is returned for an ordinary file;
 	// false means the link could not be resolved. Extract never reads disk.
 	LinkNameResolved func(string) (string, bool)
+	// CodeReader parses the programs interpreters run (python -c CODE, a script
+	// the call wrote). The gateway sets it for its second pass only; nil in the
+	// first pass and in the hooks.
+	CodeReader CodeReader
+	// CodeASTPass marks the gateway's second pass: project and package runners
+	// (poetry run, npx) are peeled off, interpreter options are read in full,
+	// script file operands are recorded, and <<- bodies lose their tabs. False
+	// leaves the reading of every call as it is without this pass.
+	CodeASTPass bool
 	// MaxEffects bounds the output; zero uses the package default.
 	MaxEffects int
 	// loginHome is the passwd home ~Login names: Home as the walk began. The
 	// walker sets it once, so a call that assigns HOME moves ~ and ~/ but not
 	// ~Login (bash reads ~login from the password database, never from HOME).
 	loginHome string
+	// codeUsed counts the program bytes one call handed to CodeReader, across
+	// the walkers that read the call. extractShell or newWalker sets it.
+	codeUsed *int
 }
 
 func (o Options) flavor() Flavor {
