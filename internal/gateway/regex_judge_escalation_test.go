@@ -324,6 +324,9 @@ func TestRegexJudgeEscalatedCallFollowsHookFailModeWhenJudgeGivesNoVerdict(t *te
 				provider, withCtx := setup()
 				a := escalationHookServerWith(t, provider, mode.pack, func(c *config.Config) {
 					c.Guardrail.Judge.HookTimeout = 0.3
+					// Disable code_ast so pythonWrapped("cat ~/.ssh/id_rsa") remains
+					// judge-escalated rather than deterministically blocked in strict.
+					c.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: config.CascadeLaneOff}
 					if mode.edit != nil {
 						mode.edit(c)
 					}

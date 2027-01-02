@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -229,10 +228,9 @@ func TestWindowsCommandHookParityObserveAndAction(t *testing.T) {
 	// (GAP-1516); reads through an environment variable stay unproven. On a
 	// Windows host $env:USERPROFILE is rewritten to the caller's home (GAP-0912),
 	// so the kube config read is proven there and alerts.
-	credentialRead := map[int]bool{16: true, 18: true, 22: true}
-	if runtime.GOOS == "windows" {
-		credentialRead[17] = true
-	}
+	// With code_ast enabled (default alert), $env:USERPROFILE\.kube\config (17)
+	// is now resolved cross-platform on Linux/macOS gateways as well as Windows.
+	credentialRead := map[int]bool{16: true, 17: true, 18: true, 22: true}
 	for _, mode := range []string{"observe", "action"} {
 		for i, candidate := range commands {
 			command := candidate.command

@@ -362,7 +362,8 @@ func dropRedundantUncertainEffect(findings []RuleFinding) []RuleFinding {
 // finding such as a MEDIUM credential read (Allow in permissive, Alert in
 // strict) must never drop ACTION-UNCERTAIN-EFFECT and lower the call's verdict.
 func findingDominatesUncertainEffect(f RuleFinding) bool {
-	if f.RuleID == "source.git_config_exec" {
+	// The code syntax-tree lane only adds: its finding replaces none of the call.
+	if f.RuleID == "source.git_config_exec" || f.Proof.CodeAST() {
 		return false
 	}
 	if f.RuleID == agentHookConfigWriteRuleID || f.RuleID == "CMD-PRIV-SETUID" || f.RuleID == "CMD-CHMOD-WORLD" {

@@ -127,7 +127,7 @@ func v2ApplyUncertainEffectParity(
 }
 
 func v2FindingDominatesUncertainEffect(f RuleFinding) bool {
-	if f.RuleID == "source.git_config_exec" {
+	if f.RuleID == "source.git_config_exec" || f.Proof.CodeAST() {
 		return false
 	}
 	if f.RuleID == agentHookConfigWriteRuleID || f.RuleID == "CMD-PRIV-SETUID" || f.RuleID == "CMD-CHMOD-WORLD" {

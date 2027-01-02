@@ -245,6 +245,9 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	opts = effectAccountOptions(call, opts, req.Login)
 	v2ApplyParityOptions(req, &opts)
+	if req.codeAST != nil {
+		opts.CodeASTPass, opts.CodeReader, opts.SessionFiles = true, req.codeAST.reader, req.codeAST.sessionFiles
+	}
 	res := v2ResolverFor(req, opts.Flavor)
 	if res != nil {
 		opts.LinkNameExists = func(name string) bool {
@@ -336,7 +339,13 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	reachEnv := newEffectReachEnv(req.ActiveHome, text)
 	grade := func(reading effects.Result, f []*semanticpb.EffectFact, flavor effects.Flavor) v2Classified {
 		if v2InertTextCall(reading, call) {
-			return v2Classified{}
+			// The test reads the command text, so it clears what the text
+			// mentions, not what a program of the call was proved to do.
+			proved := v2CodeASTFacts(reading, f)
+			if len(proved) == 0 {
+				return v2Classified{}
+			}
+			return v2ClassifyEffects(reading, proved, call, opts.CWD, flavor, tier, reachEnv, res)
 		}
 		vc := v2ClassifyEffects(reading, f, call, opts.CWD, flavor, tier, reachEnv, res)
 		for _, use := range aliasUses {
@@ -877,6 +886,18 @@ func evaluateV2StandaloneSingle(req V2EvalRequest) V2EvalResult {
 	}
 	sort.Strings(out.RuleIDs)
 	return out
+}
+
+// v2CodeASTFacts are the facts of the effects the second pass proved from
+// program text (code_ast_lane.go); none in the first pass.
+func v2CodeASTFacts(res effects.Result, facts []*semanticpb.EffectFact) []*semanticpb.EffectFact {
+	var proved []*semanticpb.EffectFact
+	for _, f := range facts {
+		if i := int(f.GetIndex()) - 1; i >= 0 && i < len(res.Effects) && res.Effects[i].Origin.ViaCodeAST {
+			proved = append(proved, f)
+		}
+	}
+	return proved
 }
 
 // v2InertTextCall reports shell calls whose only mention of a protected name is

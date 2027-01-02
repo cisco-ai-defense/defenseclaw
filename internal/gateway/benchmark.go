@@ -206,7 +206,7 @@ func evaluateDeterministicAction(
 	defer endScope()
 	var captured actionfacts.Facts
 	var capturedFindings []RuleFinding
-	findings := dispatchTrustedAction(ctx, trustedActionRequest{
+	action := trustedActionRequest{
 		Input:              input,
 		LegacyText:         legacyText,
 		Connector:          connector,
@@ -218,10 +218,13 @@ func evaluateDeterministicAction(
 			captured = facts
 			capturedFindings = append([]RuleFinding(nil), recorded...)
 		},
-	})
+	}
+	findings := dispatchTrustedAction(ctx, action)
+	findings = applyCodeASTLane(ctx, benchmarkCodeASTLane(), &action, findings, false)
+	verdictFindings, _ := splitCodeASTRecords(findings)
 
 	result := DeterministicActionEvaluation{
-		Severity:            HighestSeverity(findings),
+		Severity:            HighestSeverity(verdictFindings),
 		EnforceableSeverity: HighestSeverity(enforceableRuleFindings(findings)),
 		ParseStatus:         string(captured.Parse.Status),
 		Dialect:             string(captured.Parse.Dialect),

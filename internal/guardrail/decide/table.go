@@ -77,6 +77,10 @@ type Row struct {
 	// Gate: the row grades a reader's tiered conclusion by name
 	// (Table.GateCeiling); it never matches a finding's proof.
 	Gate bool
+	// Cap: the row never decides a finding, it only caps one. The finding's
+	// own row (or its severity) gives the cell, and this row's ceiling is the
+	// most that cell may then do. The row's other cell fields are not read.
+	Cap bool
 	// Source names the 1.0.10 rule or gap the row carries.
 	Source string
 	Cells  [deploymentCount][tierCount]Cell
@@ -95,20 +99,32 @@ func (t *Table) match(f Finding, surface Surface, secureClient bool) *Row {
 	noProof := f.Proof.IsZero()
 	for i := range t.Rows {
 		row := &t.Rows[i]
-		if row.Gate {
+		if row.Gate || row.Cap {
 			continue
 		}
 		if len(row.Rules) > 0 {
 			if !slices.ContainsFunc(row.Rules, func(id string) bool { return strings.EqualFold(id, strings.TrimSpace(f.RuleID)) }) {
 				continue
 			}
-		} else if noProof {
+		} else if noProof && !slices.Contains(row.Sources, f.Proof.Source) {
+			// A row that names the finding's reader matches it without a proof.
 			continue
 		}
 		if surface == SurfaceContent && !row.Content || secureClient && !row.SecureClient {
 			continue
 		}
 		if row.matches(f.Proof) {
+			return row
+		}
+	}
+	return nil
+}
+
+// capRow is the first cap row (Row.Cap) of f's reader, nil when f has none.
+func (t *Table) capRow(f Finding, surface Surface, secureClient bool) *Row {
+	for i := range t.Rows {
+		row := &t.Rows[i]
+		if row.Cap && (surface != SurfaceContent || row.Content) && (!secureClient || row.SecureClient) && row.matches(f.Proof) {
 			return row
 		}
 	}
@@ -201,8 +217,16 @@ const (
 	// default and permissive, a block in strict and in every managed
 	// install (lead ruling 2026-11-16, GAP-1794). Other classes: copy = read.
 	RowCopyGitCredential = "copy-git-credential"
-	RowAdvisory          = "advisory"
-	RowUncertainEffect   = "uncertain-effect"
+	// RowCodeAST caps every finding of the code syntax-tree lane at an alert
+	// in the default and permissive tiers, per-user and managed alike. In
+	// strict it caps nothing: the row of the plain command decides.
+	RowCodeAST = "code-ast"
+	// RowCodeASTBlock: the operator set the lane to block. It follows the
+	// record and advisory rows, so a finding that proves nothing enforceable
+	// keeps its cell.
+	RowCodeASTBlock    = "code-ast-block"
+	RowAdvisory        = "advisory"
+	RowUncertainEffect = "uncertain-effect"
 	// RowAskTicketRequest: a Kerberos ticket request (or credentialed
 	// domain service use) asks for a person's confirmation in the default
 	// tier where the agent can ask, and is an alert where it cannot; never a
@@ -338,6 +362,21 @@ var builtin = Table{Rows: []Row{
 		Content: true, SecureClient: true, Source: "rel-1-0-10:alert-only",
 		Cells: [deploymentCount][tierCount]Cell{
 			uniform(Cell{Levels: true, Ceiling: CeilingAlert}), uniform(Cell{Levels: true, Ceiling: CeilingAlert}),
+		},
+	},
+	{
+		ID: RowCodeAST, Cap: true, Sources: []string{SourceCodeAST}, Content: true,
+		Source: "guardrail.cascade.lanes.code_ast: alert",
+		Cells: [deploymentCount][tierCount]Cell{
+			{TierDefault: {Levels: true, Ceiling: CeilingAlert}, TierPermissive: {Levels: true, Ceiling: CeilingAlert}, TierStrict: {Levels: true}},
+			{TierDefault: {Levels: true, Ceiling: CeilingAlert}, TierPermissive: {Levels: true, Ceiling: CeilingAlert}, TierStrict: {Levels: true}},
+		},
+	},
+	{
+		ID: RowCodeASTBlock, Sources: []string{SourceCodeASTBlock}, Content: true,
+		Source: "guardrail.cascade.lanes.code_ast: block",
+		Cells: [deploymentCount][tierCount]Cell{
+			uniform(Cell{Floor: Block, Levels: true}), uniform(Cell{Floor: Block, Levels: true}),
 		},
 	},
 	{

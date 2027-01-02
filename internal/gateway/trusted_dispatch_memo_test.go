@@ -37,6 +37,7 @@ func TestTrustedDispatchMemoKeyCoversEveryField(t *testing.T) {
 		"record": "recorder", "recordTelemetry": "recorder", "recordEffectShadow": "recorder",
 		"aliasPending":        "recorder",
 		"guestWriteClaimOnly": "off", "guestByNameOnly": "off",
+		"codeAST": "cleared", // trustedToolCallFindings takes it off the request before any dispatch
 	}
 	rt := reflect.TypeOf(trustedActionRequest{})
 	for i := range rt.NumField() {

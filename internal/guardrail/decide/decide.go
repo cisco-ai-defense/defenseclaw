@@ -279,6 +279,8 @@ type Output struct {
 //     the deployment and the tier: a floor action, a ceiling (record: the
 //     finding never moves the verdict; alert: an alert at most), the
 //     severity it maps with, and whether it still maps by its severity.
+//     A cap row of the finding's reader (Row.Cap) can only tighten that
+//     ceiling.
 //  2. The truncated row's cell is replaced by guardrail.cascade.unknown when
 //     that is set; under the Secure Client integration only rows marked
 //     secure_client apply.
@@ -318,6 +320,9 @@ func Decide(in Input) Output {
 		mapsBySeverity := true
 		sev := f.Severity
 		ceiling := CeilingNone
+		if limit := table.capRow(f, in.Surface, in.SecureClient); limit != nil {
+			ceiling = limit.cell(in.Deployment, tierOf).Ceiling
+		}
 		if row := table.match(f, in.Surface, in.SecureClient); row != nil {
 			tier := tierOf
 			if row.PackTier {
@@ -337,10 +342,10 @@ func Decide(in Input) Output {
 					fromUnknown = true
 				}
 			}
-			if cell.Ceiling == CeilingRecord {
+			ceiling = max(ceiling, cell.Ceiling)
+			if ceiling == CeilingRecord {
 				continue
 			}
-			ceiling = cell.Ceiling
 			if cell.Severity != SevNone {
 				sev = cell.Severity
 			}
@@ -361,6 +366,8 @@ func Decide(in Input) Output {
 				}
 			}
 			mapsBySeverity = cell.Levels
+		} else if ceiling == CeilingRecord {
+			continue
 		}
 		verdictSev = max(verdictSev, sev)
 		if !mapsBySeverity {

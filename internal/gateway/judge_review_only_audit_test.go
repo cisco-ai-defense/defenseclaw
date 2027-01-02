@@ -104,7 +104,11 @@ func TestHookJudgeLoneReviewFindingByPack(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			judge := &mockLLMProvider{response: &ChatResponse{Choices: []ChatChoice{{Message: &ChatMessage{Content: tc.answer}}}}}
-			a := escalationHookServerWith(t, judge, tc.pack, nil)
+			a := escalationHookServerWith(t, judge, tc.pack, func(c *config.Config) {
+				// Disable code_ast here so pythonWrapped("cat ~/.ssh/id_rsa") stays
+				// an unprovable pattern finding that exercises the LLM judge path.
+				c.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: config.CascadeLaneOff}
+			})
 			resp := escalationPreToolUse(t, a, tc.command)
 			if len(judge.captured) != 1 {
 				t.Fatalf("judge calls=%d, want 1", len(judge.captured))

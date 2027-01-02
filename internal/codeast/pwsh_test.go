@@ -690,7 +690,7 @@ func TestPowerShellDynamicPrimitives(t *testing.T) {
 			`& ($a + $b)`,
 		} {
 			r := pwshTestRead(t, effects.CodeSource{Code: code})
-			if !r.Complete || !pwshHasDynamic(r.Dynamic, effects.DynamicEval, "dynamic_call_op") {
+			if !r.Complete || !pwshHasDynamic(r.Dynamic, effects.DynamicComputedCall, "dynamic_call_op") {
 				t.Errorf("%q: expected dynamic_call_op, got %+v", code, r)
 			}
 		}

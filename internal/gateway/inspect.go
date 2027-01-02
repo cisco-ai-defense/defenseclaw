@@ -1315,8 +1315,13 @@ func trustedToolCallFindings(ctx context.Context, action trustedActionRequest, m
 			findings = evaluationFaultFindings(evaluatorFaultTitle, action.EnforcementCapable)
 		}
 	}()
+	// The readings inside the call copy action: only the call itself runs the
+	// code syntax-tree lane.
+	codeAST := action.codeAST
+	action.codeAST = nil
 	findings = trustedToolCallFindingsOf(ctx, action, mcpServer, secureClient)
 	findings = v2ParityWrapToolCallFindings(ctx, action, findings, mcpServer, secureClient)
+	findings = applyCodeASTLane(ctx, codeAST, &action, findings, secureClient)
 	return v2ParityFinalizeFindings(ctx, action.LegacyText, findings)
 }
 
@@ -1467,7 +1472,12 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 		aliasPending = &effectAliasPending{}
 	}
 	action.aliasPending = aliasPending
-	ruleFindings := trustedToolCallFindings(ctx, action, req.MCPServerName, cfg != nil && cfg.SecureClientIntegration())
+	secureClient := cfg != nil && cfg.SecureClientIntegration()
+	action.codeAST = newCodeASTLane(cfg, firstNonEmpty(req.Connector, action.Connector), secureClient)
+	if action.codeAST != nil {
+		action.codeAST.metrics = a.codeASTMetricRuntime
+	}
+	ruleFindings, codeASTRecords := splitCodeASTRecords(trustedToolCallFindings(ctx, action, req.MCPServerName, secureClient))
 	var cgScan codeGuardArgsScan
 	if waitCodeGuard != nil {
 		cgScan = waitCodeGuard()
@@ -1599,6 +1609,9 @@ func (a *APIServer) inspectTrustedToolPolicyCtx(
 	if ownAliasPending && aliasVerdictCanRun(verdict) {
 		aliasPending.commit()
 	}
+	// What the code syntax-tree lane only records goes to the audit row. It
+	// joins the verdict last, so no lane above reads it as a rule finding.
+	verdict.DetailedFindings = append(verdict.DetailedFindings, codeASTRecords...)
 	return verdict
 }
 
@@ -3048,7 +3061,10 @@ func regexJudgeEscalatedCritical(cfg *config.Config, current *ToolInspectVerdict
 	severity := current.Severity
 	if len(current.DetailedFindings) > 0 {
 		severity = HighestSeverity(slices.DeleteFunc(slices.Clone(current.DetailedFindings), func(finding RuleFinding) bool {
-			return profileMappedLimitFinding(finding) && (finding.contributesToEnforcement() || finding.contributesToAlertOnly())
+			// Nor is a finding the code syntax-tree lane added below a block: a
+			// judge outage must not turn that alert into a refusal.
+			return profileMappedLimitFinding(finding) && (finding.contributesToEnforcement() || finding.contributesToAlertOnly()) ||
+				finding.Proof.CodeAST() && !finding.contributesToEnforcement()
 		}))
 	}
 	return severityRank[strings.ToUpper(severity)] >= severityRank["CRITICAL"]

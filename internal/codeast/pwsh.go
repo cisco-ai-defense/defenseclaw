@@ -1189,7 +1189,7 @@ func (w *pwshWalker) walkCommand(cmd *psparse.Command, prevStage psparse.Pipelin
 		case *psparse.StringLit:
 			if !target.Static {
 				w.walkExpr(target, scope, cond)
-				w.out.addDynamic(effects.DynamicEval, "dynamic_call_op", line)
+				w.out.addDynamic(effects.DynamicComputedCall, "dynamic_call_op", line)
 			}
 		case *psparse.ScriptBlockExpr:
 			// Inline literal script block (& { ... }): walk its body directly.
@@ -1200,7 +1200,7 @@ func (w *pwshWalker) walkCommand(cmd *psparse.Command, prevStage psparse.Pipelin
 			w.walkStmts(target.Statements, sbScope, cond)
 		default:
 			w.walkExpr(cmd.Name, scope, cond)
-			w.out.addDynamic(effects.DynamicEval, "dynamic_call_op", line)
+			w.out.addDynamic(effects.DynamicComputedCall, "dynamic_call_op", line)
 		}
 	} else {
 		w.walkExpr(cmd.Name, scope, cond)

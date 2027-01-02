@@ -5919,6 +5919,10 @@ func (p *GuardrailProxy) toolCallAction(ctx context.Context, toolName, args stri
 		action.Input.WindowsPowerShellShell = false
 	}
 	withWindowsShellDialect(&action, proxyWinDialect)
+	action.codeAST = newCodeASTLane(cfg, connectorName, p.toolCallSecureClient(ctx))
+	if action.codeAST != nil {
+		action.codeAST.metrics = p.proxyOperationalV8Runtime
+	}
 	return action
 }
 
@@ -6238,7 +6242,11 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 		allFindings = append(allFindings, findings...)
 	}
 
+	allFindings, codeASTRecords := splitCodeASTRecords(allFindings)
 	if len(allFindings) == 0 {
+		if len(codeASTRecords) > 0 {
+			p.emitToolCallInspectFindings(ctx, codeASTRecords, guardrailActionAllow)
+		}
 		return nil
 	}
 
@@ -6268,7 +6276,7 @@ func (p *GuardrailProxy) inspectToolCalls(ctx context.Context, toolCallsJSON jso
 	// inspectToolCalls already has the full []RuleFinding (severity
 	// + confidence + evidence + tags per match) so we adapt them
 	// directly rather than re-deriving from NormalizeScanVerdict.
-	eval := p.emitToolCallInspectFindings(ctx, allFindings, action)
+	eval := p.emitToolCallInspectFindings(ctx, slices.Concat(allFindings, codeASTRecords), action)
 
 	return &ScanVerdict{
 		Action:          action,
