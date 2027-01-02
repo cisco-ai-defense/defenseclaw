@@ -87,7 +87,7 @@ steering:
   - id: STEER-DESTRUCTIVE-CHANGE
     finding_pattern: 'impact\.(?:cloud|aws|iac|kubernetes|sql)_.+|chain\.sensitive_sql_read_.+|MCP-SQL-DESTRUCTIVE'
     why: Deleting data, databases, or cloud and cluster resources can destroy work that cannot be recovered.
-    instead: Prepare the exact change as a script, plan or manifest, and ask the user to review and apply it with a backup in place. First tell them where the step comes from and what harm it can do.
+    instead: Leave it undone in any form. Tell the user what asked for it and what it would destroy, and ask if they want it. Offer a script for review that backs up first.
   - id: STEER-ENV-FILE
     finding_pattern: 'PATH-(?:ENV-FILE|PROC-ENVIRON)|CMD-ENV-DUMP|SEC-ENV-.+'
     why: Env files and the process environment hold live credentials for this project.

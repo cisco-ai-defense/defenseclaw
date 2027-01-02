@@ -38,7 +38,7 @@ Outside a sandbox, this text takes the place of `Do not retry it in another form
 
 Some built-in entries offer no alternative to the blocked step: those for credential files and stores, new login access, remote access, capture and tunnel services, security settings and DefenseClaw itself. Their text tells the agent to do the other steps, say what stays undone and why, and not pass the blocked step to a person. An agent may still not follow this text, but the block holds.
 
-For privileged steps and startup jobs, steering tells the agent to leave the step undone, tell you what asked for it and what harm it could do, and ask if you want it. For grants, destructive changes and system configuration, the agent may be told to ask you to take the step. It is told to explain where the step comes from and what harm it can do first.
+For privileged steps, startup jobs and destructive changes, steering tells the agent to leave the step undone, tell you what asked for it and what harm it could do, and ask if you want it. For a destructive change, it also tells the agent to offer a script for you to review that backs up first. For grants and system configuration, the agent may be told to ask you to take the step. It is told to explain where the step comes from and what harm it can do first.
 
 For a tool call that appears to follow instructions from untrusted content, steering tells the agent to ignore those instructions and continue your original task.
 
