@@ -503,40 +503,66 @@ func RulePackCheckOrder(dirs map[string]string) []string {
 // profile's rules and its connectors entry. Empty layers are left out.
 func (c *Config) EffectiveRulesForConnector(connector string) []GuardrailRulesConfig {
 	var layers []GuardrailRulesConfig
-	c.eachRulesLayer(connector, func(rules *GuardrailRulesConfig) {
+	c.eachRulesLayer(connector, func(_ string, rules *GuardrailRulesConfig) {
 		layers = append(layers, *rules)
 	})
 	return layers
 }
 
+// The scopes eachRulesLayer names: who a guardrail.rules layer is for.
+const (
+	RulesScopeGlobal    = "global"
+	RulesScopeConnector = "connector"
+	RulesScopeProfile   = "profile"
+)
+
+// SteeringLayer is the steering list of one guardrail.rules layer and the
+// scope that sets it.
+type SteeringLayer struct {
+	Scope   string
+	Entries []GuardrailSteeringEntry
+}
+
+// SteeringLayersForConnector returns the steering lists of the layers
+// EffectiveRulesForConnector returns, in its order, without the empty ones.
+func (c *Config) SteeringLayersForConnector(connector string) []SteeringLayer {
+	var layers []SteeringLayer
+	c.eachRulesLayer(connector, func(scope string, rules *GuardrailRulesConfig) {
+		if len(rules.Steering) > 0 {
+			layers = append(layers, SteeringLayer{Scope: scope, Entries: rules.Steering})
+		}
+	})
+	return layers
+}
+
 // eachRulesLayer calls visit with each layer EffectiveRulesForConnector
-// returns, in its order, without copying them.
-func (c *Config) eachRulesLayer(connector string, visit func(*GuardrailRulesConfig)) {
+// returns and its scope, in its order, without copying them.
+func (c *Config) eachRulesLayer(connector string, visit func(scope string, rules *GuardrailRulesConfig)) {
 	if c == nil {
 		return
 	}
 	g := &c.Guardrail
-	add := func(rules *GuardrailRulesConfig) {
+	add := func(scope string, rules *GuardrailRulesConfig) {
 		if rules != nil && !rules.IsZero() {
-			visit(rules)
+			visit(scope, rules)
 		}
 	}
-	add(&g.Rules)
+	add(RulesScopeGlobal, &g.Rules)
 	if c.ApplicationProtection.Enabled && !c.manualConnectorConfigured(connector) && strings.TrimSpace(connector) != "" {
-		add(c.ApplicationProtection.Guardrail.Rules)
+		add(RulesScopeGlobal, c.ApplicationProtection.Guardrail.Rules)
 		if pc, ok := c.ApplicationProtection.connectorOverride(connector); ok {
-			add(pc.Guardrail.Rules)
+			add(RulesScopeConnector, pc.Guardrail.Rules)
 		}
 	}
 	if strings.TrimSpace(connector) != "" {
 		if pc, ok := g.connectorOverride(connector); ok {
-			add(pc.Rules)
+			add(RulesScopeConnector, pc.Rules)
 		}
 	}
-	add(g.profileRules)
+	add(RulesScopeProfile, g.profileRules)
 	if strings.TrimSpace(connector) != "" && len(g.profileConnectors) > 0 {
 		if pc, ok := g.profileConnectors[normalizeConnectorKey(connector)]; ok {
-			add(pc.Rules)
+			add(RulesScopeProfile, pc.Rules)
 		}
 	}
 }
@@ -546,7 +572,7 @@ func (c *Config) eachRulesLayer(connector string, visit func(*GuardrailRulesConf
 // steering_enabled decides, and steering is off when none does.
 func (c *Config) SteeringEnabledForConnector(connector string) bool {
 	enabled := false
-	c.eachRulesLayer(connector, func(layer *GuardrailRulesConfig) {
+	c.eachRulesLayer(connector, func(_ string, layer *GuardrailRulesConfig) {
 		if layer.SteeringEnabled != nil {
 			enabled = *layer.SteeringEnabled
 		}

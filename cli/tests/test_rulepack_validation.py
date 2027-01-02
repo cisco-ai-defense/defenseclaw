@@ -27,6 +27,7 @@ def _summary(**overrides: int | str) -> dict[str, int | str]:
         "sensitive_tool_count": 5,
         "stale_rule_count": 0,
         "alert_only_rule_count": 0,
+        "steering_count": 7,
         "digest": "a" * 64,
         "files_digest": "b" * 64,
     }
@@ -598,6 +599,7 @@ def test_valid_pack_warnings_are_decoded_and_printed() -> None:
         cli_result = CliRunner().invoke(cmd_guardrail.validate_pack_cmd, ["/tmp/pack"])
     assert cli_result.exit_code == 0
     assert "Rule pack valid" in cli_result.output
+    assert "sensitive_tools=5 steering=7" in cli_result.output
     assert "warning: " + warning in cli_result.output
 
 

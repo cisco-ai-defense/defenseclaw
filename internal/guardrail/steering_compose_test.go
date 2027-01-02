@@ -163,3 +163,25 @@ func TestSteeringOptOutThatNamesNoEntryIsReported(t *testing.T) {
 		})
 	}
 }
+
+// Packs of the same rules check a text once between them. One whose opt-in
+// pack adds a rule checks it again.
+func TestSteeringTextIsCheckedAgainWhereAnOptInPackAddsARule(t *testing.T) {
+	base := loadBundledPack(t, "default")
+	layer := Customization{Steering: []SteeringEntry{{ID: "OPS-ACME", FindingPattern: "CMD-SUDO", Instead: "Run acme-deploy and wait for its answer."}}}
+	optIn := func(string) ([]ProtectionRuleFile, error) {
+		return []ProtectionRuleFile{{Name: "acme.yaml", Data: []byte("version: 1\ncategory: command\nrules:\n" +
+			"  - {id: ACME-DEPLOY, pattern: acme-deploy, title: Acme deploy, severity: HIGH, confidence: 0.9, tags: [acme]}\n")}}, nil
+	}
+	for _, tc := range []struct {
+		protections []string
+		want        []string
+	}{{nil, nil}, {[]string{"acme"}, []string{"steering_invalid OPS-ACME: instead matches rule ACME-DEPLOY"}}, {nil, nil}} {
+		layer.Protections = tc.protections
+		pack, err := Compose(base, optIn, layer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSteeringIssues(t, pack.SteeringIndex(), tc.want...)
+	}
+}

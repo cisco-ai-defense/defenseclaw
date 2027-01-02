@@ -1733,10 +1733,57 @@ func weakensMode(args []string) bool {
 	return false
 }
 
+// steerCommand returns the index among args' words of `steer` when it is the
+// guardrail group's own subcommand, and args without the values of its options.
+// The index is -1, and args are as given, for any other command, also one with
+// an operand called steer. Only the value of an option may precede the group
+// (`python3 -m defenseclaw guardrail`).
+func steerCommand(args []string) ([]string, int) {
+	words, inGroup := 0, false
+	for index, arg := range args {
+		if _, isOption := optionName(arg); isOption {
+			continue
+		}
+		word := strings.ToLower(arg)
+		switch {
+		case word == "" || word[0] == '$':
+			// A word the parse left open may be empty.
+		case inGroup && word == "steer":
+			return append(slices.Clone(args[:index+1]), withoutSteerValues(args[index+1:])...), words
+		case inGroup || index == 0 && !defenseClawGuardGroups()[word]:
+			return args, -1
+		case defenseClawGuardGroups()[word]:
+			inGroup = true
+		default:
+			if _, isValue := optionName(args[index-1]); !isValue {
+				return args, -1
+			}
+		}
+		words++
+	}
+	return args, -1
+}
+
+// withoutSteerValues returns args, what follows `guardrail steer`, without the
+// values of its options. Each of them takes the next word as its value whatever
+// it looks like, so a "--help" there is text to save and not a request for help.
+func withoutSteerValues(args []string) []string {
+	var kept []string
+	for index := 0; index < len(args); index++ {
+		kept = append(kept, args[index])
+		switch args[index] {
+		case "--instead", "--why", "--finding", "--connector", "--profile":
+			index++
+		}
+	}
+	return kept
+}
+
 // judgeDefenseClawCLI classifies one defenseclaw or defenseclaw-gateway
 // invocation. decided is false when the command is a changing verb the rules
 // cannot name, or has an operand the parse left open before any verb.
 func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind DefenseClawControlKind, decided bool) {
+	args, steer := steerCommand(args)
 	words, flags := splitOperands(args)
 	// A help, version, check or dry-run request runs nothing, whatever verb it
 	// names.
@@ -1769,6 +1816,14 @@ func judgeDefenseClawCLI(args []string, program string, dynamic bool) (kind Defe
 			return found, true
 		}
 		switch word {
+		case "steer":
+			// Its verbs are its own: `steer enable` changes the text agents
+			// read, and `steer disable` lowers no block. The words after them
+			// are an entry's name and text, so no other table reads them.
+			if index == steer {
+				last := index+1 == len(lower)
+				return "", last && !dynamic || !last && lower[index+1] == "list"
+			}
 		case "reset":
 			if index == 0 {
 				return DefenseClawControlUninstall, true

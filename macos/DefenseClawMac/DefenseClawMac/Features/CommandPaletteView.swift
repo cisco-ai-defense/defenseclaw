@@ -141,7 +141,7 @@ struct CommandPaletteView: View {
                     .background(.quaternary, in: Capsule())
             }
 
-            if command.requiresInput {
+            if command.acceptsArguments {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(command.requiresSecretStandardInput ? "Credential environment name" : "Arguments")
                         .font(.caption.weight(.semibold))

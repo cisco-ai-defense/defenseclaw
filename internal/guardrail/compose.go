@@ -331,7 +331,7 @@ func cloneRulePackForCompose(base *RulePack) *RulePack {
 		JudgeConfigs: base.JudgeConfigs, LocalPatterns: base.LocalPatterns,
 		manifestDigest: base.manifestDigest, manifestPosture: base.manifestPosture,
 		compilation: base.compilation, Steering: base.Steering,
-		steeringFileIssue: base.steeringFileIssue, steeringIndex: &lazySteeringIndex{},
+		steeringFileIssue: base.steeringFileIssue, steeringIndex: &lazySteeringIndex{}, steeringLint: &steeringLint{},
 	}
 	if base.Suppressions != nil {
 		supps := *base.Suppressions

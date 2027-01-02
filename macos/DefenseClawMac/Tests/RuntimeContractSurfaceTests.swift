@@ -98,6 +98,14 @@ enum RuntimeContractSurfaceTests {
         precondition(alertInvocation.standardInput == AlertDispositionCommand.confirmationInput)
         precondition(alertInvocation.arguments == ["alerts", "acknowledge", "--severity", "HIGH"])
 
+        let steerEnable = command(titled: "guardrail steer enable")
+        precondition(steerEnable.acceptsArguments && !steerEnable.requiresInput, "steering takes an optional entry ID")
+        for extra in [[], ["STEER-SUDO", "--connector", "codex"]] {
+            let plan = try? steerEnable.executionPlan(extraArguments: extra)
+            precondition(plan?.arguments == ["guardrail", "steer", "enable"] + extra)
+        }
+        precondition(command(titled: "skill search").acceptsArguments && !command(titled: "version").acceptsArguments)
+
         let directAlertInvocation = AlertDispositionCommand.acknowledge(severity: "HIGH")
         precondition(directAlertInvocation.arguments == alertInvocation.arguments)
         precondition(directAlertInvocation.standardInput == "y")

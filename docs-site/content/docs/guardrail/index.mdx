@@ -91,6 +91,7 @@ Settings apply to every agent unless you add `--connector NAME`. Most take effec
 | Block more or less | `defenseclaw guardrail use-pack strict`, `guardrail block-at HIGH` | [Packs and rules](/docs/guardrail/rules), [Block and alert levels](/docs/guardrail/thresholds) |
 | Record only, or enforce | `defenseclaw guardrail mode observe` or `action` | [Set up and modes](/docs/guardrail/setup#modes) |
 | Stop one noisy rule | `defenseclaw guardrail rule disable ID --connector X` | [Why was this blocked?](/docs/guardrail/why-blocked) |
+| Tell a blocked agent what to do instead | `defenseclaw guardrail steer enable` | [Steering](/docs/guardrail/steering) |
 | Drop a judge finding on safe text | `defenseclaw guardrail suppress add` | [Packs and rules](/docs/guardrail/rules) |
 | Add the LLM judge | `defenseclaw guardrail judge add claudecode --enable` | [LLM judge](/docs/guardrail/llm-judge) |
 | Add the decision model | `defenseclaw setup decision-model --base-url URL --model NAME --connectors claudecode --ping` | [Decision model](/docs/guardrail/decision-model) |

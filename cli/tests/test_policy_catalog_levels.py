@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from defenseclaw import policy_catalog as pc
-from defenseclaw.config import PerConnectorGuardrailConfig, default_config
+from defenseclaw.config import GuardrailRulesConfig, PerConnectorGuardrailConfig, default_config
 
 DEFAULT, STRICT, PERMISSIVE = "/p/guardrail/default", "/p/guardrail/strict", "/p/guardrail/permissive"
 
@@ -96,6 +96,21 @@ def test_scope_postures_carry_the_resolved_levels_and_where_they_come_from(tmp_p
     }
     assert rows["codex"].to_json()["own_alert_at"] == "CRITICAL"
     assert pc.scope_levels(cfg, "hermes") == pc.resolve_levels(STRICT, ("HIGH", ""), ("", ""))
+
+
+def test_scope_postures_carry_the_steering_switch_and_where_it_comes_from(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    assert pc.scope_postures(cfg)[0].steering is False
+    cfg.guardrail.rules.steering_enabled = True
+    cfg.guardrail.connectors = {
+        "codex": PerConnectorGuardrailConfig(),
+        "claudecode": PerConnectorGuardrailConfig(rules=GuardrailRulesConfig(steering_enabled=False)),
+    }
+    assert {row.scope: (row.steering, row.steering_source) for row in pc.scope_postures(cfg)} == {
+        "global": (True, "global"),
+        "codex": (True, "global"),
+        "claudecode": (False, "override"),
+    }
 
 
 def test_scope_postures_without_levels_keep_the_pack_levels(tmp_path: Path) -> None:

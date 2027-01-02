@@ -29,6 +29,7 @@ from defenseclaw.tui.policy_panel import (
 from defenseclaw.tui.screens.posture_picker import approval_choices, threshold_choices
 from defenseclaw.tui.services.policy_state import (
     POLICY_VIEWS,
+    VIEW_SHORT_TITLES,
     PackRule,
     PoliciesPanelModel,
     actions_weaken,
@@ -47,6 +48,7 @@ from defenseclaw.tui.services.policy_state import (
     threshold_weakens,
     use_pack_intent,
 )
+from defenseclaw.tui.widgets.panel_split import NavItem, nav_switcher
 from test_policy_state import DEFAULT, PERMISSIVE, STRICT
 
 
@@ -170,10 +172,10 @@ def test_posture_is_the_default_view_and_rows_show_each_scopes_tool_call_levels(
     assert rows[0][2:5] == ("CRITICAL", "MEDIUM+", "off")
     # The header names the global scope's levels, which LLM traffic follows too.
     assert model.headline().startswith("Global: blocks CRITICAL, alerts MEDIUM+")
-    assert rows[1][6] == "1/5" and rows[0][6] == "0/5"
+    assert rows[1][6] == "1/5" and rows[0][6] == "0/5" and columns[6:] == ("Opt-in", "St")
     widest = [max(len(c), *(len(r[i]) for r in rows)) for i, c in enumerate(columns)]
     assert sum(widest) + 2 * len(widest) <= 74
-    assert len(model.data_table_rows(160)[0]) == len(model.data_table_columns(160)) == 7
+    assert len(model.data_table_rows(160)[0]) == len(model.data_table_columns(160)) == 8
 
 
 def test_pack_profile_mirrors_the_gateway_folder_name_rule() -> None:
@@ -528,7 +530,7 @@ def _help_mentions(rows, view: str, key: str) -> bool:
 
 @pytest.mark.parametrize("view", POLICY_VIEWS)
 def test_every_handled_key_is_in_the_help_sheet(view: str) -> None:
-    rows = policy_keymap_rows(True)
+    rows = policy_keymap_rows()
     for key in [*string.ascii_lowercase, *"1234567", "space", "enter", "escape", "up", "down"]:
         model = protection_model()
         model.set_view(view)
@@ -537,12 +539,12 @@ def test_every_handled_key_is_in_the_help_sheet(view: str) -> None:
             assert _help_mentions(rows, view, key), (view, key)
 
 
-def test_unsupported_sandbox_drops_the_seventh_view() -> None:
+def test_unsupported_sandbox_drops_the_last_view() -> None:
     model = protection_model(sandbox=False)
     assert model.views() == POLICY_VIEWS[:-1]
     assert model.select_view("sandbox_packs").kind == "hint"
     assert model.handle_key("7").handled is False
-    assert "Sandbox packs" not in policy_keymap_rows(False)[0][1]
+    assert "Sandbox packs" not in policy_keymap_rows(model.views())[0][1]
 
 
 def test_header_switcher_and_nav_fit_80_columns() -> None:
@@ -552,9 +554,11 @@ def test_header_switcher_and_nav_fit_80_columns() -> None:
     assert model.header(0).endswith("5 chains (2 can block)")
     for view in POLICY_VIEWS:
         model.set_view(view)
-        # The active view is drawn reversed with a space either side.
-        switcher = "  ".join(f" {k} {t} " if active else f"{k} {t}" for k, t, active in model.view_switcher())
-        assert len(switcher) <= 76
+        # The line the panel draws in the 74 columns of an 80-column body: every view, none behind ‹ or ›.
+        items = [NavItem(key, VIEW_SHORT_TITLES[key], active=active) for key, _title, _badge, active in model.nav_entries()]
+        switcher = nav_switcher(items, 74)
+        assert [key for _start, _end, key in switcher.hits] == list(POLICY_VIEWS)
+        assert "‹" not in switcher.markup and "›" not in switcher.markup
     model.set_view("posture")
     nav = model.nav_entries()
     assert [entry[0] for entry in nav] == list(POLICY_VIEWS)

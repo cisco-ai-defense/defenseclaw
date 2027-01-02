@@ -114,13 +114,7 @@ func withConnectorHILT(c *Config, connector string, hilt HILTConfig) (*Config, e
 	if err != nil {
 		return nil, err
 	}
-	entryKey := connector
-	for name := range out.Guardrail.Connectors {
-		if normalizeConnectorKey(name) == connector {
-			entryKey = name
-			break
-		}
-	}
+	entryKey := connectorEntryKey(out.Guardrail.Connectors, connector)
 	if out.Guardrail.Connectors == nil {
 		out.Guardrail.Connectors = map[string]PerConnectorGuardrailConfig{}
 	}
@@ -128,4 +122,15 @@ func withConnectorHILT(c *Config, connector string, hilt HILTConfig) (*Config, e
 	entry.HILT = &hilt
 	out.Guardrail.Connectors[entryKey] = entry
 	return out, nil
+}
+
+// connectorEntryKey is the key of connectors whose name normalizes to
+// connector, else connector: where a setting of its own is saved.
+func connectorEntryKey(connectors map[string]PerConnectorGuardrailConfig, connector string) string {
+	for name := range connectors {
+		if normalizeConnectorKey(name) == connector {
+			return name
+		}
+	}
+	return connector
 }

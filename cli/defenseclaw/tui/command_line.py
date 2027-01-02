@@ -182,6 +182,10 @@ def infer_command_risk(category: str, args: tuple[str, ...]) -> str:
         return "secret"
     if not lowered:
         return "read-only"
+    if lowered[:2] == ("guardrail", "steer"):
+        # By the subcommand alone: an entry ID can be any word, TEST too.
+        verb = next((arg for arg in lowered[2:] if not arg.startswith("-")), "list")
+        return {"list": "read-only", "remove": "destructive"}.get(verb, "mutation")
     if _has_any_arg(lowered, "uninstall", "reset", "remove", "delete", "quarantine", "wipe"):
         # A dry run only reports what would be removed: preview it like a
         # setup command instead of the red double-confirm.

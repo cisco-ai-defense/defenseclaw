@@ -184,6 +184,8 @@ func TestDefenseClawStopVerbsFollowTheCLI(t *testing.T) {
 	// `emergency-stop release` disables an active Emergency Stop and is
 	// classified explicitly in judgeDefenseClawCLI.
 	known["release"] = true
+	// `guardrail steer` has verbs of its own, classified there too.
+	known["steer"] = true
 	snapshot := filepath.Join("testdata", "defenseclaw_cli_commands.txt")
 	if os.Getenv("DEFENSECLAW_WRITE_CLI_SNAPSHOT") == "1" {
 		var neutral []string

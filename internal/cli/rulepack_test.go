@@ -326,7 +326,7 @@ func TestRulePackValidateSecureClientTextMatchesMain(t *testing.T) {
 	t.Setenv("DEFENSECLAW_CONFIG", path)
 	summary := guardrail.RulePackSummary{RuleFileCount: 2, RuleCount: 3, Digest: strings.Repeat("a", 64)}
 	output := &strings.Builder{}
-	if err := writeRulePackValidation(output, rulePackWireResponse{Valid: true, Summary: &summary}, false); err != nil {
+	if err := writeRulePackValidation(output, rulePackWireResponse{Valid: true, Summary: &rulePackWireSummary{RulePackSummary: summary}}, false); err != nil {
 		t.Fatal(err)
 	}
 	want := "valid rule pack: 2 files, 3 rules, digest " + strings.Repeat("a", 64) + "\n"

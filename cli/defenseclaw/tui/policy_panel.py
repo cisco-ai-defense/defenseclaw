@@ -14,8 +14,10 @@
 panel's I/O: reading the policy catalog in-process through
 :mod:`defenseclaw.policy_catalog` on a thread (named policies, rule packs,
 scope postures, opt-in protection packs, rule families and tool chains),
-listing sandbox packs (``defenseclaw sandbox pack list -o json``), validating
-a rule pack (``guardrail validate-pack PATH --json``), and the change flows.
+listing sandbox packs (``defenseclaw sandbox pack list -o json``), reading a
+scope's steering (``guardrail steer list --json [--connector C]``, while its view
+is open, and once for Posture), validating a rule pack (``guardrail validate-pack PATH
+--json``), and the change flows.
 Each flow shows a consequence modal (red, with a second press, when
 protection gets weaker) and then runs the command directly:
 
@@ -27,6 +29,8 @@ protection gets weaker) and then runs the command directly:
 - ``h``: pick approval → ``guardrail hilt on --min-severity S|off [--connector C] --yes``
 - ``p`` / Enter on a rule pack: ``guardrail use-pack PACK [--connector C]``
 - Space on an opt-in pack: ``guardrail protection enable|disable NAME [--connector C]``
+- Space on a steering entry: ``guardrail steer enable|disable ID [--connector C]``
+- ``t`` on Posture and Steering: ``guardrail steer enable|disable [--connector C]``
 - Enter on a policy: ``policy activate NAME``
 
 The pure state lives in :mod:`defenseclaw.tui.services.policy_state`.
@@ -35,11 +39,15 @@ The pure state lives in :mod:`defenseclaw.tui.services.policy_state`.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
+import textwrap
 from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import RenderableType
+from textual import events
+from textual.message import Message
 
 from defenseclaw.connector_contracts import has_native_approval_prompt, normalize_connector
 from defenseclaw.platform_support import openshell_sandboxes_supported
@@ -89,6 +97,7 @@ from defenseclaw.tui.services.policy_state import (
     protection_claim,
     protection_intent,
     severity_actions,
+    steering_intent,
     threshold_intent,
     threshold_weakens,
     use_pack_intent,
@@ -101,9 +110,14 @@ _ASIDE_SHARE = 0.38
 # Terminals with at least this many rows always show the detail; shorter
 # ones (the app's "compact" detail pane) open it with i.
 _TALL_ROWS = 30
+# Seconds one steering read may take before the view says so.
+STEERING_TIMEOUT = 30.0
+# Seconds the view stays on a scope before its steering is read: passing by on
+# the way to another view or scope starts no process.
+STEERING_SETTLE = 0.2
 
 # Buttons of the panel's control bar, mapped to the key they press. The
-# views themselves are switched from the navigation list or with 1-7.
+# views themselves are switched from the navigation list or with Left/Right.
 POLICY_BUTTON_KEYS: dict[str, str] = {
     "policies-mode": "m",
     "policies-block": "b",
@@ -112,11 +126,17 @@ POLICY_BUTTON_KEYS: dict[str, str] = {
     "policies-rule-pack": "p",
     "policies-toggle": "space",
     "policies-scope": "s",
+    "policies-steering": "t",
     "policies-activate": "enter",
     "policies-change-pack": "enter",
     "policies-details": "i",
     "policies-refresh": "r",
 }
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    """*text* in lines, with no option such as --format or json-schema split."""
+    return textwrap.wrap(text, width, break_on_hyphens=False)
 
 
 @dataclass
@@ -231,6 +251,9 @@ class PolicyPanelMixin:
         self._policy_load_pending = False
         self._policy_sandbox_running = False
         self._policy_secret_flow_running = False
+        self._policy_steering_running: set[str] = set()
+        self._policy_steering_changes = 0
+        self._policy_steering_asked = 0
 
     def _policy_mount(self) -> None:
         """Read the catalog once so Overview and the status strip name the active policy."""
@@ -310,6 +333,60 @@ class PolicyPanelMixin:
         if getattr(self, "active_panel", "") == "policies" and not getattr(self, "help_open", False):
             self._render_chrome()  # type: ignore[attr-defined]
 
+    def _policy_steering_changed(self) -> None:
+        """A change, a new config or ``r`` outdates every steering read; the open view reads again."""
+        self._policy_steering_changes += 1
+        self.policy_model.steering_current.clear()
+        self._schedule_steering_load()
+
+    def _schedule_steering_load(self) -> None:
+        """Read the steering the open view needs (``steering_to_read``)."""
+        connector = self.policy_model.steering_to_read()
+        if (
+            getattr(self, "_app_shutting_down", False)
+            or getattr(self, "active_panel", "") != "policies"
+            or connector is None
+            or connector in self._policy_steering_running
+        ):
+            return
+        self._policy_steering_running.add(connector)
+        self.run_worker(self._load_steering(connector), exclusive=False, thread=False)  # type: ignore[attr-defined]
+
+    async def _load_steering(self, connector: str) -> None:
+        try:
+            await asyncio.sleep(STEERING_SETTLE)
+            if connector != self.policy_model.steering_to_read():
+                return
+            await self._read_steering(connector)
+        finally:
+            self._policy_steering_running.discard(connector)
+        self._schedule_steering_load()
+        if getattr(self, "active_panel", "") == "policies" and not getattr(self, "help_open", False):
+            self._render_chrome()  # type: ignore[attr-defined]
+
+    async def _read_steering(self, connector: str) -> None:
+        from defenseclaw.tui import app as app_module
+
+        model, changes = self.policy_model, self._policy_steering_changes
+        args = ("guardrail", "steer", "list", "--json", *(("--connector", connector) if connector else ()))
+        failure, returncode, stdout, stderr = "", 0, b"", b""
+        try:
+            returncode, stdout, stderr = await asyncio.wait_for(
+                app_module._communicate_captured("defenseclaw", args), STEERING_TIMEOUT
+            )
+        except TimeoutError:
+            failure = f"The gateway did not answer within {STEERING_TIMEOUT:.0f} seconds; press r to try again."
+        except OSError as exc:
+            failure = f"Can't read the steering: {exc}"
+        if changes != self._policy_steering_changes:
+            return  # From before a change: _schedule_steering_load reads again.
+        if failure:
+            model.set_steering_error(connector, failure)
+        else:
+            model.apply_steering_output(
+                connector, returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+            )
+
     def _policy_publish_active(self) -> None:
         overview = getattr(self, "overview_model", None)
         setter = getattr(overview, "set_active_policy", None)
@@ -356,7 +433,7 @@ class PolicyPanelMixin:
         return self._policy_aside_shown() or height >= _TALL_ROWS
 
     def _policy_panel_nav(self) -> tuple[NavItem, ...]:
-        """``_panel_nav`` for Policies: the seven views, badges with counts."""
+        """``_panel_nav`` for Policies: the views, badges with counts."""
         return tuple(
             NavItem(view, title, badge, active) for view, title, badge, active in self.policy_model.nav_entries()
         )
@@ -423,10 +500,12 @@ class PolicyPanelMixin:
             self._schedule_policy_load(sandbox=True)
         elif action.kind == "load_secret_flow":
             self._schedule_secret_flow_load()
+        elif action.kind == "load_steering":
+            self._schedule_steering_load()
         return True
 
     def _policies_body_text(self) -> str:
-        """Up to three lines: header, view switcher (narrow), the view's status line."""
+        """Header, view switcher (narrow) and the view's status line."""
         model = self.policy_model
         width = max(40, self._policy_width() - 8)
         header = model.header(max(20, width - 10))
@@ -447,14 +526,22 @@ class PolicyPanelMixin:
             or (model.view == "packs" and model.pack_error)
             or (model.view == "sandbox_packs" and model.sandbox_error)
             or (model.view == "chains" and model.secret_flow_error)
+            or (model.view == "steering" and model.steering_error())
             or (model.view in {"posture", "optin", "chains", "families"} and model.posture_error)
         )
         empty = model.empty_state()
+        if not empty or model.view == "steering":  # an empty Steering view still names its scope
+            color = TOKENS.accent_amber if failed else TOKENS.text_secondary
+            headline = model.headline(width)
+            # A failed steering read ends with what to do next, so it is wrapped, not cut.
+            whole = model.view == "steering" and failed
+            for text in _wrap(headline, width) if whole else [fit(headline, width)]:
+                lines.append(f"[{color}]{rich_escape(text)}[/]")
         if empty:
             lines.append(f"[{TOKENS.text_secondary}]{rich_escape(fit(empty, width))}[/]")
-        else:
-            color = TOKENS.accent_amber if failed else TOKENS.text_secondary
-            lines.append(f"[{color}]{rich_escape(fit(model.headline(width), width))}[/]")
+        if model.view == "posture":
+            for text in _wrap(model.steering_error(), width):
+                lines.append(f"[{TOKENS.accent_amber}]{rich_escape(text)}[/]")
         return "\n".join(lines)
 
     def _sync_policy_controls(self) -> None:
@@ -465,6 +552,8 @@ class PolicyPanelMixin:
         selectable = pack is not None and getattr(pack, "status", "") != "staged"
         # b / a: a scope's block and alert levels on Posture, the highlighted policy's
         # LLM-traffic levels on Policies.
+        steerable = not model.steering_refusal()
+        entry = getattr(model.selected_steering(), "entry", None)
         levels = (view == "posture" and scope is not None) or (
             view == "policies" and model.selected_policy() is not None
         )
@@ -474,12 +563,14 @@ class PolicyPanelMixin:
             "policies-alert": levels,
             "policies-approval": view == "posture" and scope is not None,
             "policies-rule-pack": view == "posture" and scope is not None and model.global_pack is not None,
-            "policies-toggle": view == "optin" and selectable and scope is not None,
-            "policies-scope": view in {"optin", "families"} and len(model.postures) > 1,
+            "policies-toggle": (view == "optin" and selectable and scope is not None) or entry is not None,
+            "policies-steering": steerable
+            and (view == "steering" or (view == "posture" and scope is not None and self._policy_nav_shown())),
+            "policies-scope": view in {"optin", "steering", "families"} and len(model.postures) > 1,
             "policies-activate": view == "policies" and model.selected_policy() is not None,
             "policies-change-pack": view == "packs" and model.global_pack is not None,
-            # i and Enter open the details too; on a narrow Posture view the
-            # five change buttons need the room.
+            # i and Enter open the details too, and t switches steering; on a
+            # narrow Posture view the five change buttons need the room.
             "policies-details": not self._policy_detail_always()
             and model.row_count() > 0
             and not (view == "posture" and not self._policy_nav_shown()),
@@ -490,6 +581,11 @@ class PolicyPanelMixin:
         if visible["policies-toggle"] and pack is not None:
             on = str(getattr(pack, "name", "")) in model.scope_protection()
             self._set_button_label("#policies-toggle", "Turn off" if on else "Turn on")
+        if entry is not None:
+            self._set_button_label("#policies-toggle", "Turn off" if entry.on else "Turn on")
+        if visible["policies-steering"]:
+            on = model.steering_is_on() if view == "steering" else model.steering_state(scope) != "off"
+            self._set_button_label("#policies-steering", f"Steering {'off' if on else 'on'}")
 
     def _set_button_label(self, selector: str, label: str) -> None:
         from textual.widgets import Button
@@ -520,11 +616,14 @@ class PolicyPanelMixin:
             self._set_status(action.hint)  # type: ignore[attr-defined]
         flow = None
         if kind == "refresh":
+            self._policy_steering_changed()
             self._schedule_policy_load(sandbox=self.policy_model.sandbox_loaded)
         elif kind == "load_sandbox_packs":
             self._schedule_policy_load(sandbox=True)
         elif kind == "load_secret_flow":
             self._schedule_secret_flow_load()
+        elif kind == "load_steering":
+            self._schedule_steering_load()
         elif kind == "pick_policy":
             flow = self._policy_activate_flow(action.policy)
         elif kind == "pick_pack":
@@ -539,6 +638,8 @@ class PolicyPanelMixin:
             flow = self._hilt_flow(action.connector)
         elif kind == "toggle_protection":
             flow = self._protection_flow(action.connector, action.pack, action.enable)
+        elif kind == "toggle_steering":
+            flow = self._steering_flow(action.connector, action.entry, action.enable)
         if flow is not None:
             self.run_worker(flow, exclusive=False, thread=False)  # type: ignore[attr-defined]
             return True
@@ -739,6 +840,40 @@ class PolicyPanelMixin:
             return
         await self._run_policy_intent(protection_intent(name, enable=enable, connector=model.command_connector(row)))
 
+    async def _steering_flow(self, connector: str, entry: str, enable: bool) -> None:
+        model = self.policy_model
+        self._policy_steering_asked += 1
+        asked = self._policy_steering_asked
+        if connector not in model.steering_current or connector in model.steering_errors:
+            # Posture reads one scope for all its rows; the modal names what the change doesn't reach.
+            self._set_status("Reading the steering...")  # type: ignore[attr-defined]
+            await self._read_steering(connector)
+        if asked != self._policy_steering_asked or len(self.screen_stack) > 1:  # type: ignore[attr-defined]
+            return  # The key came again, or another dialog opened: one dialog at a time.
+        if model.steering_connector() != connector:
+            self._set_status("Steering unchanged.")  # type: ignore[attr-defined]
+            return
+        if connector not in model.steering_current or connector in model.steering_errors:
+            self._set_status("Can't read the steering; see above.")  # type: ignore[attr-defined]
+            self._render_chrome()  # type: ignore[attr-defined]
+            return
+        if model.steering_is_on(entry) is enable:  # The view was older than the scope's own answer.
+            self._set_status(f"Already {'on' if enable else 'off'}; refreshing the view.")  # type: ignore[attr-defined]
+            self._policy_steering_changed()
+            return
+        config = getattr(self, "config", None)
+        confirmed = await self.push_screen_wait(  # type: ignore[attr-defined]
+            PolicyConsequenceScreen(steering_change_modal(model, connector, entry, enable))
+        )
+        if confirmed is None:
+            self._set_status("Steering unchanged.")  # type: ignore[attr-defined]
+            return
+        # By value: a config.yaml written again with the same settings is loaded again too.
+        if getattr(self, "config", None) != config:
+            self._set_status("Not run: the config changed; try again.")  # type: ignore[attr-defined]
+            return
+        await self._run_policy_intent(steering_intent(enable=enable, entry=entry, connector=connector))
+
     async def _run_policy_intent(self, intent: Any) -> None:
         await self._run_command(  # type: ignore[attr-defined]
             getattr(intent, "binary", "defenseclaw"), tuple(intent.args), display_name=intent.label
@@ -763,6 +898,20 @@ class PolicyConsequenceScreen(ConsequenceModalScreen):
     }
     """
     )
+
+    _drawn_at = math.inf
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._drawn)
+
+    def _drawn(self) -> None:
+        self._drawn_at = Message().time  # by the clock of the keys
+
+    def on_key(self, event: events.Key) -> None:
+        """A key pressed before the dialog was on screen was meant for the panel: it confirms nothing."""
+        if event.time < self._drawn_at and event.key != "escape":
+            event.stop()
+            event.prevent_default()
 
 
 # ---- consequence modals (pure) --------------------------------------------
@@ -1209,6 +1358,48 @@ def protection_change_modal(model: PoliciesPanelModel, row: Any, pack: Any, enab
     )
 
 
+def steering_change_modal(
+    model: PoliciesPanelModel, connector: str, entry: str, enable: bool
+) -> ConsequenceModalModel:
+    """Turning a scope's steering, or one entry of it, on or off. Never red: blocks stay the same."""
+    where, state = connector or "every connector", "on" if enable else "off"
+    report, details = model.steering.get(connector), []
+    if entry:
+        details.append(
+            "A blocked agent is told what this entry says again, in the words it had."
+            if enable
+            else "A blocked agent is no longer told what this entry says. Your own text is kept."
+        )
+        if not enable and report and any(view.id == entry and view.note_text for view in report.entries):
+            details[0] += " Where it is off, its line is left out of the session note too."
+        if line := model.steering_state_line():
+            details.append(line)
+    else:
+        details.append(
+            "A blocked agent is also told why, and what to do instead."
+            if enable
+            else "A blocked agent is only told the rule, and not to retry. The entries are kept."
+        )
+        if report and report.session_note:
+            details[0] += f" A new {report.new_session} gets the session note only where steering is on."
+    if separate := model.steering_set_separately(connector, enable, entry):
+        details.append(f"Not changed where it is set separately: {separate}.")
+    if enable and not entry and not connector:
+        details.extend(f"{text}." for text in map(model.unsteered_text, model.postures) if text)
+    if model.connector_of(model.selected_scope()) and not connector:
+        details.append("This install has one connector, so this changes the global setting.")
+    details.append("A running gateway applies it on its next reload.")
+    details.append(_run_line(steering_intent(enable=enable, entry=entry, connector=connector)))
+    return _modal(
+        f"Turn {entry or 'steering'} {state} for {where}?",
+        "Blocks stay the same.",
+        details,
+        "",
+        # No key of its own: t opened the dialog and s changes the scope, so neither may confirm it.
+        _confirm("steering", "", f"Turn {state}", False),
+    )
+
+
 __all__ = [
     "POLICY_BUTTON_KEYS",
     "PolicyCatalogRead",
@@ -1223,4 +1414,5 @@ __all__ = [
     "protection_change_modal",
     "read_policy_catalog",
     "rule_pack_change_modal",
+    "steering_change_modal",
 ]

@@ -93,6 +93,15 @@ func (s *CodeGuardScanner) allRules() []rule {
 	return all
 }
 
+// RuleIDs returns the IDs of the built-in rules and of the rules folder's.
+func (s *CodeGuardScanner) RuleIDs() []string {
+	var ids []string
+	for _, r := range s.allRules() {
+		ids = append(ids, r.id)
+	}
+	return ids
+}
+
 func (s *CodeGuardScanner) Name() string               { return "codeguard" }
 func (s *CodeGuardScanner) Version() string            { return "1.0.0" }
 func (s *CodeGuardScanner) SupportedTargets() []string { return []string{"code"} }

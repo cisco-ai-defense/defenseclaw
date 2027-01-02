@@ -36,7 +36,7 @@ from defenseclaw.tui.services.policy_state import (  # noqa: E402
     level_origin,
     threshold_intent,
 )
-from test_policies_panel import policies_app, until  # noqa: E402
+from test_policies_panel import confirm, policies_app, until  # noqa: E402
 from test_policy_state import DEFAULT, PERMISSIVE, STRICT  # noqa: E402
 
 
@@ -187,7 +187,7 @@ async def test_b_on_a_connector_sets_its_block_level(tmp_path, monkeypatch) -> N
         await until(pilot, lambda: app.policy_model.loaded)
         await pilot.press("P", "down", "b")  # codex → block-at picker
         await pilot.press("2", "enter")  # HIGH+: stricter than the pack's CRITICAL
-        await pilot.press("enter")  # consequence: one press, nothing weakens
+        await confirm(pilot)  # consequence: one press, nothing weakens
         await until(pilot, lambda: bool(runs))
     assert runs == [("defenseclaw", ("guardrail", "block-at", "HIGH", "--connector", "codex"))]
 

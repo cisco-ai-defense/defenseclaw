@@ -1,0 +1,45 @@
+{
+  "wire_version": 1,
+  "steered_connectors": ["antigravity", "claudecode", "codex", "copilot", "cursor", "devin", "hermes", "kiro"],
+  "scope": {"connector": "codex", "profile": ""},
+  "scopes": [
+    {"connector": "", "profile": "", "set": true, "on": true, "follows": false},
+    {"connector": "antigravity", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "claudecode", "profile": "", "set": false, "on": false, "follows": false},
+    {"connector": "codex", "profile": "", "set": null, "on": true, "follows": true},
+    {"connector": "copilot", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "cursor", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "devin", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "hermes", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "kiro", "profile": "", "set": null, "on": true, "follows": false},
+    {"connector": "", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "antigravity", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "claudecode", "profile": "contractors", "set": null, "on": false, "follows": false},
+    {"connector": "codex", "profile": "contractors", "set": null, "on": true, "follows": true},
+    {"connector": "copilot", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "cursor", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "devin", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "hermes", "profile": "contractors", "set": null, "on": true, "follows": false},
+    {"connector": "kiro", "profile": "contractors", "set": null, "on": true, "follows": false}
+  ],
+  "entries": [
+    {
+      "id": "STEER-SUDO", "on": true, "from": "connector",
+      "finding_pattern": "CMD-(?:SUDO|CHOWN-ROOT)", "preventive": false,
+      "why": "Raising privileges is a decision for a person, not the agent.",
+      "instead": "Ask in the #infra channel for the change.",
+      "block_text": "Raising privileges is a decision for a person, not the agent. Do not retry or test the blocked action. Only this action was blocked. Instead: Ask in the #infra channel for the change.",
+      "note_text": "", "apart": []
+    },
+    {
+      "id": "STEER-ENV-FILE", "on": false, "from": "global",
+      "finding_pattern": "", "preventive": false,
+      "why": "Env files and the process environment hold live credentials for this project.",
+      "instead": "", "block_text": "", "note_text": "",
+      "apart": [{"connector": "codex", "profile": "contractors", "on": true, "follows": false}]
+    }
+  ],
+  "session_note": "",
+  "invalid": [{"id": "OPS-LONG", "reason": "left out of the session note, which is capped at 1600 bytes", "note_only": true}],
+  "warnings": [{"id": "OPS-TYPO", "reason": "finding_pattern matches no rule"}]
+}

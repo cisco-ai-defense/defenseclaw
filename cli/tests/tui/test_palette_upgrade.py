@@ -65,6 +65,12 @@ def test_risk_inference_examples() -> None:
     assert infer_command_risk("daemon", ("restart",)) == "restart"
     assert infer_command_risk("mutation", ("uninstall",)) == "destructive"
     assert infer_command_risk("info", ("keys", "list")) == "read-only"
+    # An entry ID can be any word: only the subcommand of ``steer`` counts.
+    for verb, risk in (("list", "read-only"), ("add", "mutation"), ("enable", "mutation"), ("disable", "mutation"),
+                       ("remove", "destructive")):  # fmt: skip
+        for entry in ((), ("OPS-X",), ("TEST",), ("REMOVE",)):
+            assert infer_command_risk("policy", ("guardrail", "steer", verb, *entry)) == risk
+    assert infer_command_risk("info", ("guardrail", "steer")) == "read-only"
 
 
 def test_empty_query_prefers_mru_entries_first() -> None:
