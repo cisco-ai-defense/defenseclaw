@@ -26,8 +26,8 @@ func scriptBodiesPayload(t *testing.T, cwd, command string) []byte {
 	return payload
 }
 
-// scriptBodiesDir is a folder with no link in its path, its drive spelled as
-// effects places it (lower case), so the keys the tests expect are the ones
+// scriptBodiesDir is a folder with no link in its path, spelled as effects
+// places it (lower case on Windows), so the keys the tests expect are the ones
 // the gateway looks up.
 func scriptBodiesDir(t *testing.T) string {
 	t.Helper()
@@ -35,8 +35,10 @@ func scriptBodiesDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume := filepath.VolumeName(dir)
-	return strings.ToLower(volume) + dir[len(volume):]
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(dir)
+	}
+	return dir
 }
 
 func writeScriptBody(t *testing.T, dir, name, body string) string {

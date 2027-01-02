@@ -237,7 +237,7 @@ func (w *walker) readScript(c *Cmd, src CodeSource, file Word, depth int, cond b
 			if kept || !wrote {
 				// A text this call replaced with one it does not show is not
 				// what the session saw earlier.
-				body, op.BodyKnown = w.scriptBody(file.Value)
+				body, op.BodyKnown = w.codeScriptBody(file.Value)
 			}
 		}
 	}
@@ -257,6 +257,39 @@ func (w *walker) addScriptOperand(op ScriptOperand) {
 	}
 }
 
+// codeScriptBody is scriptBody with case-folded lookup in Options.SessionFiles
+// on Windows and case-insensitive file systems, so a mixed-case caller path
+// matches a placed script operand.
+func (w *walker) codeScriptBody(spelling string) (fileBody, bool) {
+	if b, ok := w.scriptBody(spelling); ok {
+		return b, true
+	}
+	if len(w.o.SessionFiles) == 0 || (w.o.flavor() != FlavorWindows && !w.o.CaseInsensitive) {
+		return fileBody{}, false
+	}
+	abs, ok, _ := placePath(spelling, w.opts())
+	if !ok {
+		return fileBody{}, false
+	}
+	key := w.bodyKey(abs)
+	if key == "" {
+		return fileBody{}, false
+	}
+	if t, ok := w.o.SessionFiles[key]; ok {
+		return fileBody{text: t}, true
+	}
+	matched, text := "", ""
+	for k, t := range w.o.SessionFiles {
+		if w.bodyKey(k) == key && (matched == "" || k < matched) {
+			matched, text = k, t
+		}
+	}
+	if matched != "" {
+		return fileBody{text: text}, true
+	}
+	return fileBody{}, false
+}
+
 // directScript reads a program word that is itself a script (./tool.py): its
 // interpreter line, or its extension, names the language.
 func (w *walker) directScript(c *Cmd, inner []Word, dialect Dialect, depth int, cond bool, origin Origin) {
@@ -265,7 +298,7 @@ func (w *walker) directScript(c *Cmd, inner []Word, dialect Dialect, depth int, 
 		return
 	}
 	lang := extensionLanguage(prog)
-	if b, ok := w.scriptBody(prog); ok && !w.code.foreign(w) {
+	if b, ok := w.codeScriptBody(prog); ok && !w.code.foreign(w) {
 		if named, known := shebangLanguage(b.text); known {
 			lang = scriptLanguage(named, prog)
 		}

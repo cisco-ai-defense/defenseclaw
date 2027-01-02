@@ -622,3 +622,115 @@ pwsh -File s.ps1`, []string{"iex $x\n"}},
 		t.Errorf("guessed dialect: delete %+v, outcome %d", e, last.Outcome)
 	}
 }
+
+func TestCodeASTTrailingValuedOptionDoesNotPanic(t *testing.T) {
+	// A trailing valued option lacking its argument must not panic out of
+	// Extract and discard proved effects from earlier commands.
+	f := &fakeReader{answers: map[string]CodeReading{
+		`open("/home/u/.ssh/id_rsa")`: proves(CodeOp{Kind: CodeOpFileRead, Path: "/home/u/.ssh/id_rsa"}),
+	}}
+	r := Extract(codeCallOf(`python3 -c 'open("/home/u/.ssh/id_rsa")'; node --require`), passTwo(f))
+	if pickEffect(viaCode(r), func(e Effect) bool {
+		return e.Kind == KindRead && e.Target.Path == "/home/u/.ssh/id_rsa"
+	}) == nil {
+		t.Fatalf("earlier Python read effect was discarded: %+v", r.Effects)
+	}
+
+	for _, cmd := range []string{
+		`python3 --check-hash-based-pycs`,
+		`python3 -W`,
+		`node --require`,
+		`node -r`,
+		`bun --cwd`,
+		`ruby -I`,
+		`ruby -C`,
+		`perl -I`,
+		`echo CODE | node -r`,
+		`echo CODE | ruby -I`,
+		`echo CODE | perl -I`,
+		`echo CODE | bun --cwd`,
+	} {
+		f := &fakeReader{}
+		Extract(codeCallOf(cmd), passTwo(f))
+		if len(f.seen) != 0 {
+			t.Errorf("%s: reader got %+v, want nothing", cmd, f.seen)
+		}
+	}
+}
+
+func TestCodeASTDoubleDashArgs(t *testing.T) {
+	for _, tc := range []struct {
+		cmd     string
+		program string
+		want    []string
+	}{
+		{`python3 -c 'CODE' -- /home/u/.ssh/id_rsa`, "python", []string{"--", "/home/u/.ssh/id_rsa"}},
+		{`python3 -cCODE -- /home/u/.ssh/id_rsa`, "python", []string{"--", "/home/u/.ssh/id_rsa"}},
+		{`node -e 'CODE' -- /home/u/.ssh/id_rsa`, "javascript", []string{"/home/u/.ssh/id_rsa"}},
+		{`node --eval 'CODE' -- /home/u/.ssh/id_rsa`, "javascript", []string{"/home/u/.ssh/id_rsa"}},
+		{`node -e 'CODE' -- -- /home/u/.ssh/id_rsa`, "javascript", []string{"--", "/home/u/.ssh/id_rsa"}},
+		{`ruby -e 'CODE' -- /home/u/.ssh/id_rsa`, "ruby", []string{"/home/u/.ssh/id_rsa"}},
+		{`perl -e 'CODE' -- /home/u/.ssh/id_rsa`, "perl", []string{"/home/u/.ssh/id_rsa"}},
+		{`perl -e 'CODE' -- -- /home/u/.ssh/id_rsa`, "perl", []string{"--", "/home/u/.ssh/id_rsa"}},
+	} {
+		f := &fakeReader{}
+		Extract(codeCallOf(tc.cmd), passTwo(f))
+		if len(f.seen) != 1 || f.seen[0].Program != tc.program || f.seen[0].Code != "CODE" {
+			t.Fatalf("%s: reader got %+v", tc.cmd, f.seen)
+		}
+		if got := wordValues(f.seen[0].Args); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: args = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+func TestCodeASTWindowsCaseInsensitiveSessionFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		caseInsensitive bool
+		sessionKey      string
+		cmd             string
+	}{
+		{"mixed-case session key with case-insensitive Windows", true, `C:\Users\RunnerAdmin\Work\Job.py`, `python job.py`},
+		{"lowercased session key with case-sensitive option on Windows", false, `c:\users\runneradmin\work\job.py`, `python Job.py`},
+		{"forward-slash session key on Windows", true, `C:/Users/RunnerAdmin/Work/Job.py`, `python job.py`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeReader{answers: map[string]CodeReading{
+				"CODE": proves(CodeOp{Kind: CodeOpFileRead, Path: `C:\Users\RunnerAdmin\.ssh\id_rsa`}),
+			}}
+			o := passTwo(f)
+			o.Flavor = FlavorWindows
+			o.Dialect = DialectPowerShell
+			o.Home = `C:\Users\RunnerAdmin`
+			o.CWD = `C:\Users\RunnerAdmin\Work`
+			o.Drive = "C"
+			o.CaseInsensitive = tc.caseInsensitive
+			o.SessionFiles = map[string]string{tc.sessionKey: "CODE"}
+			r := Extract(codeCallOf(tc.cmd), o)
+			if len(r.ScriptOperands) != 1 || !r.ScriptOperands[0].BodyKnown {
+				t.Fatalf("operands = %+v, want BodyKnown=true", r.ScriptOperands)
+			}
+			if !slices.ContainsFunc(f.seen, func(s CodeSource) bool {
+				return s.Program == "python" && s.Code == "CODE"
+			}) {
+				t.Fatalf("reader saw %+v, want python CODE", f.seen)
+			}
+			wantKey := Target{Type: TargetPath, Path: `C:\Users\RunnerAdmin\.ssh\id_rsa`, Flavor: FlavorWindows}.Key()
+			if pickEffect(viaCode(r), func(e Effect) bool {
+				return e.Kind == KindRead && e.Target.Key() == wantKey
+			}) == nil {
+				t.Fatalf("missing proved read effect in %+v", viaCode(r))
+			}
+		})
+	}
+
+	// Case-sensitive POSIX does not fold SessionFiles keys.
+	f := &fakeReader{}
+	o := passTwo(f)
+	o.SessionFiles = map[string]string{"/work/Job.py": "CODE"}
+	r := Extract(codeCallOf("python3 job.py"), o)
+	if len(r.ScriptOperands) != 1 || r.ScriptOperands[0].BodyKnown || len(f.seen) != 0 {
+		t.Fatalf("POSIX case-sensitive folded SessionFiles: operands=%+v seen=%+v", r.ScriptOperands, f.seen)
+	}
+}

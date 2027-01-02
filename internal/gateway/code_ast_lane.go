@@ -45,6 +45,11 @@ const (
 	// are the bounds of the managed hook's header (hookpaths.ScriptBodiesHeader).
 	codeASTMaxScriptFiles = 2
 	codeASTMaxScriptBytes = 96 << 10
+
+	// codeASTMinDeadlineHeadroom is the minimum remaining caller deadline
+	// required before starting Pass 2; below this floor the lane skips Pass 2
+	// rather than risking a 504 scan timeout on an already-tight hook call.
+	codeASTMinDeadlineHeadroom = 120 * time.Millisecond
 )
 
 // codeASTLane is the lane as one tool call runs it. nil is off: a call with
@@ -219,7 +224,9 @@ func (lane *codeASTLane) apply(ctx context.Context, action trustedActionRequest,
 
 // codeASTTimeBudget is how long the lane may parse: the reader's own budget,
 // and at most half of what the caller's deadline leaves, so a slow parse does
-// not turn into a timed-out check.
+// not turn into a timed-out check. When a caller deadline leaves less than
+// codeASTMinDeadlineHeadroom, Pass 2 is skipped rather than risking a scan
+// timeout on an already-tight hook call.
 func codeASTTimeBudget(ctx context.Context) (time.Duration, bool) {
 	if ctx == nil {
 		return codeast.MaxCallTimeBudget, true
@@ -231,8 +238,12 @@ func codeASTTimeBudget(ctx context.Context) (time.Duration, bool) {
 	if !ok {
 		return codeast.MaxCallTimeBudget, true
 	}
-	budget := time.Until(deadline) / 2
-	return min(budget, codeast.MaxCallTimeBudget), budget > 0
+	remaining := time.Until(deadline)
+	if remaining < codeASTMinDeadlineHeadroom {
+		return 0, false
+	}
+	budget := remaining / 2
+	return min(budget, codeast.MaxCallTimeBudget), true
 }
 
 // codeASTRequest is action prepared the way the dispatch prepares it
@@ -284,26 +295,206 @@ func codeASTCommandTexts(req V2EvalRequest) []string {
 // them and the script extensions of the languages the lane reads, lower case.
 var codeASTNames = []string{
 	"py", "node", "deno", "bun", "ruby", "perl", "tsx", "ts-", "pwsh", "powershell",
+	"php", "lua", "rscript", "awk", "<<-",
 	"uv", "npx", "npm", "pnp", "yarn", "poetry", "pipenv", "pdm", "hatch", "rye", "conda", "mamba", "pipx", "mise", "direnv", "xvfb",
 	".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".rb", ".rake", ".pl", ".pm", ".ps",
 }
 
+// codeASTPowerShellTokens are lower-case substrings of PowerShell dynamic
+// execution, .NET types, encoded-command switches and cmdlets that the
+// PowerShell AST extractor inspects even without an explicit pwsh/powershell
+// launcher in the command text.
+var codeASTPowerShellTokens = []string{
+	"invoke-", "iex", "add-type", "[system.", "[convert]", "[net.", "[io.",
+	"[scriptblock]", "[reflection.", "[diagnostics.", "new-object", "scriptblock",
+	"webclient", "tcpclient", "frombase64string", "downloadstring", "downloadfile",
+	"get-content", "set-content", "add-content", "out-file", "remove-item",
+	"move-item", "start-process", "-enc", "-encodedcommand", "$env:",
+}
+
 // codeASTMayApply is the cheap test in front of the second pass: false only
-// for a command text that names no program the lane reads. A text that can
-// build a name (an expansion, a substitution, a glob, a decoder) may apply.
+// for a command text that names no program the lane reads and has no dynamic
+// command-position expansion or substitution that could construct one at run
+// time.
 func codeASTMayApply(command string) bool {
 	if command == "" {
 		return false
-	}
-	if strings.ContainsAny(command, "$`?*[{%") {
-		return true
 	}
 	text := strings.ToLower(command)
 	if strings.ContainsAny(text, "'\"\\^") {
 		// A quote or an escape inside a word splits its name (py"thon").
 		text = codeASTUnquote.Replace(text)
 	}
-	return slices.ContainsFunc(codeASTNames, func(name string) bool { return strings.Contains(text, name) })
+	if slices.ContainsFunc(codeASTNames, func(name string) bool { return strings.Contains(text, name) }) {
+		return true
+	}
+	if slices.ContainsFunc(codeASTPowerShellTokens, func(tok string) bool { return strings.Contains(text, tok) }) {
+		return true
+	}
+	return codeASTHasDynamicCommand(command)
+}
+
+// codeASTHasDynamicCommand reports whether command contains backtick or $(...)
+// substitution, or a variable/glob/brace/env expansion in command position
+// where it could construct an interpreter name at run time. Expansions and
+// globs that appear only in ordinary arguments return false.
+func codeASTHasDynamicCommand(command string) bool {
+	if !strings.ContainsAny(command, "$`?*[{%") {
+		return false
+	}
+	if strings.ContainsRune(command, '`') || strings.Contains(command, "$(") {
+		return true
+	}
+	atCmd := true
+	afterWrapper := false
+	skipNext := false
+	i, n := 0, len(command)
+	for i < n {
+		for i < n && (command[i] == ' ' || command[i] == '\t' || command[i] == '\r') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		switch command[i] {
+		case ';', '|', '&', '\n', '(', ')':
+			atCmd, afterWrapper, skipNext = true, false, false
+			i++
+			continue
+		case '#':
+			for i < n && command[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		start := i
+		wordHasDyn := false
+		var quote byte
+		for i < n {
+			ch := command[i]
+			if quote != 0 {
+				if quote == '"' && ch == '\\' && i+1 < n && (command[i+1] == '"' || command[i+1] == '\\' || command[i+1] == '$') {
+					i += 2
+					continue
+				}
+				if ch == quote {
+					quote = 0
+				} else if (quote == '"' && ch == '$') || ch == '%' {
+					wordHasDyn = true
+				}
+				i++
+				continue
+			}
+			if ch == '\'' || ch == '"' {
+				quote = ch
+				i++
+				continue
+			}
+			if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+				ch == ';' || ch == '|' || ch == '&' || ch == '(' || ch == ')' {
+				break
+			}
+			if ch == '\\' && i+1 < n {
+				switch command[i+1] {
+				case '$', '*', '?', '[', '{', '%':
+					i++
+				default:
+					i += 2
+				}
+				continue
+			}
+			if ch == '$' || ch == '*' || ch == '?' || ch == '[' || ch == '{' || ch == '%' {
+				wordHasDyn = true
+			}
+			i++
+		}
+		word := command[start:i]
+		if !atCmd {
+			continue
+		}
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if word == "{" || word == "!" {
+			continue
+		}
+		if isRedir, needsTarget := codeASTIsLeadingRedir(word); isRedir {
+			skipNext = needsTarget
+			continue
+		}
+		if codeASTIsEnvAssign(word) {
+			continue
+		}
+		if afterWrapper && strings.HasPrefix(word, "-") {
+			switch word {
+			case "-u", "-g", "-C", "-S", "-n", "-h", "-p":
+				skipNext = true
+			}
+			continue
+		}
+		if wordHasDyn {
+			return true
+		}
+		afterWrapper = false
+		switch strings.ToLower(codeASTCommandBase(word)) {
+		case "if", "then", "else", "elif", "do", "while", "until", "time", "coproc":
+			continue
+		case "eval", "sh", "bash", "zsh", "dash", "ksh", "ash", "cmd", "cmd.exe", ".", "source",
+			"timeout", "xargs", "su", "chroot", "nsenter":
+			return true
+		case "exec", "command", "builtin", "nohup", "env", "sudo", "doas", "nice":
+			afterWrapper = true
+			continue
+		}
+		atCmd = false
+	}
+	return false
+}
+
+func codeASTIsEnvAssign(word string) bool {
+	eq := strings.IndexByte(word, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := word[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := i > 0 && c >= '0' && c <= '9'
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func codeASTIsLeadingRedir(word string) (isRedir, needsTarget bool) {
+	j := 0
+	for j < len(word) && word[j] >= '0' && word[j] <= '9' {
+		j++
+	}
+	if j >= len(word) || (word[j] != '<' && word[j] != '>') {
+		return false, false
+	}
+	for j < len(word) && (word[j] == '<' || word[j] == '>' || word[j] == '&' || word[j] == '|') {
+		j++
+	}
+	return true, j == len(word)
+}
+
+func codeASTCommandBase(word string) string {
+	word = strings.Trim(word, "'\"")
+	if idx := strings.LastIndexByte(word, '/'); idx >= 0 {
+		word = word[idx+1:]
+	}
+	if idx := strings.LastIndexByte(word, '\\'); idx >= 0 &&
+		(strings.ContainsRune(word[:idx], ':') || strings.HasPrefix(word, ".") || strings.HasPrefix(word, "\\")) {
+		word = word[idx+1:]
+	}
+	if strings.ContainsAny(word, "'\"\\^") {
+		word = codeASTUnquote.Replace(word)
+	}
+	return word
 }
 
 var codeASTUnquote = strings.NewReplacer("'", "", `"`, "", "\\\n", "", `\`, "", "^", "")

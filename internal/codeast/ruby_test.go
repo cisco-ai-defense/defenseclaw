@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -438,8 +439,66 @@ func TestRubyLiteralsMatchRuby(t *testing.T) {
 			head, rest, _ := strings.Cut(literal, "\n")
 			r = Read(rubySource("system(\"echo\", " + head + ")\n" + rest))
 		}
-		if len(r.Ops) != 1 || len(r.Ops[0].Argv) != 2 || r.Ops[0].Argv[1] != string(want) {
-			t.Errorf("%s: %+v, ruby prints %q", literal, r, want)
+		wantStr := string(want)
+		if runtime.GOOS == "windows" {
+			wantStr = rubyStripWindowsDrive(wantStr)
 		}
+		if len(r.Ops) != 1 || len(r.Ops[0].Argv) != 2 || r.Ops[0].Argv[1] != wantStr {
+			t.Errorf("%s: %+v, ruby prints %q (normalized %q)", literal, r, want, wantStr)
+		}
+	}
+}
+
+func rubyStripWindowsDrive(s string) string {
+	if len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && s[2] == '/' {
+		return s[2:]
+	}
+	return s
+}
+
+func TestRubyDirname(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"/a/b/", "/a"},
+		{"/a/b", "/a"},
+		{"/a/", "/"},
+		{"/a", "/"},
+		{"/", "/"},
+		{"///", "/"},
+		{"//", "/"},
+		{"a/", "."},
+		{"a/b/", "a"},
+		{"a/b///", "a"},
+		{"a", "."},
+		{"", "."},
+		{".", "."},
+		{"..", "."},
+		{"./a/", "."},
+		{"../a/", ".."},
+		{"//a/b/", "/a"},
+		{"///a///b///", "/a"},
+		{"///a///", "/"},
+		{"/a//b//c", "/a//b"},
+		{"//a//b//c", "/a//b"},
+		{"C:/a/b/", "C:/a"},
+	}
+	for _, tc := range cases {
+		if got := rubyDirname(tc.in); got != tc.want {
+			t.Errorf("rubyDirname(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	checkRuby(t, []rubyCase{
+		{`system("echo", File.dirname("/a/b/"))`, []string{`exec ["echo" "/a"]`}},
+		{`system("echo", File.dirname("/a/"))`, []string{`exec ["echo" "/"]`}},
+		{`system("echo", File.dirname("///"))`, []string{`exec ["echo" "/"]`}},
+		{`system("echo", File.dirname("a/"))`, []string{`exec ["echo" "."]`}},
+		{`system("echo", File.dirname("a/b/"))`, []string{`exec ["echo" "a"]`}},
+	})
+	if got := rubyStripWindowsDrive("D:/x/b/c"); got != "/x/b/c" {
+		t.Errorf("rubyStripWindowsDrive(D:/x/b/c) = %q, want /x/b/c", got)
+	}
+	if got := rubyStripWindowsDrive("/x/b/c"); got != "/x/b/c" {
+		t.Errorf("rubyStripWindowsDrive(/x/b/c) = %q, want /x/b/c", got)
 	}
 }

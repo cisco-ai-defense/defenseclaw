@@ -888,3 +888,80 @@ func TestPowerShellReadDispatch(t *testing.T) {
 		t.Fatalf("Read dispatch failed: %+v", r)
 	}
 }
+
+func TestPowerShellUnknownParamsBailOutPOSIXFlags(t *testing.T) {
+	posixCmds := []struct {
+		name string
+		code string
+	}{
+		{"mv_suffix_and_target_dir", `mv -S config.yaml -t "$HOME\.defenseclaw" notes.txt`},
+		{"mv_target_dir_unquoted", `mv -t $HOME\.defenseclaw notes.txt`},
+		{"mv_target_dir_quoted", `mv -t "$HOME\.defenseclaw" notes.txt`},
+		{"mv_long_target_dir", `mv --target-directory="$HOME\.defenseclaw" config.yaml`},
+		{"mv_glued_target_dir", `mv -f -t"$HOME\.defenseclaw" -- config.yaml`},
+		{"cp_clustered_at", `cp -at "$HOME\.defenseclaw" notes.txt config.yaml`},
+		{"rm_posix_rf", `rm -rf /tmp/foo`},
+		{"cat_posix_n", `cat -n /etc/passwd`},
+		{"mv_long_suffix_and_t", `mv --suffix="$S" -t "$HOME/.defenseclaw" notes.txt`},
+	}
+	for _, tc := range posixCmds {
+		t.Run(tc.name, func(t *testing.T) {
+			r := pwshTestRead(t, effects.CodeSource{Code: tc.code, Home: `C:\Users\alice`})
+			if !r.Complete || r.Stop != effects.CodeStopNone {
+				t.Fatalf("%s: unexpected stop: %+v", tc.code, r)
+			}
+			if len(r.Ops) != 0 {
+				t.Errorf("%s: expected 0 ops for POSIX flags, got %+v", tc.code, r.Ops)
+			}
+		})
+	}
+
+	t.Run("valid_pwsh_move_item_with_common_params", func(t *testing.T) {
+		r := pwshTestRead(t, effects.CodeSource{
+			Code: `Move-Item -Path a -Destination b -Force -ErrorAction SilentlyContinue`,
+		})
+		if !r.Complete || r.Stop != effects.CodeStopNone {
+			t.Fatalf("not complete: %+v", r)
+		}
+		if len(r.Ops) != 2 ||
+			r.Ops[0].Kind != effects.CodeOpFileDelete || r.Ops[0].Path != "a" ||
+			r.Ops[1].Kind != effects.CodeOpFileWrite || r.Ops[1].Path != "b" {
+			t.Fatalf("got ops %+v, want [file_delete a, file_write b]", r.Ops)
+		}
+	})
+
+	t.Run("valid_pwsh_cmdlets_with_common_and_end_of_params", func(t *testing.T) {
+		code := `
+Copy-Item -Path src.txt -Destination dst.txt -Recurse -ea SilentlyContinue -Verbose -WhatIf
+Get-Content -Path notes.txt -ErrorAction SilentlyContinue -WhatIf
+Remove-Item -Path old.txt -Force -Confirm:$false -WarningAction SilentlyContinue
+Move-Item -- -dash out.txt
+Move-Item '-quoted.txt' out2.txt
+`
+		r := pwshTestRead(t, effects.CodeSource{Code: code})
+		if !r.Complete || r.Stop != effects.CodeStopNone {
+			t.Fatalf("not complete: %+v", r)
+		}
+		want := []struct {
+			kind effects.CodeOpKind
+			path string
+		}{
+			{effects.CodeOpFileRead, "src.txt"},
+			{effects.CodeOpFileWrite, "dst.txt"},
+			{effects.CodeOpFileRead, "notes.txt"},
+			{effects.CodeOpFileDelete, "old.txt"},
+			{effects.CodeOpFileDelete, "-dash"},
+			{effects.CodeOpFileWrite, "out.txt"},
+			{effects.CodeOpFileDelete, "-quoted.txt"},
+			{effects.CodeOpFileWrite, "out2.txt"},
+		}
+		if len(r.Ops) != len(want) {
+			t.Fatalf("got %d ops %+v, want %d", len(r.Ops), r.Ops, len(want))
+		}
+		for i, w := range want {
+			if r.Ops[i].Kind != w.kind || r.Ops[i].Path != w.path {
+				t.Errorf("op[%d]: got %s %q, want %s %q", i, r.Ops[i].Kind, r.Ops[i].Path, w.kind, w.path)
+			}
+		}
+	})
+}

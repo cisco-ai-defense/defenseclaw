@@ -265,6 +265,15 @@ func (g codeGrammar) read(args []Word) codeCall {
 		}
 		return cc
 	}
+	// Python's -c terminates option parsing, so a following "--" stays in
+	// sys.argv; Node-family interpreters strip one leading "--" before script
+	// arguments.
+	inlineArgs := func(rest []Word) []Word {
+		if g.lang == "python" {
+			return rest
+		}
+		return dropDashes(rest)
+	}
 	i := 0
 scan:
 	for i < len(args) {
@@ -297,7 +306,7 @@ scan:
 					return cc
 				}
 				if !g.codeGoesOn {
-					return finish(dropDashes(args[i:]))
+					return finish(inlineArgs(args[i:]))
 				}
 			case name == g.longChdir && g.longChdir != "":
 				if has {
@@ -306,8 +315,13 @@ scan:
 				} else if i < len(args) {
 					cc.chdir = &args[i]
 					i++
+				} else {
+					return cc
 				}
 			case !has && listHas(g.longValue, name):
+				if i >= len(args) {
+					return cc
+				}
 				i++
 			}
 			continue
@@ -334,7 +348,7 @@ scan:
 					return cc
 				}
 				if !g.codeGoesOn {
-					return finish(dropDashes(args[i:]))
+					return finish(inlineArgs(args[i:]))
 				}
 				continue scan
 			case strings.IndexByte(g.value, ch) >= 0:
@@ -344,6 +358,8 @@ scan:
 				} else if i < len(args) {
 					val = args[i]
 					i++
+				} else {
+					return cc
 				}
 				if g.chdir != "" && ch == g.chdir[0] {
 					cc.chdir = &val
@@ -361,7 +377,7 @@ scan:
 	rest := args[i:]
 	switch {
 	case len(codes) > 0:
-		return finish(dropDashes(rest))
+		return finish(rest)
 	case len(rest) == 0:
 		cc.kind = codeStdin
 	case rest[0].Static && rest[0].Value == "-":

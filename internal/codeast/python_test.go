@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -619,7 +620,7 @@ def name(f):
     if isinstance(f, ast.Attribute): return name(f.value) + "." + f.attr
     return "()"
 out = []
-for code in json.load(sys.stdin):
+for code in json.loads(sys.stdin.buffer.read().decode("utf-8")):
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
@@ -630,7 +631,7 @@ for code in json.load(sys.stdin):
         "names": sorted({n.id for n in nodes if isinstance(n, ast.Name)} | {n.attr for n in nodes if isinstance(n, ast.Attribute)}),
         "value": next((n.value.value if isinstance(n.value.value, str) else n.value.value.decode("latin-1") for n in tree.body[:1]
             if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, (str, bytes))), None)})
-json.dump(out, sys.stdout)
+sys.stdout.buffer.write(json.dumps(out).encode("utf-8"))
 `
 
 type pyOracleResult struct {
@@ -650,7 +651,8 @@ func askCPython(t *testing.T, codes []string) []pyOracleResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(python, "-I", "-W", "ignore", "-c", pyOracle)
+	cmd := exec.Command(python, "-I", "-X", "utf8", "-W", "ignore", "-c", pyOracle)
+	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
 	cmd.Stdin = bytes.NewReader(in)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

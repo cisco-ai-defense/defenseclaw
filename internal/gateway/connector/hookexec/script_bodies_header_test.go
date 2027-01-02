@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,11 +22,14 @@ func TestScriptBodiesHeaderOnlyOnStandaloneHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// effects places a Windows path with a lower-case drive.
-	volume := filepath.VolumeName(dir)
-	path := filepath.Join(strings.ToLower(volume)+dir[len(volume):], "a.py")
+	path := filepath.Join(dir, "a.py")
 	if err := os.WriteFile(path, []byte("x = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	key := path
+	if runtime.GOOS == "windows" {
+		// effects places a Windows path lower-cased.
+		key = strings.ToLower(path)
 	}
 	payload, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": dir,
 		"tool_input": map[string]string{"command": "python3 a.py"}})
@@ -52,7 +56,7 @@ func TestScriptBodiesHeaderOnlyOnStandaloneHooks(t *testing.T) {
 			if present != tc.want {
 				t.Fatalf("header present = %v, want %v", present, tc.want)
 			}
-			if tc.want && hookpaths.DecodeScriptBodies(values[0])[path] != "x = 1\n" {
+			if tc.want && hookpaths.DecodeScriptBodies(values[0])[key] != "x = 1\n" {
 				t.Fatal("the header does not carry the script")
 			}
 		})
