@@ -68,8 +68,12 @@ type RuntimeDescriptor struct {
 	// blocking it. Every other connector fails closed. Omitted when none is
 	// open, so a closed deployment's descriptor is unchanged.
 	OpenHookConnectors []string `json:"open_hook_connectors,omitempty"`
-	DisableSelfUpdate  bool     `json:"disable_self_update"`
-	InstalledAt        string   `json:"installed_at"`
+	// CodeASTScriptBodiesDisabled is set when the administrator's config turns
+	// the code_ast lane off: the hooks then read no script file for the
+	// gateway. Omitted when the lane runs, so that descriptor is unchanged.
+	CodeASTScriptBodiesDisabled bool   `json:"code_ast_script_bodies_disabled,omitempty"`
+	DisableSelfUpdate           bool   `json:"disable_self_update"`
+	InstalledAt                 string `json:"installed_at"`
 }
 
 // ErrNoRuntimeDescriptor reports that the host has no standalone managed

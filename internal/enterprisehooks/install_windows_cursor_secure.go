@@ -170,6 +170,7 @@ func installWindowsCursorManagedResult(
 				lockEntry.ContractID,
 				lockUpdatedAt,
 				entryUpdatedAt,
+				target.setup.CodeASTScriptBodiesDisabled,
 				target.setup.HookFailMode,
 			)
 			if err != nil {
@@ -315,6 +316,7 @@ func verifyWindowsCursorManagedResult(
 		lock.ContractID,
 		lockUpdatedAt,
 		entryUpdatedAt,
+		target.setup.CodeASTScriptBodiesDisabled,
 		target.setup.HookFailMode,
 	); err != nil {
 		return InstallResult{}, err

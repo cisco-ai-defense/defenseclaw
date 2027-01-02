@@ -116,6 +116,12 @@ type InstallOptions struct {
 	// data dir.
 	WindowsDeferredFirstEnrollment bool
 
+	// CodeASTScriptBodiesDisabled records in the Windows runtime generation
+	// that the hooks read no script file for the gateway (the function
+	// CodeASTScriptBodiesDisabled). Unix hooks take it from the runtime
+	// descriptor and ignore this.
+	CodeASTScriptBodiesDisabled bool
+
 	// MachinePolicyContractID is the hook contract a standalone Windows
 	// deployment renders its single machine-wide Claude policy from (see
 	// WindowsStandaloneClaudeMachinePolicyContract). Empty, and every

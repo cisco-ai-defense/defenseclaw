@@ -127,6 +127,9 @@ type windowsManagedRuntimeBundle struct {
 	HookContractID             string `json:"hook_contract_id"`
 	HookContractLockUpdatedAt  string `json:"hook_contract_lock_updated_at"`
 	HookContractEntryUpdatedAt string `json:"hook_contract_entry_updated_at"`
+	// CodeASTScriptBodiesDisabled is omitted when false, so a bundle of an
+	// earlier release stays canonical and a default one keeps its bytes.
+	CodeASTScriptBodiesDisabled bool `json:"code_ast_script_bodies_disabled,omitempty"`
 }
 
 func prepareWindowsManagedRuntimeGenerationPlatform(
@@ -429,6 +432,8 @@ func resolveWindowsManagedRuntimeGenerationPlatform(
 			HookContractLockUpdatedAt:  bundle.HookContractLockUpdatedAt,
 			HookContractEntryUpdatedAt: bundle.HookContractEntryUpdatedAt,
 			scopedToken:                bundle.ScopedToken,
+
+			CodeASTScriptBodiesDisabled: bundle.CodeASTScriptBodiesDisabled,
 		}, nil
 	}
 	return result, ErrWindowsManagedRuntimeGenerationConflict
@@ -2239,6 +2244,8 @@ func windowsManagedRuntimeBundleFromDesired(
 		HookContractID:             desired.HookContractID,
 		HookContractLockUpdatedAt:  desired.HookContractLockUpdatedAt,
 		HookContractEntryUpdatedAt: desired.HookContractEntryUpdatedAt,
+
+		CodeASTScriptBodiesDisabled: desired.CodeASTScriptBodiesDisabled,
 	}
 }
 
@@ -2333,6 +2340,7 @@ func windowsManagedRuntimeBundleMatchesDesired(
 		bundle.FailMode == windowsManagedGenerationFailMode([]string{desired.FailMode}) &&
 		subtle.ConstantTimeCompare([]byte(bundle.ScopedToken), []byte(desired.ScopedToken)) == 1 &&
 		bundle.HookContractID == desired.HookContractID &&
+		bundle.CodeASTScriptBodiesDisabled == desired.CodeASTScriptBodiesDisabled &&
 		// The lock timestamp is audit metadata for the shared, multi-connector
 		// hook_contract_lock.json. A later authenticated update to a different
 		// connector advances it without changing this connector's contract.

@@ -86,6 +86,8 @@ func TestVerifyWindowsManagedRuntimeGenerationForInstallDoesNotImpersonate(t *te
 		HookContractID:             "codex-hooks-v1",
 		HookContractLockUpdatedAt:  "2026-08-23T10:00:00Z",
 		HookContractEntryUpdatedAt: "2026-08-23T10:00:00Z",
+
+		CodeASTScriptBodiesDisabled: true,
 	}
 	if err := verifyWindowsManagedRuntimeGenerationForInstall(
 		" CoDeX ",
@@ -97,6 +99,7 @@ func TestVerifyWindowsManagedRuntimeGenerationForInstallDoesNotImpersonate(t *te
 		want.HookContractID,
 		want.HookContractLockUpdatedAt,
 		want.HookContractEntryUpdatedAt,
+		want.CodeASTScriptBodiesDisabled,
 	); err != nil {
 		t.Fatal(err)
 	}

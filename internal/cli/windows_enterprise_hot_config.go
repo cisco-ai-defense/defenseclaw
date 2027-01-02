@@ -1010,15 +1010,20 @@ func windowsEnterpriseHotConfigApply(
 	// Only targets whose effective mode the change moves are waited for: an
 	// explicit closed on a default-closed config renders nothing new (review
 	// loop 2).
-	if failModes := windowsHotConfigHookFailModeChanges(previous, next); failModes.any() {
+	// The code_ast switch is in the same runtime generations, for every
+	// target.
+	scriptBodies := windowsHotConfigScriptBodiesChange(previous, next)
+	if failModes := windowsHotConfigHookFailModeChanges(previous, next); scriptBodies || failModes.any() {
 		targets, err := windowsEnterpriseHotConfigPublishedTargets(layout)
-		targets = failModes.affected(targets, false)
+		if !scriptBodies {
+			targets = failModes.affected(targets, false)
+		}
 		if err == nil && len(targets) > 0 {
 			err = windowsEnterpriseHotConfigTargetHooksProven(ctx, layout, targets, windowsEnterpriseHotConfigRenderTimeout)
 		}
 		if err != nil {
 			undo()
-			failBundle("bundle_post_verify_failed", "the hook guardian did not put the changed hook fail mode in place for every enrolled target: "+
+			failBundle("bundle_post_verify_failed", "the hook guardian did not put the changed hook settings in place for every enrolled target: "+
 				windowsEnterpriseBoundedDiagnostic(err.Error()))
 			return false, nil
 		}
@@ -1222,6 +1227,25 @@ func windowsHotConfigHookFailModeChanges(previous, next []byte) windowsHotConfig
 		}
 	}
 	return change
+}
+
+// windowsHotConfigScriptBodiesChange reports that next moves the code_ast
+// switch the runtime generations record
+// (enterprisehooks.CodeASTScriptBodiesDisabled). Both configs are read as the
+// standalone profile, the only one this path applies: a config may leave the
+// profile to the service pin.
+func windowsHotConfigScriptBodiesChange(previous, next []byte) bool {
+	disabled := func(raw []byte) (bool, bool) {
+		cfg := &config.Config{}
+		if yaml.Unmarshal(raw, cfg) != nil {
+			return false, false
+		}
+		cfg.DeploymentMode, cfg.Enterprise.Profile = managed.DeploymentModeManagedEnterprise, managed.ProfileStandalone
+		return enterprisehooks.CodeASTScriptBodiesDisabled(cfg), true
+	}
+	before, beforeOK := disabled(previous)
+	after, afterOK := disabled(next)
+	return !beforeOK || !afterOK || before != after
 }
 
 // any reports whether some connector's mode may change: one named by a

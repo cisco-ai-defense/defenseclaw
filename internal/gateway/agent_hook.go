@@ -642,6 +642,9 @@ func (a *APIServer) handleAgentHook(connectorName string) http.HandlerFunc {
 			}
 			r = r.WithContext(context.WithValue(r.Context(), shellStartupContextKey{}, &startup))
 		}
+		if r.Header.Get(hookpaths.ScriptBodiesHeader) != "" {
+			r = r.WithContext(withHookScriptBodies(r.Context(), a.decisionConfig(r.Context()), r.Header))
+		}
 		if registeredEvent != "" && !eventIn(registeredEvent, profile.SupportedEvents) {
 			a.recordConnectorHookRejection(r.Context(), connectorName, registeredEvent, "event_outside_contract", int64(len(b)))
 			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hook event is outside the active contract", "reason": hookexec.MalformedHookPayloadReason})

@@ -715,6 +715,7 @@ func buildHookOptionsForCall(connector, event, apiAddr, _ string, enterpriseMana
 		// environment never opens it. A Secure Client hook never fails closed
 		// (applySecureClientHookFailOpen, below).
 		opts.FailMode = enterpriseManagedHookRuntimeFailMode()
+		opts.CodeASTScriptBodiesDisabled = enterpriseManagedHookRuntimeScriptBodiesDisabled()
 		if managedRuntimeFailure != "" || opts.FailMode != "open" {
 			opts.FailMode = "closed"
 			opts.StrictAvailability = true

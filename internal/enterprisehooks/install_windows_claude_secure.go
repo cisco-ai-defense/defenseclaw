@@ -91,10 +91,13 @@ func installWindowsClaudeManagedResultSecure(ctx context.Context, opts InstallOp
 		WorkspaceDir:             strings.TrimSpace(opts.WorkspaceDir),
 		HookFailMode:             canonicalHookFailMode(opts.HookFailMode),
 		SecureClientHookDelivery: secureClientHookDelivery(),
-		HILTEnabled:              opts.HILTEnabled,
-		AgentVersion:             strings.TrimSpace(opts.AgentVersion),
-		HookContractID:           strings.TrimSpace(opts.HookContractID),
-		HookExecutable:           hookExecutable,
+
+		CodeASTScriptBodiesDisabled: opts.CodeASTScriptBodiesDisabled,
+
+		HILTEnabled:    opts.HILTEnabled,
+		AgentVersion:   strings.TrimSpace(opts.AgentVersion),
+		HookContractID: strings.TrimSpace(opts.HookContractID),
+		HookExecutable: hookExecutable,
 	}
 	if err := validateWindowsEnterpriseImpersonationSetup(setup); err != nil {
 		return InstallResult{}, err
@@ -307,6 +310,7 @@ func installWindowsClaudeManagedResultSecure(ctx context.Context, opts InstallOp
 			lockEntry.ContractID,
 			lockUpdatedAt,
 			entryUpdatedAt,
+			setup.CodeASTScriptBodiesDisabled,
 			setup.HookFailMode,
 		)
 		if err != nil {

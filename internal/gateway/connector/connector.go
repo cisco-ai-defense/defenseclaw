@@ -241,6 +241,12 @@ type SetupOpts struct {
 	// force-closed override in generated hooks.
 	HookFailMode string
 
+	// CodeASTScriptBodiesDisabled is the managed Windows runtime
+	// generation's record that the code_ast lane is off
+	// (enterprisehooks.CodeASTScriptBodiesDisabled). No rendered hook or
+	// other install reads it.
+	CodeASTScriptBodiesDisabled bool
+
 	// PolicyTier is the connector's policy tier
 	// (cfg.HookPolicyTierForConnector: strict, default or permissive). The
 	// strict tier refuses agent settings that stop shell-form hooks from

@@ -155,6 +155,10 @@ internal/gateway/connector/user_state_purge_windows.go
 internal/hookpaths/hookpaths.go
 internal/hookpaths/action_client_overwritten.go
 internal/hookpaths/action_client_loop_copy.go
+# Scripts a standalone managed hook reads for its gateway, and the lane switch.
+internal/hookpaths/script_bodies.go
+internal/gateway/hook_script_bodies.go
+internal/config/cascade_code_ast.go
 internal/config/config.go
 internal/config/mcp_command_line.go
 internal/config/migrate_v9.go

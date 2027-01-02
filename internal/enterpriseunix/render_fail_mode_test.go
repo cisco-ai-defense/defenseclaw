@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/defenseclaw/defenseclaw/internal/config"
+	"github.com/defenseclaw/defenseclaw/internal/managed"
 )
 
 // The runtime descriptor names each connector the administrator's config
@@ -56,5 +57,40 @@ func TestOpenHookConnectorsKeepAnExplicitOpenOutsideTheEnrolledList(t *testing.T
 	cfg := &validatedConfig{Connectors: []string{"codex", "claudecode"}, Loaded: loaded}
 	if got := strings.Join(openHookConnectors(cfg, []string{"codex", "claudecode"}), ","); got != "codex,hermes" {
 		t.Fatalf("open hook connectors = %q, want codex,hermes", got)
+	}
+}
+
+// The descriptor tells the hooks to read no script only when the config turns
+// the code_ast lane off, by the lane or by enterprise.inspection.
+func TestRenderDescriptorCodeASTScriptBodies(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lane, inspection string
+		want             bool
+	}{
+		"default": {}, "shadow": {lane: config.CascadeLaneShadow},
+		"lane off":       {lane: config.CascadeLaneOff, want: true},
+		"inspection off": {lane: config.CascadeLaneBlock, inspection: config.EnterpriseInspectionCodeASTOff, want: true},
+	} {
+		loaded := &config.Config{DeploymentMode: "managed_enterprise"}
+		loaded.Enterprise.Profile = "standalone"
+		loaded.Enterprise.Inspection.CodeAST = tc.inspection
+		if tc.lane != "" {
+			loaded.Guardrail.Cascade.Lanes = config.CascadeLaneValues{config.CascadeLaneCodeAST: tc.lane}
+		}
+		env := &Env{GOOS: "linux", Layout: managed.StandaloneLayout{APIAddr: managed.StandaloneAPIAddr, HookSocketPath: "/run/defenseclaw/hook.sock"}}
+		data, err := env.renderDescriptor(renderInputs{
+			Account: Account{Name: "defenseclaw", UID: 995, GID: 985}, PolicyViewDigests: map[string]string{},
+			Config: &validatedConfig{Connectors: []string{"codex"}, Loaded: loaded},
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		d, err := managed.ParseRuntimeDescriptor(data)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if d.CodeASTScriptBodiesDisabled != tc.want || strings.Contains(string(data), "code_ast") != tc.want {
+			t.Errorf("%s: disabled = %v, want %v", name, d.CodeASTScriptBodiesDisabled, tc.want)
+		}
 	}
 }

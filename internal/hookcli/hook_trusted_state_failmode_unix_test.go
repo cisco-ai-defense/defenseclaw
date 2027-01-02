@@ -52,3 +52,26 @@ func TestStandaloneHookRuntimeTakesTheDescriptorFailMode(t *testing.T) {
 		t.Fatalf("DEFENSECLAW_STRICT_AVAILABILITY=1 did not force strict availability: %+v", opts)
 	}
 }
+
+// The standalone hook takes the code_ast switch from the descriptor, and
+// reads no script without a trusted one.
+func TestStandaloneHookRuntimeTakesTheDescriptorCodeASTSwitch(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		descriptor := testDescriptor()
+		descriptor.CodeASTScriptBodiesDisabled = disabled
+		withStandaloneHookRuntime(t, "linux",
+			func(string) (*managed.RuntimeDescriptor, error) { return descriptor, nil },
+			noMarkers, "/nonexistent-secure-client")
+		prepareEnterpriseManagedHookRuntime("codex")
+		if opts := BuildHookOptionsForRuntime("codex", "PreToolUse", "", "", true); opts.CodeASTScriptBodiesDisabled != disabled {
+			t.Fatalf("descriptor %v: options %v", disabled, opts.CodeASTScriptBodiesDisabled)
+		}
+	}
+	withStandaloneHookRuntime(t, "linux",
+		func(string) (*managed.RuntimeDescriptor, error) { return nil, managed.ErrNoRuntimeDescriptor },
+		noMarkers, "/nonexistent-secure-client")
+	prepareEnterpriseManagedHookRuntime("codex")
+	if !enterpriseManagedHookRuntimeScriptBodiesDisabled() {
+		t.Fatal("a hook with no trusted descriptor reads scripts")
+	}
+}

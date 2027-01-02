@@ -207,6 +207,7 @@ func installWindowsCodexManagedResult(
 				lockEntry.ContractID,
 				lockUpdatedAt,
 				entryUpdatedAt,
+				target.setup.CodeASTScriptBodiesDisabled,
 				target.setup.HookFailMode,
 			)
 			if err != nil {
@@ -389,6 +390,7 @@ func verifyWindowsCodexManagedResult(
 		lock.ContractID,
 		lockUpdatedAt,
 		entryUpdatedAt,
+		target.setup.CodeASTScriptBodiesDisabled,
 		target.setup.HookFailMode,
 	); err != nil {
 		return InstallResult{}, err

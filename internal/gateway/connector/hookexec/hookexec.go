@@ -535,6 +535,11 @@ type Options struct {
 	// selected, and the failure gets the standalone profile's fail-closed
 	// results.
 	ManagedStandalone bool
+	// CodeASTScriptBodiesDisabled: the administrator turned the code_ast lane
+	// off, so a standalone managed hook opens no script file and sends no
+	// hookpaths.ScriptBodiesHeader. It comes from the administrator-owned
+	// runtime state, never from the command line or the environment.
+	CodeASTScriptBodiesDisabled bool
 	// ManagedUnixSocket is the standalone hook socket. The standalone hook
 	// dials only this socket and sends no bearer token: the gateway
 	// authorizes the caller by its kernel-verified uid. It is required with
@@ -2051,6 +2056,13 @@ func setHookRequestFacts(header http.Header, opts Options, payload []byte) (patc
 		var resolved string
 		if resolved, patchWatch = hookpaths.ResolveConnectorWatch(opts.Connector, hookDialect(opts), opts.Event, payload); resolved != "" {
 			header.Set(hookpaths.Header, resolved)
+		}
+	}
+	if opts.ManagedEnterprise && !opts.SecureClient && !secureClientHook(opts) && !opts.CodeASTScriptBodiesDisabled {
+		// The standalone gateway cannot read the scripts in the user's home.
+		bodies := hookpaths.ResolveConnectorScriptBodies(opts.Connector, hookDialect(opts), opts.Event, payload)
+		if encoded, ok := hookpaths.EncodeScriptBodies(bodies); ok {
+			header.Set(hookpaths.ScriptBodiesHeader, encoded)
 		}
 	}
 	setUserIdentityHeaderValues(header, opts)
