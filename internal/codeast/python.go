@@ -2242,7 +2242,7 @@ func (p *pyProgram) isPlain(n *gotreesitter.Node) bool {
 				return false
 			case "string_start", "string_content", "string_end":
 			default:
-				if c.IsNamed() && !(i == 0 && p.typ(n) == "keyword_argument") && !p.isPlain(c) {
+				if c.IsNamed() && (i != 0 || p.typ(n) != "keyword_argument") && !p.isPlain(c) {
 					return false
 				}
 			}
@@ -2386,7 +2386,7 @@ func (p *pyProgram) callName(n *gotreesitter.Node, name string, args pyArgs, ctx
 		}
 		module := v.s
 		from, _ := args.at(3, "fromlist")
-		if some, known := from.truth(); member == "__import__" && !(some && known) {
+		if some, known := from.truth(); member == "__import__" && (!some || !known) {
 			module, _, _ = strings.Cut(module, ".")
 		}
 		if module == "ctypes" {

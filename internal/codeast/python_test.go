@@ -701,7 +701,7 @@ func pyTreeFacts(t *testing.T, code string) (calls, names []string) {
 			seen[p.ident(kids[len(kids)-1])] = true
 		}
 		for i, c := range kids {
-			if p.typ(c) == "identifier" && !(p.typ(n) == "keyword_argument" && i == 0) {
+			if p.typ(c) == "identifier" && (p.typ(n) != "keyword_argument" || i != 0) {
 				seen[p.ident(c)] = true
 			}
 			walk(c)
