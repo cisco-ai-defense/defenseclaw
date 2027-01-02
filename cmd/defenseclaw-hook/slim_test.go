@@ -84,6 +84,13 @@ var slimHookForbidden = []string{
 	"github.com/defenseclaw/defenseclaw/internal/observability",
 	"github.com/defenseclaw/defenseclaw/internal/observability/",
 	"go.opentelemetry.io/",
+	// The syntax trees of interpreter bodies: the tree-sitter runtime and its
+	// grammars. The gateway parses; the hook only forwards the call.
+	"github.com/defenseclaw/defenseclaw/internal/codeast",
+	"github.com/defenseclaw/defenseclaw/third_party/gotreesitter",
+	"github.com/defenseclaw/defenseclaw/third_party/gotreesitter/",
+	"github.com/odvcencio/gotreesitter",
+	"github.com/odvcencio/gotreesitter/",
 }
 
 // slimHookAllowed are the packages under a forbidden prefix the hook needs:

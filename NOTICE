@@ -96,6 +96,22 @@ only: a unit test checks that the kernel policies DefenseClaw renders use only
 fields the lowest supported Tetragon accepts. It is not shipped in any binary
 or package.
 
+VENDORED SOURCE: GOTREESITTER GRAMMARS
+
+third_party/gotreesitter/ carries six grammars of gotreesitter, a Go runtime
+for tree-sitter grammars: the grammar tables and the external scanners for
+Python, JavaScript, TypeScript, TSX, Ruby and Perl.
+
+    Copyright (c) 2026 Oscar Villavicencio
+    https://github.com/odvcencio/gotreesitter
+    Licensed under the MIT License
+    Upstream revision: v0.59.0 (commit 8c3ce0473e006145ced23f9a0392ec68279e4c24)
+
+The grammar tables are unmodified. The Go files have small edits made by
+third_party/gotreesitter/sync.py, which that directory's README.md lists with
+the grammar repositories they derive from. THIRD_PARTY_LICENSES.txt has the MIT
+license text of gotreesitter and of each grammar.
+
 Declared third-party dependencies are listed in go.mod/go.sum (Go) and
 pyproject.toml/uv.lock (Python). The shipped OpenClaw TypeScript plugin is built
 from extensions/defenseclaw/package.json and
@@ -133,6 +149,7 @@ dependencies include:
   - NVIDIA OpenShell Go SDK (github.com/ai-openshell/sdk-go) — Apache-2.0
   - OpenTelemetry Go (go.opentelemetry.io/otel) — Apache-2.0
   - Lumberjack (gopkg.in/natefinch/lumberjack.v2) — MIT
+  - gotreesitter (github.com/odvcencio/gotreesitter) — MIT
   - UUID (github.com/google/uuid) — BSD-3-Clause
   - fsnotify (github.com/fsnotify/fsnotify) — BSD-3-Clause
   - gorilla/websocket (github.com/gorilla/websocket) — BSD-2-Clause

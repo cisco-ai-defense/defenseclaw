@@ -18,6 +18,8 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/klauspost/compress v1.18.6
 	github.com/maximhq/bifrost/core v1.7.3
+	github.com/odvcencio/gotreesitter v0.59.0
+	github.com/odvcencio/gotreesitter/defenseclawbridge v0.0.0
 	github.com/open-policy-agent/opa v1.15.2
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/prometheus/client_golang v1.23.2
@@ -149,3 +151,5 @@ require (
 )
 
 replace github.com/fsnotify/fsnotify => ./third_party/fsnotify
+
+replace github.com/odvcencio/gotreesitter/defenseclawbridge => ./third_party/gotreesitter/bridge
