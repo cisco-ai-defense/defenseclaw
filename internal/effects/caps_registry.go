@@ -26,4 +26,7 @@ var (
 	_ = bounded.Register("effects.maxStageSources", bounded.Items, int(maxStageSources))
 	_ = bounded.Register("effects.maxXargsInputItems", bounded.Items, int(maxXargsInputItems))
 	_ = bounded.Register("effects.maxUnrolledLoops", bounded.Items, int(maxUnrolledLoops))
+	_ = bounded.Register("effects.maxCodeBody", bounded.Bytes, int(maxCodeBody))
+	_ = bounded.Register("effects.maxCodeCall", bounded.Bytes, int(maxCodeCall))
+	_ = bounded.Register("effects.maxCodeRecords", bounded.Items, int(maxCodeRecords))
 )

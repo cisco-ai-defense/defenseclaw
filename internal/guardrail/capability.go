@@ -93,6 +93,7 @@ var ruleCapabilities = map[string]ToolCapabilityClass{
 	"exfil.secret_read_and_egress_oneliner":     CapNetworkFetch,
 	"exec.reverse_tunnel":                       CapNetworkFetch,
 	"exec.agent_runtime_bypass_flags":           CapExecShell,
+	"exec.inline_dynamic_code":                  CapExecShell,
 	"integrity.git_hooks_bypass":                CapExecShell,
 	"integrity.history_tamper":                  CapExecShell,
 	"recon.network_sweep":                       CapNetworkFetch,

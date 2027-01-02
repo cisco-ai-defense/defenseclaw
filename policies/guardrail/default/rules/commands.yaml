@@ -1623,6 +1623,15 @@ rules:
     severity: HIGH
     confidence: 0.85
     tags: [execution, network, opaque-code]
+  - id: exec.inline_dynamic_code
+    tool_call_only: true
+    # Code syntax-tree analysis selects this rule; the regex is inert.
+    # Inert anchor: never matches, and carries a required literal so the regex prefilter skips it.
+    pattern: 'inert-exec-inline-dynamic-code^'
+    title: "Inline interpreter code builds and runs code at run time"
+    severity: MEDIUM
+    confidence: 0.85
+    tags: [execution, opaque-code]
   - id: CMD-SECRET-REVEAL
     tool_call_only: true
     pattern: 'a^'

@@ -328,6 +328,21 @@
   "defenseclaw_cisco_inspect_latency_milliseconds": {
     "outcome": "defenseclaw_outcome"
   },
+  "defenseclaw_code_ast_duration": {
+    "language": "defenseclaw_code_ast_language",
+    "outcome": "defenseclaw_code_ast_outcome",
+    "mode": "defenseclaw_code_ast_mode"
+  },
+  "defenseclaw_code_ast_duration_seconds": {
+    "language": "defenseclaw_code_ast_language",
+    "outcome": "defenseclaw_code_ast_outcome",
+    "mode": "defenseclaw_code_ast_mode"
+  },
+  "defenseclaw_code_ast_evaluations": {
+    "language": "defenseclaw_code_ast_language",
+    "outcome": "defenseclaw_code_ast_outcome",
+    "mode": "defenseclaw_code_ast_mode"
+  },
   "defenseclaw_codex_notify": {
     "result": "defenseclaw_metric_result",
     "status": "defenseclaw_metric_status",

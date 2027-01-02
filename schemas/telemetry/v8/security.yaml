@@ -2,6 +2,72 @@ schema_version: 1
 domain: security
 attribute_extensions: []
 attributes:
+- id: defenseclaw.code_ast.language
+  type: string
+  brief: Language of the program text the code syntax-tree lane was given.
+  examples:
+  - python
+  - powershell
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - python
+      - javascript
+      - typescript
+      - tsx
+      - ruby
+      - perl
+      - powershell
+    notes: closed language token; never code, a path or a URL
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.code_ast.outcome
+  type: string
+  brief: How far the code syntax-tree lane read one program text.
+  examples:
+  - ok
+  - limit
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - ok
+      - syntax_error
+      - limit
+      - encoding
+      - unread
+      - disabled
+    notes: closed outcome token; never parser text or code
+  introduced_in: telemetry-registry-v5
+- id: defenseclaw.code_ast.mode
+  type: string
+  brief: Mode the code syntax-tree lane ran with.
+  examples:
+  - alert
+  stability: stable
+  owner: defenseclaw
+  field_class: metadata
+  sensitivity: safe
+  cardinality: low
+  normalization:
+    id: enum-v1
+    overrides:
+      enum:
+      - shadow
+      - alert
+      - block
+    notes: closed lane mode token
+  introduced_in: telemetry-registry-v5
 - id: defenseclaw.emergency_stop.directive_id
   type: string
   brief: Primary Emergency Stop directive identifier for log correlation (never a metric label).
@@ -4627,6 +4693,92 @@ groups:
     legacy_bindings:
     - source: schemas/otel/metrics.schema.json x-emitted-metrics
       disposition: preserved
+- id: metric.defenseclaw.code_ast.evaluations
+  type: metric
+  brief: Program texts the code syntax-tree lane evaluated, by language, outcome and mode
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends: []
+  attributes:
+  - ref: defenseclaw.code_ast.language
+    requirement_level: required
+  - ref: defenseclaw.code_ast.outcome
+    requirement_level: required
+  - ref: defenseclaw.code_ast.mode
+    requirement_level: required
+  body_fields: []
+  metric:
+    instrument_name: defenseclaw.code_ast.evaluations
+    instrument_type: counter
+    value_type: int64
+    unit: '{evaluation}'
+    description: Program texts the code syntax-tree lane evaluated, by language, outcome and mode
+    temporality: delta
+    label_projections:
+    - profile: local-observability-v1
+      mappings:
+      - ref: defenseclaw.code_ast.language
+        label: language
+      - ref: defenseclaw.code_ast.outcome
+        label: outcome
+      - ref: defenseclaw.code_ast.mode
+        label: mode
+  x-defenseclaw:
+    bucket: guardrail.evaluation
+    family_schema_version: 1
+    route_selector: true
+    compatibility_profiles:
+    - local-observability-v1
+- id: metric.defenseclaw.code_ast.duration
+  type: metric
+  brief: Time the code syntax-tree lane spent on one program text, by language, outcome and mode
+  stability: stable
+  introduced_in: telemetry-registry-v5
+  extends: []
+  attributes:
+  - ref: defenseclaw.code_ast.language
+    requirement_level: required
+  - ref: defenseclaw.code_ast.outcome
+    requirement_level: required
+  - ref: defenseclaw.code_ast.mode
+    requirement_level: required
+  body_fields: []
+  metric:
+    instrument_name: defenseclaw.code_ast.duration
+    instrument_type: histogram
+    value_type: double
+    unit: s
+    description: Time the code syntax-tree lane spent on one program text, by language, outcome and mode
+    temporality: delta
+    boundaries:
+    - 0.0001
+    - 0.00025
+    - 0.0005
+    - 0.001
+    - 0.0025
+    - 0.005
+    - 0.01
+    - 0.025
+    - 0.05
+    - 0.1
+    - 0.25
+    - 0.5
+    - 1
+    label_projections:
+    - profile: local-observability-v1
+      mappings:
+      - ref: defenseclaw.code_ast.language
+        label: language
+      - ref: defenseclaw.code_ast.outcome
+        label: outcome
+      - ref: defenseclaw.code_ast.mode
+        label: mode
+  x-defenseclaw:
+    bucket: guardrail.evaluation
+    family_schema_version: 1
+    route_selector: true
+    compatibility_profiles:
+    - local-observability-v1
 - id: metric.defenseclaw.guardrail.evaluations
   type: metric
   brief: Total guardrail evaluations performed
